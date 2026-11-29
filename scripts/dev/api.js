@@ -1,19 +1,24 @@
 // dev server 的皮肤目录 API：/api/* 仅存在于本机 dev server（vite 默认绑 127.0.0.1）。
 // 执行参数只接受 public/catalog.json 白名单内的 painting 名，杜绝任意参数注入 adb/extract 命令行。
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 
+import {
+  queryDevices as queryAdbDevices,
+  scanEmulatorPorts,
+} from "../adb/connect.js";
 import { ROOT, scanModels } from "./models.js";
 
-const ADB = resolve(ROOT, "tools", "adb", "adb.exe");
 const BUNDLES_DIR = resolve(ROOT, ".tmp", "bundles");
 const CATALOG_PATH = resolve(ROOT, "public", "catalog.json");
 const MODELS_DIR = resolve(ROOT, "models");
 
 const PAINTING_RE = /^[a-z0-9_]+$/;
+// 下拉菜单回传的设备号白名单形态（防注入；真伪由在线设备表校验）
+const SERIAL_RE = /^[\w.:=-]+$/;
 const ADB_TIMEOUT = 5000;
 const PULL_TIMEOUT = 120_000;
 const EXTRACT_TIMEOUT = 600_000;
@@ -55,67 +60,19 @@ function readCatalog() {
   return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
 }
 
-// 常见模拟器 adb 端口：AVD/LDPlayer 5555-5559、MuMu 7555/16384、Nox 62001/62025、逍遥 21503。
-// 第三方模拟器不向 adb server 自动登记（AVD 例外），设备列表为空时逐口 connect 一次再重查；
-// 连接登记持久留在 server 里，非 adb 端口 connect 失败只留 offline 表项不影响后续。
-const EMULATOR_PORTS = [
-  5555, 5556, 5557, 5558, 5559, 7555, 16384, 62001, 62025, 21503,
-];
-// 端口扫描节流：无在线设备时最快 30s 扫一轮（connect 挂死端口单次最长 ADB_TIMEOUT，不节流会拖死每次查询）
+// 端口扫描节流：无在线设备时最快 30s 扫一轮（connect 挂死端口单次最长 ADB_TIMEOUT，不节流会拖死每次查询）；
+// 逐口 connect 的端口清单与扫描在 Connect 层 scanEmulatorPorts
 let lastScanAt = 0;
 
-// adb devices 解析 + 在线设备补型号。软失败：adb 不存在/超时一律空列表（没设备不是服务器错误）。
+// 设备查询走 Connect 连接层（含多端口同设备去重）。软失败：adb 不存在/超时一律空列表
+// （没设备不是服务器错误）。
 function queryDevices() {
-  if (!existsSync(ADB)) return [];
-  let r = spawnSync(ADB, ["devices", "-l"], {
-    encoding: "utf8",
-    timeout: ADB_TIMEOUT,
-    windowsHide: true,
-  });
-  if (r.status !== 0 || !r.stdout) return [];
-  if (
-    !r.stdout
-      .split("\n")
-      .some((line) => line.trim().split(/\s+/)[1] === "device")
-  ) {
-    if (Date.now() - lastScanAt > 30_000) {
-      lastScanAt = Date.now();
-      for (const port of EMULATOR_PORTS) {
-        spawnSync(ADB, ["connect", `127.0.0.1:${port}`], {
-          timeout: ADB_TIMEOUT,
-          windowsHide: true,
-        });
-      }
-      r = spawnSync(ADB, ["devices", "-l"], {
-        encoding: "utf8",
-        timeout: ADB_TIMEOUT,
-        windowsHide: true,
-      });
-      if (r.status !== 0 || !r.stdout) return [];
-    }
-  }
-  const devices = [];
-  for (const line of r.stdout.replace(/\r/g, "").split("\n")) {
-    const parts = line.trim().split(/\s+/);
-    if (
-      parts.length >= 2 &&
-      ["device", "offline", "unauthorized"].includes(parts[1])
-    ) {
-      devices.push({ serial: parts[0], state: parts[1], model: null });
-    }
-  }
-  for (const device of devices) {
-    if (device.state !== "device") continue;
-    const g = spawnSync(
-      ADB,
-      ["-s", device.serial, "shell", "getprop", "ro.product.model"],
-      {
-        encoding: "utf8",
-        timeout: ADB_TIMEOUT,
-        windowsHide: true,
-      },
-    );
-    if (g.status === 0 && g.stdout) device.model = g.stdout.trim();
+  let devices = queryAdbDevices({ timeout: ADB_TIMEOUT });
+  if (devices.some((d) => d.state === "device")) return devices;
+  if (Date.now() - lastScanAt > 30_000) {
+    lastScanAt = Date.now();
+    scanEmulatorPorts({ timeout: ADB_TIMEOUT });
+    devices = queryAdbDevices({ timeout: ADB_TIMEOUT });
   }
   return devices;
 }
@@ -207,7 +164,7 @@ export function pullPaintings(entry, bakedIds) {
   );
 }
 
-function startJob(paintings, catalog) {
+function startJob(paintings, catalog, serial = null) {
   const push = (line) => {
     job.log.push(line);
     if (job.log.length > LOG_LIMIT)
@@ -254,8 +211,17 @@ function startJob(paintings, catalog) {
   }, 800);
   const stopPoll = () => clearInterval(poll);
   // pull_bundles 支持多 skin_id 一趟拉全（本地已存在且大小一致即跳过），烘焙逐条跑；
+  // 指定设备时透传 --serial（多设备下拉菜单的选中项）；
   // 进度按 painting 均分切片，拉取占各切片前 40%、解包占 40-95%
-  runStep(["scripts/pull_bundles.js", ...paintings], PULL_TIMEOUT, push)
+  runStep(
+    [
+      "scripts/pull_bundles.js",
+      ...(serial ? ["--serial", serial] : []),
+      ...paintings,
+    ],
+    PULL_TIMEOUT,
+    push,
+  )
     .then(() => {
       stopPoll();
       job.phase = "extract";
@@ -331,13 +297,28 @@ export function catalogApi() {
           });
           return req.on("end", () => {
             let painting;
+            let serial;
             try {
-              painting = JSON.parse(body).painting;
+              const data = JSON.parse(body);
+              painting = data.painting;
+              serial = data.serial;
             } catch {
               return json(res, 400, { error: "请求体不是合法 JSON" });
             }
             if (typeof painting !== "string" || !PAINTING_RE.test(painting)) {
               return json(res, 400, { error: `非法皮肤名: ${painting}` });
+            }
+            // 设备号双重白名单：形态校验 + 必须是当前在线设备的代表端口
+            if (serial !== undefined) {
+              if (typeof serial !== "string" || !SERIAL_RE.test(serial)) {
+                return json(res, 400, { error: `非法设备号: ${serial}` });
+              }
+              const online = queryDevices().filter(
+                (d) => d.state === "device",
+              );
+              if (!online.some((d) => d.serial === serial)) {
+                return json(res, 400, { error: `设备不在线: ${serial}` });
+              }
             }
             if (!catalog) catalog = readCatalog();
             // 白名单含双形态条目的 altPaintings（spine 侧 bundle 名，形态开关按需拉取用）
@@ -357,7 +338,7 @@ export function catalogApi() {
                 error: "已有烘焙任务进行中，请稍候",
                 job,
               });
-            startJob(paintings, catalog);
+            startJob(paintings, catalog, serial ?? null);
             return json(res, 200, { ok: true, job });
           });
         }
