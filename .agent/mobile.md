@@ -11,14 +11,17 @@
 ## ASTC 直通（P2a）
 - 注入点是 `Texture.fromURL`（astcTexture.js + blob URL 注册表），非 Loader parse 插件——pixi-live2d-display 0.4 贴图不走 Loader；v6 CompressedTextureResource 对 ASTC 不可用，自写 AstcResource。
 - 容器 packAstcTexture/astcBin.js：头 20 字节对齐布局，单测 test_astcbin.mjs；能力探测不支持时回退 png，缓存可挂载性按 hasAstcTextures 校验。
+- BaseTexture 须显式 `mipmap: MIPMAP_MODES.OFF`（astcTexture.js buildAstcTexture）：pixi v6 默认 POW2 对 2 的幂尺寸调 glGenerateMipmap，WebGL1 不允许对压缩格式生成 mip，纹理不完整报 "not renderable"（渲染成块）。
+- 直 alpha → 预乘 shim（astcTexture.js patchCubismRendererStraightAlpha）：Cubism 渲染器硬编码预乘管线（片元 texture2D*u_baseColor 直出、ONE/ONE_MINUS_SRC_ALPHA、无非预乘变体），ASTC 直 alpha 数据的图集透明区 texel (白,白,白,0) 按预乘混合整块显形白块（命中分区网格本就采样透明区隐形）；修法是包渲染器实例 startUp（GL 注入点，先于着色器编译）给 gl.shaderSource 套重写，片元编译期 rgb*=a。分层注意：l2d/fx/colorPatches.js 的调色板补丁在更外层把三个片元整源换成官方 4.2 版，4.0 与 4.2 两套尾式模板都要注入（rewrite 内注释）；遮罩生成片元只用 alpha 通道不动。
 - spine/changeskin clamp 到 png（atlas 页名 .png 键承载），页名改写属 P2b；真机行序 A/B 对照未定案。
 
 ## 移动端差异（排障入口）
-- 诊断：`android.loggingBehavior: none`（桥整段序列化 readChunk 返回值拖垮提取）→ console.* 经 ShizukuFilePlugin.log 进 logcat `SIREN` tag；未捕获异常同通道兜底。
+- 诊断：`android.loggingBehavior: none`（桥整段序列化 readChunk 返回值拖垮提取）→ console.* 经 ShizukuFilePlugin.log 进 logcat `SIREN` tag；未捕获异常同通道兜底。真机 DOM 级排障走 chrome://inspect（CDP），webview_devtools_remote_<pid> 端口转发后可 Runtime.evaluate 直查挂载链/GL 状态。
 - 过桥纪律：Uint8Array 被 JSON 数组逐字节装箱（4MB ≈ 百 MB Java 堆），大字节必须 base64；写盘串行队列，seal 先等队列再写元数据。
 - 主进程 Java 堆配额 256MB（与物理内存无关），OOM 看 `logcat -b crash` 的 target footprint。
 - 虚拟路径：fileStore.resolve 剥 dir 前缀（会话存裸相对键）；缓存路径 meta 按产物文件名判别 type。
+- 引擎中间件插入禁硬编码下标：Live2DFactory.live2DModelMiddlewares 运行时前面有 ZipLoader/FileLoader 两次 unshift（platform.js 曾因漏算插到 jsonToSettings 之前，settings 未就绪覆写不生效，moc3/贴图 XHR 直达裸 siren:// 报 Network error）；一律 indexOf(目标中间件)+1 定位。
+- Shizuku 重装陷阱：app 重装/force-stop 后，同版本 UserService（:shizuku shell 进程，force-stop 杀不掉）会让 bindUserService 永不回调 → listFiles 挂死 → initManifest 挂死 → Vue 挂载被门控黑屏（无任何报错）。处置：Shizuku 应用「停止」→「通过无线调试启动」重启服务端，再重启 app；adb app_process 手动拉起的 server 会被 MIUI 秒杀（SIGKILL），不可用。
 
 ## 遗留
-- 挂载失败未结案：resolveURL 覆写对 moc3/贴图未生效（实测 siren:// 直达 XHR），探针已埋 platform.js。
 - 模拟器（无 ASTC）回退 png 仍 wasm 崩溃；spine 大皮肤内存峰值未实测（P4）。

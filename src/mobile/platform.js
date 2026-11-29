@@ -10,7 +10,10 @@ import { Capacitor } from "@capacitor/core";
 import { fileStore } from "./fileStore.js";
 import { registerAssets } from "../platform/assets.js";
 import { Live2DFactory, Live2DLoader } from "pixi-live2d-display/cubism4";
-import { registerAstcTextureSupport } from "./astcTexture.js";
+import {
+  patchCubismRendererStraightAlpha,
+  registerAstcTextureSupport,
+} from "./astcTexture.js";
 import { shizukuNative } from "./shizuku.js";
 
 // 诊断日志直通 logcat（SIREN tag）：桥日志已关（capacitor.config.json
@@ -67,29 +70,56 @@ Live2DLoader.middlewares.unshift((context, next) => {
   return next();
 });
 
-// jsonToSettings 是 live2DModelMiddlewares 的第 3 项（FileLoader.factory unshift 后下标 2），
-// 插到其后：settings 就绪即覆写 resolveURL
-Live2DFactory.live2DModelMiddlewares.splice(3, 0, (context, next) => {
-  const settings = context.settings;
-  console.info(
-    `[platform] override 检查: settings.url=${String(settings?.url).slice(0, 60)}`,
-  );
-  if (
-    settings &&
-    typeof settings.url === "string" &&
-    settings.url.startsWith("siren://")
-  ) {
-    const original = settings.resolveURL.bind(settings);
-    settings.resolveURL = (path) => {
-      const joined = original(path);
-      const resolved = joined.startsWith("siren://")
-        ? fileStore.resolve(joined)
-        : joined;
-      console.info(
-        `[platform] resolveURL ${path} -> ${joined.slice(0, 70)} -> ${resolved.slice(0, 46)}`,
+// jsonToSettings 之后插（settings 就绪即覆写 resolveURL）：运行时数组前面还有
+// ZipLoader/FileLoader 两次 unshift（基础数组下标 1 → 实际 3），硬编码下标必错位，
+// 错插到 jsonToSettings 之前时 context.settings 尚为 undefined，覆写永不生效——
+// moc3/贴图/动作的 XHR 将拿到未翻译的 siren:// 报 Network error
+Live2DFactory.live2DModelMiddlewares.splice(
+  Live2DFactory.live2DModelMiddlewares.indexOf(Live2DFactory.jsonToSettings) + 1,
+  0,
+  (context, next) => {
+    const settings = context.settings;
+    console.info(
+      `[platform] override 检查: settings.url=${String(settings?.url).slice(0, 60)}`,
+    );
+    if (
+      settings &&
+      typeof settings.url === "string" &&
+      settings.url.startsWith("siren://")
+    ) {
+      const original = settings.resolveURL.bind(settings);
+      settings.resolveURL = (path) => {
+        const joined = original(path);
+        const resolved = joined.startsWith("siren://")
+          ? fileStore.resolve(joined)
+          : joined;
+        console.info(
+          `[platform] resolveURL ${path} -> ${joined.slice(0, 70)} -> ${resolved.slice(0, 46)}`,
+        );
+        return resolved;
+      };
+    }
+    return next();
+  },
+);
+
+// createInternalModel 之后插（internalModel 已建、渲染器实例已就绪，而
+// generateShaders 首次绘制才跑）：ASTC 会话的纹理是直 alpha，给渲染器注入
+// 直→预乘转换；PNG 会话（能力探测不支持的设备）不打，纹理已由 pixi 预乘
+Live2DFactory.live2DModelMiddlewares.splice(
+  Live2DFactory.live2DModelMiddlewares.indexOf(Live2DFactory.createInternalModel) +
+    1,
+  0,
+  (context, next) => {
+    const url = context.settings?.url;
+    if (context.internalModel && typeof url === "string" && url.startsWith("siren://")) {
+      const rest = url.slice("siren://".length);
+      const sessionId = rest.slice(0, rest.indexOf("/"));
+      patchCubismRendererStraightAlpha(
+        context.internalModel,
+        fileStore.hasAstcTextures(sessionId),
       );
-      return resolved;
-    };
-  }
-  return next();
-});
+    }
+    return next();
+  },
+);
