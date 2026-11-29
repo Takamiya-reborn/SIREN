@@ -1,5 +1,16 @@
 # 项目约定
 
+## 分支工作流（铁律）
+
+- `main` 是桌面端主干，不吸收 mobile 的改动；`mobile` 是常驻活跃分支，只通过 `merge main`（或 cherry-pick）吸收 main，**永远单向下行，不反向合并**。
+- main 上需要修的问题直接在 main 修；不为了 mobile 方便而把改动先堆在 mobile 上。
+- **禁止 rebase mobile**：分支已发布且长寿命，只允许 merge。
+- 节奏：main 每完成一批功能立刻合进 mobile，不让落后积压（目标 0 落后）；趁上下文新鲜冲突最小。
+- mobile 上改到共享文件（`scripts/`、`src/` 非 mobile 专属模块、`package.json`）时，自问改动是否属于桌面端；属于则 cherry-pick 回 main。合并前扫一眼 `git diff main...mobile -- scripts/ src/` 核对归属。
+- mobile 提交标题带 `(mobile)` 后缀；平台无关的重构先落 main，mobile 只叠壳代码（`src/mobile/`、`android/` 等）。
+- `package.json`/`package-lock.json` 冲突时不手拼 lockfile：解决 `package.json` 后删 lock 重新 `npm install` 生成。
+- APK 发布点在 mobile 打 tag（`apk-v*`），便于回溯出包提交。
+
 ## 提交消息（CM）
 
 - 提交必须经过用户批准

@@ -2,7 +2,7 @@
 
 ## reference
 
-需要注意main分支的更新，保证功能同步
+分支铁律（merge 单向下行、共享文件归属回 main、lockfile 冲突解法等）见 [conventions.md](conventions.md)「分支工作流」节；本分支职责：吸收 main 更新保证功能同步，只叠移动端壳代码。
 
 ## 构建链路
 - `npm run apk`（scripts/build_apk.mjs）= vite build → cap sync → gradle → 产物提升 android/SIREN.apk；`--skip-web` 只跑 gradle。环境要点（JDK 21 自动探测 / sdk.dir 正斜杠 / GRADLE_USER_HOME=.tmp/gradle-home）见脚本头注。
