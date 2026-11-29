@@ -70,7 +70,7 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。还在因为电脑上需
 ## 项目结构
 
 ```
-scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取）、pull_lua.js（Lua 快照拉取）、extract.js + extract/（解包重组并烘焙交互配置与 fades.json）、gen_catalog.js（皮肤目录生成）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
+scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取）、pull_lua.js（Lua 快照拉取）、extract.js + extract/（解包重组并烘焙交互配置与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
 tools/adb/            # Android 平台工具（Apache 2.0，NOTICE 随目录分发）
 tools/Il2CppDumper/   # 游戏 C# 程序集 dump 工具（MIT，逆向期参考，仅保留 x64 主程序与 config.json）
 models/               # 导出的标准 Cubism 模型（moc3 v4/v5），按 <角色>/<皮肤id> 两级目录组织（不入库）；changeskin/ 顶级目录例外，存放双形态换装转场覆盖层（跨皮肤共享，不入侧栏）
@@ -93,7 +93,7 @@ npm install
 npm run dev
 ```
 
-打开页面后左侧皮肤列表展示全部皮肤的显示名（来自仓库内 `public/catalog.json` 目录），可按阵营（白鹰/皇家/重樱等，对齐游戏内筛选）与资源状态（已烘焙/已缓存/未拉取）过滤：资源在盘的条目为绿色，点击直接加载；未拉取条目点击后弹层确认（展示当前 adb 连接的设备），确认后 dev server 自动完成"设备拉取 bundle → 解包烘焙 → 加载"全流程，完成后条目转绿并自动上屏。需要模拟器/手机以 adb 连接。
+打开页面后左侧皮肤列表展示全部皮肤的显示名（来自仓库内 `public/catalog.json` 目录），可按阵营（白鹰/皇家/重樱等，对齐游戏内筛选）与资源状态（已烘焙/已缓存/未拉取）过滤：资源在盘的条目为绿色，点击直接加载；未拉取条目点击后弹层确认（展示当前 adb 连接的设备，同一设备的多路 adb 端口自动去重，多台不同设备时以下拉菜单选择目标），确认后 dev server 自动完成"设备拉取 bundle → 解包烘焙 → 加载"全流程，完成后条目转绿并自动上屏。需要模拟器/手机以 adb 连接。
 
 ### 命令行
 
@@ -103,7 +103,7 @@ npm run dev
 # 1. 安装依赖
 npm install
 
-# 2. 从设备拉取皮肤 bundle（模拟器 adb 地址按需调整）
+# 2. 从设备拉取皮肤 bundle（模拟器开着即可，未指定 --serial/--host 时自动扫描常见模拟器端口；同一设备的多路 adb 端口自动去重）
 #    如果不知道皮肤id是什么就使用 --list <关键词>
 #    资源关键词就直接是拼音拼的
 #    比如: node scripts/pull_bundles.js --list wuzang

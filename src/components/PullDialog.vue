@@ -16,6 +16,7 @@ const emit = defineEmits(['close', 'baked'])
 const phase = ref('confirm') // confirm | progress | error
 const devices = ref([])
 const deviceReady = ref(false)
+const selectedSerial = ref(null)
 const job = ref(null)
 let pollTimer = null
 
@@ -29,6 +30,12 @@ const logTail = computed(() => (job.value?.log ?? []).slice(-5).join('\n'))
 /** 服务端聚合的进度（{ percent, label }，percent 为 null 表示不定态） */
 const progress = computed(() => job.value?.progress ?? null)
 
+/** 设备选项文案：型号（代表端口，n 个端口） */
+function deviceLabel(d) {
+  const ports = d.ports?.length > 1 ? `，${d.ports.length} 个端口` : ''
+  return `${d.model || '未知型号'}（${d.serial}${ports}）`
+}
+
 async function loadDevices() {
   deviceReady.value = false
   try {
@@ -37,6 +44,7 @@ async function loadDevices() {
   } catch {
     devices.value = []
   }
+  selectedSerial.value = online.value[0]?.serial ?? null
   deviceReady.value = true
 }
 
@@ -70,7 +78,7 @@ async function start() {
     const r = await fetch('/api/extract', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ painting: props.target.id }),
+      body: JSON.stringify({ painting: props.target.id, serial: selectedSerial.value ?? undefined }),
     })
     const body = await r.json()
     if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`)
@@ -113,11 +121,17 @@ onBeforeUnmount(stopPoll)
       <template v-if="phase === 'confirm'">
         <h3 class="title">拉取皮肤「{{ target.label }}」？</h3>
         <p class="hint">将从设备拉取 bundle 并解包烘焙到 models/，完成后自动加载。</p>
-        <p v-if="isDual" class="hint dual">双形态皮肤会同时拉取 L2D 与 Ani 两套资源，切换形态无需再拉取。</p>
+        <p v-if="isDual" class="hint dual">双形态皮肤会同时拉取 L2D 与 Ani 两套资源。</p>
         <div v-if="!deviceReady" class="device loading">正在检测设备…</div>
-        <ul v-else-if="online.length" class="device">
-          <li v-for="d in online" :key="d.serial">{{ d.model || '未知型号' }}（{{ d.serial }}）</li>
-        </ul>
+        <template v-else-if="online.length">
+          <!-- 多台不同设备：下拉选择目标；单台（含多端口去重后）保持静态展示 -->
+          <select v-if="online.length > 1" v-model="selectedSerial" class="device select">
+            <option v-for="d in online" :key="d.serial" :value="d.serial">{{ deviceLabel(d) }}</option>
+          </select>
+          <ul v-else class="device">
+            <li>{{ deviceLabel(online[0]) }}</li>
+          </ul>
+        </template>
         <p v-else class="device none">未检测到 adb 设备，请先连接模拟器/手机</p>
         <div class="actions">
           <button class="btn" type="button" @click="close">取消</button>
@@ -222,6 +236,27 @@ onBeforeUnmount(stopPoll)
 
 .device.loading {
   color: #8a8a93;
+}
+
+.device.select {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8c8d0;
+  font: 500 13px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.device.select:focus {
+  outline: none;
+  border-color: #4fc08d;
+}
+
+.device.select option {
+  background: #101014;
+  color: #c8c8d0;
 }
 
 .log {

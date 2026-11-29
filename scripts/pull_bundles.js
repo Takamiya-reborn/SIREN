@@ -8,7 +8,7 @@
 //
 // 选项:
 //     --host [host:port] 先 adb connect（模拟器地址）
-//     --serial ADDR   指定 adb -s 设备（仅多台不同设备时需要；同一设备多路连接自动收敛）
+//     --serial ADDR   指定 adb -s 设备；多台不同设备时按报错列表中的 serial 指定（同一设备多路连接自动收敛）
 //     --package PKG   手动指定游戏包名（默认从 pm list packages 里自动匹配 azurlane）
 //     --dest DIR      bundle 落盘目录（默认 .tmp/bundles/）
 //     --force         本地已存在也重拉（默认大小一致即跳过，可断点续传）
@@ -17,17 +17,24 @@
 //     - 索引文件 hashes-live2d.csv / version-live2d.txt / hashes.csv 随任何拉取动作一并更新到 .tmp/（--list 除外）；
 //       hashes.csv 是全类别总索引，spinepainting/ 前缀即 Ani（spine）皮肤名单。
 //     - 其他资源类别（语音、立绘等）同构清单换 --package 外的类别名不在本脚本范围，按 docs/azurlane.md 手动 pull 即可
-//     - 以数组参数调用 adb.exe，不受 Git Bash 的 MSYS 路径转换影响，不需要 `//` 前缀
+//     - adb 命令统一走 scripts/adb/connect.js 连接层（设备发现、多端口同设备去重、serial 解析）
+//     - 未指定 --serial 且设备列表为空时自动扫描常见模拟器端口（AVD/LDPlayer 5555-5559、
+//       MuMu 7555/16384、Nox 62001/62025、逍遥 21503）并重查，模拟器开着即可直接跑
 
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 
+import {
+  ADB_PATH,
+  adbRun,
+  connectHost,
+  resolveSerial as resolveDevice,
+} from "./adb/connect.js";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ADB = resolve(ROOT, "tools", "adb", "adb.exe");
 
 const REMOTE_FILES_DIR = "files/AssetBundles/live2d";
 // spinepainting/ 是 Ani（spine）皮肤 bundle 目录，与 live2d/ 平级；按名拉取经 hashes.csv 前缀解析
@@ -42,81 +49,13 @@ function die(msg) {
   process.exit(1);
 }
 
+// adb 命令经 Connect 层执行；失败按 CLI 语义直接退出
 function adb(args, serial = null) {
-  const cmd = [ADB];
-  if (serial) cmd.push("-s", serial);
-  cmd.push(...args);
-  const r = spawnSync(cmd[0], cmd.slice(1), { encoding: "buffer" });
-  const out = r.stdout ? r.stdout.toString("utf8") : "";
-  const err = r.stderr ? r.stderr.toString("utf8") : "";
-  if (r.status !== 0) {
-    die(`adb ${args.join(" ")} 失败:\n${err.trim() || out.trim()}`);
+  try {
+    return adbRun(args, { serial });
+  } catch (err) {
+    die(err.message);
   }
-  return out;
-}
-
-// 取设备硬件序列号，把同一设备的多路连接（USB/TCP/无线调试）归并到一起
-function deviceIdentity(serial) {
-  for (const prop of ["ro.serialno", "ro.boot.serialno"]) {
-    const out = adb(["shell", "getprop", prop], serial).trim();
-    if (out) return out;
-  }
-  // 部分模拟器不提供硬件序列号属性，改用 android_id（同一设备各连接路一致）
-  const androidId = adb(
-    ["shell", "settings", "get", "secure", "android_id"],
-    serial,
-  ).trim();
-  return /^[0-9a-fA-F]+$/.test(androidId) && androidId !== "null"
-    ? androidId
-    : serial;
-}
-
-// 不指定 --serial 时自动选定设备；同一物理设备的重复条目收敛为一台
-function resolveSerial(explicit, host) {
-  if (explicit) return explicit;
-  const out = adb(["devices", "-l"]);
-  const entries = [];
-  for (const ln of out.replace(/\r/g, "").split("\n")) {
-    const parts = ln.trim().split(/\s+/);
-    if (
-      parts.length >= 2 &&
-      ["device", "offline", "unauthorized"].includes(parts[1])
-    ) {
-      entries.push([parts[0], parts[1]]);
-    }
-  }
-  const online = entries.filter(([, st]) => st === "device").map(([s]) => s);
-  if (!online.length) {
-    const states =
-      entries.map(([s, st]) => `${s}(${st})`).join(", ") || "列表为空";
-    die(`没有处于 device 状态的设备（${states}）；模拟器请先 --host 连接`);
-  }
-  const groups = new Map();
-  for (const s of online) {
-    const id = deviceIdentity(s);
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(s);
-  }
-  if (groups.size > 1) {
-    const listing = online.map((s) => `  ${s}`).join("\n");
-    die(`检测到多台不同设备，请用 --serial 指定其一:\n${listing}`);
-  }
-  const cands = groups.values().next().value;
-  if (host && cands.includes(host)) return host;
-  // 同一设备 USB/TCP 并存时优先 USB（serial 不含冒号），拉取更快更稳
-  cands.sort((a, b) =>
-    a.includes(":") === b.includes(":")
-      ? a.localeCompare(b)
-      : a.includes(":")
-        ? 1
-        : -1,
-  );
-  const chosen = cands[0];
-  if (cands.length > 1) {
-    const others = cands.filter((s) => s !== chosen).join(", ");
-    console.log(`多路连接收敛到 ${chosen}（其余: ${others}）`);
-  }
-  return chosen;
 }
 
 // 从 `ls -l` 一行解析字节大小，解析失败返回 null
@@ -248,13 +187,26 @@ function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
-  if (!existsSync(ADB)) die(`未找到 ${ADB}`);
-  if (args.host) console.log(adb(["connect", args.host]).trim());
+  if (!existsSync(ADB_PATH)) die(`未找到 ${ADB_PATH}`);
+  if (args.host) {
+    const out = connectHost(args.host);
+    if (out?.trim()) console.log(out.trim());
+  }
   if (!args.skinIds.length && !args.all && args.list === null && !args.index) {
     die("需要皮肤 id 或 --all / --list / --index 之一");
   }
 
-  const serial = resolveSerial(args.serial, args.host);
+  let device;
+  try {
+    device = resolveDevice({ serial: args.serial, host: args.host, scan: true });
+  } catch (err) {
+    die(err.message);
+  }
+  if (device.converged)
+    console.log(
+      `多路连接收敛到 ${device.serial}（其余: ${device.others.join(", ")}）`,
+    );
+  const { serial } = device;
   const pkg = detectPackage(serial, args.package);
   console.log(`包名: ${pkg}`);
 
