@@ -6,6 +6,7 @@
 
 ## 构建链路
 - `npm run apk`（scripts/build_apk.mjs）= vite build → cap sync → gradle → 产物提升 android/SIREN.apk；`--skip-web` 只跑 gradle。环境要点（JDK 21 自动探测 / sdk.dir 正斜杠 / GRADLE_USER_HOME=.tmp/gradle-home）见脚本头注。
+- `npm run release <版本号>`（scripts/release.mjs）= 写回版本号 → 复用 build_apk.mjs 全量 debug 构建 → 产物改名归档 release/SIREN-v<版本>.apk（仓库根 gitignore 目录，与 android/SIREN.apk 开发产物分开）。版本号唯一来源是 android/app/build.gradle（versionCode = major*10000 + minor*100 + patch 推导，versionName 直写），package.json version 只跟随；产出 debug 签名包可直接分发。
 - lua 随包基线 public/lua/（gitignore）由构建期供给（本地 .tmp/lua/CN 快照优先，curl 社区仓库兜底）；lua.js 三层取数（随包 → IndexedDB → 社区双源）。
 
 ## ASTC 直通（P2a）

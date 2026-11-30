@@ -12,6 +12,7 @@ dist
 dist-ssr
 android/local.properties
 android/SIREN.apk
+release
 public/lua
 *.local
 

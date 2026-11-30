@@ -70,6 +70,15 @@ cd android && ./gradlew assembleDebug    # APK: app/build/outputs/apk/debug/app-
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+上述链路已由脚本封装：
+
+```
+npm run apk <options>        # scripts/build_apk.mjs：vite build → cap sync → gradle → 产物提升 android/SIREN.apk（开发用）
+npm run release <版本号>      # scripts/release.mjs：写回版本号（build.gradle + package.json）→ 全量 debug 构建 → release/SIREN-v<版本>.apk
+```
+
+`npm run release 0.1.1` 会把 `android/app/build.gradle` 的 versionName 写为 `0.1.1`、versionCode 按 `major*10000 + minor*100 + patch` 推导（0.1.1 → 101），package.json 的 version 字段跟随写回（仅元数据一致性）；build.gradle 是版本号唯一来源。产出为 debug 签名包，可直接 adb install 分发；归档到仓库根 `release/`（gitignore），与 `android/SIREN.apk` 开发产物分开存放。
+
 环境要点（本机踩过的坑，重装环境时对照）：
 
 - **JDK 21**（Capacitor 8 的 AGP 工具链要求 languageVersion 21）：`D:/Android/openjdk/jdk-21/jdk-21.0.13.1+2`，构建时 `export JAVA_HOME` 指向它。

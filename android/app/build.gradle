@@ -7,8 +7,8 @@ android {
         applicationId "io.github.siren.viewer"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 101
+        versionName "0.1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // AIDL 文件桥（IFileBridge）需要显式开启：AGP 8 默认关闭 aidl buildFeature
         buildFeatures {

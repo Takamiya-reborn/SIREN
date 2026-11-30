@@ -1,14 +1,15 @@
 {
   "name": "siren",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.1",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
     "test": "node scripts/tests/run_all.mjs",
     "update": "node scripts/update.js",
-    "apk": "node scripts/build_apk.mjs"
+    "apk": "node scripts/build_apk.mjs",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "@alexaltea/capstone-js": "^5.0.9",
