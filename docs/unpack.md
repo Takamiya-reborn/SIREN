@@ -90,10 +90,10 @@ AnyState 转移自带过渡时长（`m_TransitionDuration`，`m_HasFixedDuration
 
 ani 动态皮肤使用 spine 骨架动画而非 Cubism。资源成对出现：主 bundle `spinepainting/<painting>` 只含 SkeletonGraphic UI 预制体，骨架数据在伴生 `<painting>_res` bundle 中（SkeletonDataAsset、SpineAtlasAsset、.skel 二进制、.atlas 文本与 ASTC 贴图）。
 
-- `.skel` 是 spine 3.8 系二进制，语法以游戏 spine-unity 程序集的 SkeletonBinary.ReadSkeletonData 为准（nonessential 时头尾各多一个调试占位 int，是与官方 3.8 语法的分歧点）；`spineSkel.js` 的 `parseSkel()` 解析、`toSpine38Json()` 转换为 pixi-spine 3.8 读取器方言的 JSON（skins 数组形态、时间轴按名键控、加权顶点平铺单数组等）。美术迭代遗留的旧附件名悬挂引用按同槽位附件名集合做最长公共前缀修补，修补后仍落空的 deform 条目丢弃；
+- `.skel` 是 spine 4.3 系二进制（CN 9.8 客户端起全量 4.3.23，含老皮肤重导出），语法以官方 spine 4.3 运行时 SkeletonBinary 为准（实测无游戏魔改）；`spineSkel.js` 的 `parseSkel()` 解析、`toSpine41Json()` 转换为官方 spine 4.1 JSON 方言，由 @pixi-spine/runtime-4.1 加载。解析完强制校验读满全部字节，语法分歧宁可爆错不静默；
 - `spineBake.js` 的 `bakeSpine()` 消费主 bundle 与 `_res` 两个 bundle：变体表取 res 内全部 SkeletonDataAsset；分层预制体（根 GameObject 子层级按序挂多个 SkeletonGraphic，共享坐标系）落 `parts` 有序分区表，单骨架走默认变体；
 - 贴图统一翻转口径为标准 top-down PNG（`decodeAstcTexture()` flip 默认 true），pixi-spine 无 spine-unity 的内部 UV 转换；
-- 贴图是预乘 alpha（spine PMA 导出，游戏以 PMA 材质混合渲染）：spine-unity 的 PMA 标志记在材质 shader 上，`.atlas` 原文没有该行，落盘时在每个 page 的 `repeat:` 行后补写 `pma: true`，浏览器端 pixi-spine 据此按 `ALPHA_MODES.PMA` 加载（不补则上传时二次预乘，羽化边缘发黑）；
+- 贴图 alpha 语义：4.x 导出为直通 alpha（半透明像素 RGB > A 逐像素实测），而 4.x 编辑器会按导出设置把 `pma: true` 写进 `.atlas`（spine-unity 的真实 PMA 开关在材质 shader 上不读该行，属假声明）——pixi-spine 却信该行，落盘时剥离 `pma:` 行按直通加载（与 3.8 时代相反：当时是真预乘需注入）；atlas 文本为 4.x 格式（区域键 `bounds:x,y,w,h` + `rotate:90`），pixi-spine 的 AtlasReader 两代键都认；
 - .skel/.atlas 的 TextAsset 必须经 `info.object.data` 取原始字节——typetree 的 m_Script 经 UTF-8 解码已毁二进制段。
 
 ani 皮肤产物与 L2D 皮肤同目录约定（见第 4 节）。
@@ -130,9 +130,9 @@ ani（spine）皮肤的产物布局：
 <out_dir>/
 ├── <id>.spine.json        # 元数据：painting、名称、默认变体、变体表（骨架/图集/贴图、
 │                          #   startingAnimation/startingLoop/initialSkin）、分层预制体 parts
-├── <变体>.json            # spine 3.8 JSON（pixi-spine 方言）
+├── <变体>.json            # spine 4.1 JSON（官方方言，pixi-spine all-4.1 加载）
 ├── <变体>.skel            # 原始 .skel 字节归档
-├── <变体>.atlas           # 图集描述文本（含烘焙补写的 pma: true 行）
+├── <变体>.atlas           # 图集描述文本（4.x 原文剥离 pma 假声明后落盘）
 └── <atlas 页名>.png       # 贴图（top-down 行序）
 ```
 
@@ -158,7 +158,7 @@ ani（spine）皮肤的产物布局：
 | `ship_l2d` 参数机              | 参数拖拽、档位吸附、回弹和触发器         |
 | `listener_data`                | 机器间参数联动与 idle 换挡               |
 | `effect` AnimationClip         | 常驻氛围参数叠加                         |
-| SkeletonDataAsset / .skel / .atlas | ani 皮肤骨架动画（pixi-spine 3.8 加载；initialSkin 语义回落 skins[1]，变体切换重挂） |
+| SkeletonDataAsset / .skel / .atlas | ani 皮肤骨架动画（spine 4.3 → 4.1 JSON，pixi-spine all-4.1 加载；initialSkin 语义回落 skins[1]，变体切换重挂） |
 | `change_skin` 配置 + changeskin 转场骨架 | 双形态形态开关的全屏转场覆盖层（骨架事件 `action`/`finish` 驱动换挂与换入；探查阶段，见 3.5 节） |
 
 因此，提取脚本的目标不是只生成一套静态模型，而是把渲染资源、动画路由、参数默认值和游戏控制层拆成可检查的文件，再由查看器重新组合成可交互模型。

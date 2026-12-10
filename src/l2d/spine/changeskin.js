@@ -5,7 +5,7 @@
  * 无取景 offset；模型换挂会把新模型插到覆盖层之上，播放期逐帧自置顶对冲。
  */
 import { Loader } from "pixi.js";
-import { Spine } from "@pixi-spine/all-3.8";
+import { Spine } from "@pixi-spine/all-4.1";
 import { changeskinUrl, fetchJson } from "../../platform/assets.js";
 
 /** 游戏 SkeletonDataAsset 的解析 scale（0.01），与 spineMount 同源 */
@@ -43,7 +43,10 @@ async function loadChangeOverlay(action) {
           return reject(
             new Error(res?.error?.message ?? "spine 转场资源解析失败"),
           );
-        resolve(new Spine(res.spineData));
+        // 与 spineMount 同口径：墙钟 dt 钳到 0.2s，失焦回焦帧不打坏时间轴
+        const spine = new Spine(res.spineData);
+        spine.localDelayLimit = 0.2;
+        resolve(spine);
       });
       loader.onError.add((err) => reject(err));
     });

@@ -1,14 +1,14 @@
 // Ani（spine）皮肤烘焙（平台无关）：spinepainting/<painting> 主 bundle（SkeletonGraphic 预制体）
 // + <painting>_res（SkeletonDataAsset / SpineAtlasAsset / .skel / .atlas / Texture2D）
 // -> <皮肤>.spine.json 元数据 + 各骨架变体 <变体>.json
-//（spine 3.8 JSON，spineSkel.toSpine38Json 转换）+ <变体>.atlas + 贴图。
+//（spine 4.1 JSON，spineSkel.toSpine41Json 转换）+ <变体>.atlas + 贴图。
 // 产物经 sink(relPath, bytes) 收集（CLI 落盘 / 移动端进内存 FileStore），贴图编码由
 // emitImage 钩子注入（CLI 解码出 PNG 字节，移动端 ASTC 原始块直通）。
 //
 // 注意：.skel/.atlas 的 TextAsset 必须经 info.object.data 取原始字节，
 // typetree 的 m_Script 经 UTF-8 解码已毁二进制段（详见 spineSkel.js 头注）。
 
-import { parseSkel, toSpine38Json } from "./spineSkel.js";
+import { parseSkel, toSpine41Json } from "./spineSkel.js";
 
 /** 主 bundle 是否 spine（MonoScript 表里有 SkeletonGraphic 而非 Cubism 全家桶）。 */
 export function isSpineBundle(bundle) {
@@ -198,9 +198,18 @@ export async function bakeSpine(
     const atlasRef = tree.atlasAssets[0];
     const atlasTree = atlasRef ? monoByPath(BigInt(atlasRef.m_PathID)) : null;
     // SpineAtlasAsset.atlasFile 指向 _res 内的 .atlas TextAsset（不是 MonoBehaviour）
-    const atlasText = atlasTree
+    let atlasText = atlasTree
       ? (textAssets.get(BigInt(atlasTree.atlasFile.m_PathID)) ?? null)
       : null;
+    // 4.x 导出的 atlasAssets 接线可能错挂（bawu_2 实测：非 hx SkeletonDataAsset 指向
+    // hx Atlas）——按变体名匹配 .atlas TextAsset 纠偏，匹配不到才沿用原引用
+    if (atlasText && atlasText.name !== `${variant}.atlas`) {
+      const fixed = textByName(`${variant}.atlas`);
+      if (fixed) {
+        warn(`${variant}: atlasAssets 错接 ${atlasText.name}，按名纠偏为 ${fixed.name}`);
+        atlasText = fixed;
+      }
+    }
     // 分区身份与起播元数据来自该骨架自己的 SkeletonGraphic（每个分区各有一份）
     const partIndex = composition
       ? composition.findIndex(
@@ -223,7 +232,7 @@ export async function bakeSpine(
   if (!variants.length)
     throw new Error("未找到 SkeletonDataAsset（_res bundle）");
 
-  // --- 骨架解析 + spine 3.8 JSON 落盘（原始 .skel 一并归档，字节与包内 TextAsset 一致）
+  // --- 骨架解析 + spine 4.1 JSON 落盘（原始 .skel 一并归档，字节与包内 TextAsset 一致）
   let canvas = null;
   const encoder = new TextEncoder();
   for (const [index, v] of variants.entries()) {
@@ -237,12 +246,15 @@ export async function bakeSpine(
       height: parsed.height,
     };
     // 转场镜头安全区（按动画归档）：挂载层 contain 贴合，整段动画主画面恒覆盖视口
-    const covers = cameraCoverRects(parsed);
+    const covers = cameraCoverRects(parsed, warn);
     if (covers) v.covers = covers;
     if (v.default || !canvas) canvas = v.canvas;
     v.skeleton = `${v.variant}.json`;
     v.raw = `${v.variant}.skel`;
-    sink(v.skeleton, encoder.encode(JSON.stringify(toSpine38Json(parsed))));
+    sink(
+      v.skeleton,
+      encoder.encode(JSON.stringify(toSpine41Json(parsed, warn))),
+    );
     sink(v.raw, raw);
     onProgress(
       10 + Math.round((30 * (index + 1)) / variants.length),
@@ -265,13 +277,16 @@ export async function bakeSpine(
   for (const v of variants) {
     if (!v.atlas) throw new Error(`变体 ${v.variant} 的 atlas 引用落空`);
     const atlasText = textAssets.get(BigInt(v.atlasPathId));
-    // 贴图是预乘 alpha（spine PMA 导出，游戏材质按 PMA 混合）；spine-unity 的 PMA 标志
-    // 在材质 shader 上，TextAsset 原文没有该行，写入后 pixi-spine 把页面标为
-    // ALPHA_MODES.PMA，上传时不再做二次预乘（否则羽化边缘发黑）。
+    // 贴图 alpha 语义：逐像素实测（半透明像素 RGB vs A）4.x 导出为直通 alpha——
+    // 预乘导出时 RGB ≤ A 恒成立，实测大量 RGB > A 即铁证直通。4.x 编辑器会按导出
+    // 设置把 pma: true 写进 atlas 文本，但 spine-unity 的真实 PMA 开关在材质
+    // shader 上不读这行，该行是假声明（bawu_2 实测声明 true 而贴图直通）；pixi-spine
+    // 却信这行——剥离之，一律按默认 UNPACK（直通）加载。3.8 时代贴图是真预乘且
+    // atlas 无此行（需注入），4.x 相反：有声明但贴图直通（需剥离）。
     const text = scaleAtlasPages(
       new TextDecoder().decode(atlasText.data),
       texDims,
-    ).replace(/^repeat:.+$/gm, (line) => `${line}\npma: true`);
+    ).replace(/^pma:[^\r\n]*(\r?\n)?/gm, "");
     sink(v.atlas, encoder.encode(text));
   }
   for (const v of variants) delete v.atlasPathId;
@@ -313,36 +328,52 @@ export async function bakeSpine(
  * 缩放/平移）在各动画全程的时间交集矩形——视口 contain 贴合此矩形即保证整段动画
  * 主画面恒覆盖（镜头骨推拉平移不露边）。按动画名归档，坐标为挂载本地 px（×解析
  * scale，y-down）。pixi-spine 的 yDown 只在根骨骼取负 scaleY。 */
-function cameraCoverRects(parsed) {
+function cameraCoverRects(parsed, warn = console.warn) {
   // 主画面槽位 = 附件面积最大者（region/mesh 的 width×height）
   let best = null;
-  for (const skin of parsed.skins) {
-    for (const att of skin.attachments) {
-      const area = (att.width ?? 0) * (att.height ?? 0);
-      if (!best || area > best.area) best = { area, slot: att.slot, att };
+  const skinsFor = [parsed.defaultSkin, ...parsed.skins].filter(Boolean);
+  for (const skin of skinsFor) {
+    for (const key of Object.keys(skin.attachments)) {
+      const entry = skin.attachments[key];
+      for (const { attachment: att } of entry.attachments) {
+        const area = (att.width ?? 0) * (att.height ?? 0);
+        if (!best || area > best.area)
+          best = { area, slot: entry.slotIndex, att };
+      }
     }
   }
   if (!best) return null;
-  const boneByName = new Map(parsed.bones.map((b, i) => [b.name, i]));
+  // 骨骼 parent 在 4.3 模型里是索引
   const chain = [];
-  let bi = boneByName.get(parsed.slots[best.slot]?.bone) ?? -1;
+  let bi = parsed.slots[best.slot]?.bone ?? -1;
   while (bi >= 0) {
     chain.unshift(bi);
-    bi = boneByName.get(parsed.bones[bi].parent) ?? -1;
+    bi = parsed.bones[bi].parent ?? -1;
   }
   if (!chain.length) return null;
+
+  // 时间轴帧展平（帧间 next 携带下一帧数据）
+  const flatFrames = (frames) =>
+    frames.flatMap((f) =>
+      f.next
+        ? [
+            { time: f.time, values: f.values },
+            { time: f.next.time, values: f.next.values },
+          ]
+        : [{ time: f.time, values: f.values }],
+    );
 
   // 链上各骨骼对链上动画时间轴的引用（name -> {scale, translate}），无动画的骨骼缺省
   const animTls = new Map();
   for (const anim of parsed.animations) {
     const tls = { scale: [], translate: [], times: new Set() };
-    for (const tl of anim.bones) {
+    for (const tl of anim.boneTimelines) {
+      if (tl.type !== "scale" && tl.type !== "translate") continue;
       if (!chain.includes(tl.boneIndex)) continue;
       const boneName = parsed.bones[tl.boneIndex].name;
-      if (tl.type === 2) tls.scale.push({ bone: boneName, frames: tl.frames });
-      if (tl.type === 1)
-        tls.translate.push({ bone: boneName, frames: tl.frames });
-      for (const f of tl.frames) tls.times.add(f.time);
+      const frames = flatFrames(tl.frames);
+      tls[tl.type].push({ bone: boneName, frames });
+      for (const f of frames) tls.times.add(f.time);
     }
     animTls.set(anim.name, tls);
   }
@@ -369,13 +400,6 @@ function cameraCoverRects(parsed) {
     };
   };
   const IDENT = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-  const setupM = (() => {
-    let M = IDENT;
-    chain.forEach((bi, i) => {
-      M = compose(M, parsed.bones[bi], 1, i === 0 ? -1 : 1);
-    });
-    return M;
-  })();
   // 附件四边形四角（槽位骨骼局部系）
   const att = best.att;
   const hw = ((att.width ?? 0) * (att.scaleX ?? 1)) / 2;
@@ -429,12 +453,12 @@ function cameraCoverRects(parsed) {
         const sTl = tls.scale.find((s) => s.bone === boneName);
         const tTl = tls.translate.find((s) => s.bone === boneName);
         if (sTl) {
-          bone.scaleX *= sampleAt(sTl.frames, t, "x");
-          bone.scaleY *= sampleAt(sTl.frames, t, "y");
+          bone.scaleX *= sampleAt(sTl.frames, t, 0);
+          bone.scaleY *= sampleAt(sTl.frames, t, 1);
         }
         if (tTl) {
-          bone.x += sampleAt(tTl.frames, t, "x");
-          bone.y += sampleAt(tTl.frames, t, "y");
+          bone.x += sampleAt(tTl.frames, t, 0);
+          bone.y += sampleAt(tTl.frames, t, 1);
         }
         M = compose(M, bone, 1, i === 0 ? -1 : 1);
       });
@@ -459,17 +483,18 @@ function cameraCoverRects(parsed) {
   return Object.keys(covers).length ? covers : null;
 }
 
-function sampleAt(frames, t, key) {
-  if (t <= frames[0].time) return frames[0][key];
+function sampleAt(frames, t, idx) {
+  const val = (f) => f.values?.[idx] ?? 0;
+  if (t <= frames[0].time) return val(frames[0]);
   for (let i = 0; i < frames.length - 1; i++) {
     const a = frames[i],
       b = frames[i + 1];
     if (t >= a.time && t <= b.time) {
       const k = (t - a.time) / (b.time - a.time || 1);
-      return a[key] + (b[key] - a[key]) * k;
+      return val(a) + (val(b) - val(a)) * k;
     }
   }
-  return frames[frames.length - 1][key];
+  return val(frames[frames.length - 1]);
 }
 
 /** 按贴图实际尺寸缩写 atlas 页面坐标。页名 = 紧邻根级 size: 行上方的根级名行；

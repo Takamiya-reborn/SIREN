@@ -63,7 +63,7 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。还在因为电脑上需
 - 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
 - `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留“播放中”状态。
 - `src/l2d/` 负责舞台、镜头、动作与手势装配，`src/dragmachine/` 与 `src/interaction/` 负责拖拽参数机与交互状态机；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
-- ani（spine）皮肤走独立挂载链（pixi-spine 3.8），贴图按预乘 alpha（PMA）语义渲染；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
+- ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按预乘 alpha（PMA）语义渲染；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
 - 双形态皮肤（L2D 与 ani 并存）提供形态开关：切换动画由独立的 changeskin 转场覆盖层播放（事件驱动换挂与换入时机），实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
 - 未烘焙 `l2d.json` 的皮肤仍可加载，但会跳过参数机层，退回基础交互路径。
 

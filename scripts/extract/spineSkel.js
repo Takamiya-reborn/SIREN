@@ -1,20 +1,33 @@
-// spine .skel 二进制解析：碧蓝航线 Ani 皮肤的骨架格式（spine 3.8 系，游戏定制读取器的逐字段还原）。
-// 语法权威 = 游戏 HybridCLR 热更程序集 spine-unity.dll 的 SkeletonBinary.ReadSkeletonData（反编译核对）。
+// spine 4.x .skel 二进制解析与 4.1 JSON 转换：碧蓝航线 9.8 客户端起 Ani 皮肤的骨架格式。
+// 语法权威 = 官方 spine-ts 4.3 SkeletonBinary（对 4.3.23 实测骨架逐字段吻合，未见游戏魔改；
+// 3.8 时代的 nonessential 占位 int 在 4.3 骨架中不存在）。
 // 关键点：
-//   - 字节必须是 bundle 内 TextAsset 的原始字节（unityfs-js typetree 的 m_Script 经 UTF-8 解码已毁二进制段，不可用）
-//   - nonessential 为真时：头部多读 fps/imagesPath/debug int/audioPath，每根骨骼、每个顶点型附件、path/point/clipping
-//     附件尾部各多一个 int（游戏用 Debug.Log 调试读取吃掉的占位字段）
-//   - 槽位/皮肤/事件/附件名走 strings 表引用（1 基，0 = null），骨骼名内联
+//   - 头部 = int64 hash + 版本串 + AABB + referenceScale + nonessential + strings 表（官方 4.2 起格式）
+//   - float/int32 大端（C# BinaryWriter 语义）；varint 无符号 7 位续位编码；zigzag 仅用于事件 int
+//   - 字节必须是 bundle 内 TextAsset 的原始字节（typetree 的 m_Script 经 UTF-8 解码已毁二进制段，不可用）
+//   - 字符串要么内联（readString：字节数-1），要么 strings 表引用（1 基，0 = null）
 //
-// parseSkel(bytes) -> 解析树；toSpine38Json(parsed) -> spine 3.8 JSON 文档（供 3.8 系运行时直接加载）。
+// parseSkel(bytes) -> 解析树；toSpine41Json(parsed, warn) -> spine 4.1 JSON 文档（@pixi-spine/runtime-4.1 加载）。
+// 4.2+ 独有特性按降级策略处理（physics/slider 约束与时间轴、inherit 时间轴、drawOrder 文件夹时间轴、clamp 变换约束），
+// 触发即经 warn 上报，不静默丢弃。
 
-import { toHex } from "./bytes.js";
+const INHERIT_NAMES = [
+  "Normal",
+  "OnlyTranslation",
+  "NoRotationOrReflection",
+  "NoScale",
+  "NoScaleOrReflection",
+];
+const BLEND_NAMES = ["normal", "additive", "multiply", "screen"];
+const POSITION_MODES = ["Fixed", "Percent"];
+const SPACING_MODES = ["Length", "Fixed", "Percent"];
+const ROTATE_MODES = ["Tangent", "Chain", "ChainScale"];
+const FROM_PROPS = ["rotate", "x", "y", "scaleX", "scaleY", "shearY"];
 
 export function parseSkel(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // 每步读取前记位置，抛错时带上偏移与十六进制上下文，定位语法分歧点
-  const ctx = () =>
-    `@${p}/${bytes.length}: ${toHex(bytes.subarray(Math.max(0, p - 4), p + 8)).replace(/(..)/g, "$1 ")}`;
+  const ctx = () => `@${p}/${bytes.length}: ${toHexCtx(bytes, p)}`;
   const guard =
     (fn) =>
     (...args) => {
@@ -25,34 +38,29 @@ export function parseSkel(bytes) {
       }
     };
   let p = 0;
-  const _u8 = () => bytes[p++];
-  const _s8 = () => (u8() << 24) >> 24;
-  const _f32 = () => {
+  const strings = [];
+  const u8 = guard(() => bytes[p++]);
+  const f32 = guard(() => {
     const v = dv.getFloat32(p, false);
     p += 4;
     return v;
-  };
-  const _i32 = () => {
+  });
+  const i32 = guard(() => {
     const v = dv.getInt32(p, false);
     p += 4;
     return v;
-  };
-  const _varint = () => {
-    let b = u8(),
-      v = b & 0x7f,
-      sh = 0;
+  });
+  const varint = guard(() => {
+    let b = u8();
+    let v = b & 0x7f;
+    let sh = 0;
     while (b & 0x80) {
       b = u8();
       sh += 7;
       v |= (b & 0x7f) << sh;
     }
     return v;
-  };
-  const u8 = guard(_u8);
-  const s8 = guard(_s8);
-  const f32 = guard(_f32);
-  const i32 = guard(_i32);
-  const varint = guard(_varint);
+  });
   const int = () => varint();
   // ReadInt(false)：zigzag 解码（事件 Int 用）
   const intSigned = () => {
@@ -69,686 +77,962 @@ export function parseSkel(bytes) {
     p += n - 1;
     return s;
   }
-  function strRef() {
+  const strRef = () => {
     const i = varint();
     return i === 0 ? null : strings[i - 1];
-  }
-  // 每帧可选曲线：0/缺省=线性，1=stepped，2=bezier 4 float
-  function curve(frames, i) {
+  };
+  // 通用单值/双值时间轴帧：0/缺省=线性，1=stepped，2=bezier（每值 4 个控制点）
+  const curve1 = () => {
     const t = u8();
-    if (t === 1) frames[i].curve = "stepped";
-    else if (t === 2) frames[i].curve = [f32(), f32(), f32(), f32()];
-  }
-  function readVertices(vertexCount) {
-    if (!bool()) {
+    if (t === 1) return "stepped";
+    if (t === 2) return [[f32(), f32(), f32(), f32()]];
+    return undefined;
+  };
+  const curveN = (n) => {
+    const t = u8();
+    if (t === 1) return "stepped";
+    if (t === 2) {
+      const c = [];
+      for (let i = 0; i < n; i++) c.push([f32(), f32(), f32(), f32()]);
+      return c;
+    }
+    return undefined;
+  };
+  // 加权与否由附件 flag 位决定（4.3 语义，流内无 bool）；
+  // 加权时 vertexCount 后还有一个总条目数 n（骨骼计数表总长 = 顶点数 + 骨骼引用数），循环按 n 走
+  const readVertices = (weighted) => {
+    const vertexCount = int();
+    if (!weighted) {
       const v = [];
       for (let i = 0; i < vertexCount * 2; i++) v.push(f32());
-      return { vertices: v, bones: null };
+      return { vertexCount, vertices: v, bones: null };
     }
+    const n = int();
     const bones = [];
     const verts = [];
-    for (let i = 0; i < vertexCount; i++) {
+    for (let b = 0; b < n; ) {
       const bn = int();
       bones.push(bn);
+      b++;
       for (let j = 0; j < bn; j++) {
         bones.push(int());
+        b++;
         verts.push(f32(), f32(), f32());
       }
     }
-    return { vertices: verts, bones };
-  }
-  const readShortArray = () => {
-    const n = int();
-    const v = [];
-    for (let i = 0; i < n; i++) v.push((u8() << 8) | u8());
-    return v;
+    return { vertexCount, vertices: verts, bones };
   };
   const readFloatArray = (n) => {
     const v = [];
     for (let i = 0; i < n; i++) v.push(f32());
     return v;
   };
+  // 4.3 起三角形表每项是 varint（3.8 是大端 u16）
+  const readShortArray = (n) => {
+    const v = [];
+    for (let i = 0; i < n; i++) v.push(int());
+    return v;
+  };
 
-  const hash = str();
+  // ---- 头部与 strings 表 ----
+  const lowHash = i32();
+  const highHash = i32();
   const version = str();
   const x = f32(),
     y = f32(),
     width = f32(),
     height = f32();
+  const referenceScale = f32();
   const nonessential = bool();
   let fps, imagesPath, audioPath;
   if (nonessential) {
     fps = f32();
     imagesPath = str();
-    varint(); // 游戏 Debug.Log 调试读取的占位 int
     audioPath = str();
   }
-
-  const strings = [];
-  {
-    const n = int();
-    for (let i = 0; i < n; i++) strings.push(str());
+  const strCount = int();
+  for (let i = 0; i < strCount; i++) {
+    const s = str();
+    if (s === null)
+      throw new Error(`spineSkel: strings 表第 ${i} 项为 null ${ctx()}`);
+    strings.push(s);
   }
 
+  // ---- 骨骼 ----
+  const boneCount = int();
   const bones = [];
-  {
-    const n = int();
-    for (let j = 0; j < n; j++) {
-      const name = str();
-      const parent = j === 0 ? null : bones[int()];
-      const rotation = f32(),
-        bx = f32(),
-        by = f32(),
-        scaleX = f32(),
-        scaleY = f32(),
-        shearX = f32(),
-        shearY = f32(),
-        length = f32();
-      const mode = int();
-      const skinRequired = bool();
-      if (nonessential) i32();
-      bones.push({
-        name,
-        parent: parent?.name ?? null,
-        rotation,
-        x: bx,
-        y: by,
-        scaleX,
-        scaleY,
-        shearX,
-        shearY,
-        length,
-        mode,
-        skinRequired,
-      });
+  for (let i = 0; i < boneCount; i++) {
+    const name = str();
+    const parent = i === 0 ? null : int();
+    const rotation = f32(),
+      bx = f32(),
+      by = f32(),
+      scaleX = f32(),
+      scaleY = f32(),
+      shearX = f32(),
+      shearY = f32();
+    const inherit = u8();
+    const length = f32();
+    const skinRequired = bool();
+    let color, icon, visible;
+    if (nonessential) {
+      color = i32();
+      icon = str();
+      const iconSize = f32();
+      const iconRotation = f32();
+      visible = bool();
     }
+    bones.push({
+      name,
+      parent,
+      rotation,
+      x: bx,
+      y: by,
+      scaleX,
+      scaleY,
+      shearX,
+      shearY,
+      inherit: INHERIT_NAMES[inherit] ?? inherit,
+      length,
+      skinRequired,
+      color,
+      icon,
+      visible,
+    });
   }
 
+  // ---- 槽位 ----
+  const slotCount = int();
   const slots = [];
-  {
-    const n = int();
-    for (let k = 0; k < n; k++) {
-      const name = str();
-      const bone = bones[int()]?.name;
-      const rgba = i32();
-      const rgba2 = i32();
-      const attachment = strRef();
-      const blend = int();
-      slots.push({ name, bone, rgba, rgba2, attachment, blend });
-    }
+  for (let i = 0; i < slotCount; i++) {
+    const name = str();
+    const bone = int();
+    const color = i32();
+    const darkColor = i32();
+    const attachment = strRef();
+    const blendMode = BLEND_NAMES[int()] ?? int();
+    if (nonessential) u8(); // visible
+    slots.push({ name, bone, color, darkColor, attachment, blendMode });
   }
 
-  const ik = [];
-  {
-    const n = int();
-    for (let l = 0; l < n; l++) {
-      const name = str();
-      const order = int();
-      const skinRequired = bool();
-      const bonesList = [];
-      {
-        const bn = int();
-        for (let m = 0; m < bn; m++) bonesList.push(int());
+  // ---- 约束（统一循环，类型字节分派）----
+  const constraintCount = int();
+  const constraints = [];
+  const parseTransformProps = (flags) => {
+    // flags>>5 个属性映射：from 属性 -> [to 属性列表（offset/max/scale）]
+    const propCount = flags >> 5;
+    const properties = [];
+    for (let k = 0; k < propCount; k++) {
+      const from = u8();
+      const fromOffset = f32();
+      const toCount = u8();
+      const to = [];
+      for (let t = 0; t < toCount; t++) {
+        const type = u8();
+        const offset = f32();
+        const max = f32();
+        const scale = f32();
+        to.push({ type, offset, max, scale });
       }
+      properties.push({ from, fromOffset, to });
+    }
+    return properties;
+  };
+  for (let i = 0; i < constraintCount; i++) {
+    const name = str();
+    const type = u8();
+    if (type === 0) {
+      // IK
+      const boneCount2 = int();
+      const bones2 = [];
+      for (let k = 0; k < boneCount2; k++) bones2.push(int());
       const target = int();
-      const mix = f32(),
-        softness = f32();
-      const bend = s8(),
-        compress = bool(),
-        stretch = bool(),
-        uniform = bool();
-      ik.push({
+      const flags = u8();
+      const scaleYMode = (flags & 2) !== 0 ? u8() : null;
+      const mix = (flags & 32) !== 0 && (flags & 64) !== 0 ? f32() : null;
+      const softness = (flags & 128) !== 0 ? f32() : null;
+      constraints.push({
+        type: "ik",
         name,
-        order,
-        skinRequired,
-        bones: bonesList,
+        bones: bones2,
         target,
+        skinRequired: (flags & 1) !== 0,
+        bendPositive: (flags & 4) === 0,
+        compress: (flags & 8) !== 0,
+        stretch: (flags & 16) !== 0,
+        scaleYMode,
         mix,
         softness,
-        bend,
-        compress,
-        stretch,
-        uniform,
       });
-    }
-  }
-
-  const transform = [];
-  {
-    const n = int();
-    for (let i = 0; i < n; i++) {
-      const name = str();
-      const order = int();
-      const skinRequired = bool();
-      const bonesList = [];
-      {
-        const bn = int();
-        for (let m = 0; m < bn; m++) bonesList.push(int());
-      }
-      const target = int();
-      const local = bool(),
-        relative = bool();
-      const offsetRotation = f32(),
-        offsetX = f32(),
-        offsetY = f32(),
-        offsetScaleX = f32(),
-        offsetScaleY = f32(),
-        offsetShearY = f32();
-      const rotateMix = f32(),
-        translateMix = f32(),
-        scaleMix = f32(),
-        shearMix = f32();
-      transform.push({
+    } else if (type === 1) {
+      // path
+      const boneCount2 = int();
+      const bones2 = [];
+      for (let k = 0; k < boneCount2; k++) bones2.push(int());
+      const targetSlot = int();
+      const flags = u8();
+      constraints.push({
+        type: "path",
         name,
-        order,
-        skinRequired,
-        bones: bonesList,
-        target,
-        local,
-        relative,
-        offsetRotation,
-        offsetX,
-        offsetY,
-        offsetScaleX,
-        offsetScaleY,
-        offsetShearY,
-        rotateMix,
-        translateMix,
-        scaleMix,
-        shearMix,
+        bones: bones2,
+        target: targetSlot,
+        skinRequired: (flags & 1) !== 0,
+        positionMode: POSITION_MODES[(flags >> 1) & 1],
+        spacingMode: SPACING_MODES[(flags >> 2) & 3],
+        rotateMode: ROTATE_MODES[(flags >> 4) & 3],
+        offsetRotation: (flags & 128) !== 0 ? f32() : 0,
+        position: f32(),
+        spacing: f32(),
+        mixRotate: f32(),
+        mixX: f32(),
+        mixY: f32(),
       });
-    }
-  }
-
-  const path = [];
-  {
-    const n = int();
-    for (let i = 0; i < n; i++) {
-      const name = str();
-      const order = int();
-      const skinRequired = bool();
-      const bonesList = [];
-      {
-        const bn = int();
-        for (let m = 0; m < bn; m++) bonesList.push(int());
-      }
-      const target = int();
-      const positionMode = int(),
-        spacingMode = int(),
-        rotateMode = int();
-      const offsetRotation = f32(),
-        position = f32(),
-        spacing = f32(),
-        rotateMix = f32(),
-        translateMix = f32();
-      path.push({
+    } else if (type === 2) {
+      // transform
+      const boneCount2 = int();
+      const bones2 = [];
+      for (let k = 0; k < boneCount2; k++) bones2.push(int());
+      const source = int();
+      const flags = u8();
+      const properties = parseTransformProps(flags);
+      const offFlags = u8();
+      const offsets = [];
+      for (const bit of [1, 2, 4, 8, 16, 32])
+        offsets.push((offFlags & bit) !== 0 ? f32() : 0);
+      const mixFlags = u8();
+      const mixes = [];
+      for (const bit of [1, 2, 4, 8, 16, 32])
+        mixes.push((mixFlags & bit) !== 0 ? f32() : null);
+      constraints.push({
+        type: "transform",
         name,
-        order,
-        skinRequired,
-        bones: bonesList,
-        target,
-        positionMode,
-        spacingMode,
-        rotateMode,
-        offsetRotation,
-        position,
-        spacing,
-        rotateMix,
-        translateMix,
+        bones: bones2,
+        source,
+        skinRequired: (flags & 1) !== 0,
+        localSource: (flags & 2) !== 0,
+        localTarget: (flags & 4) !== 0,
+        additive: (flags & 8) !== 0,
+        clamp: (flags & 16) !== 0,
+        properties,
+        offsets,
+        mixes,
       });
-    }
-  }
-
-  const readAttachment = (slotIndex, attachmentName) => {
-    let name = strRef();
-    if (name === null) name = attachmentName;
-    const type = u8();
-    const a = { name, type };
-    switch (type) {
-      case 0: {
-        // Region
-        let path = strRef();
-        if (path === null) path = name;
-        const rotation = f32(),
-          ax = f32(),
-          ay = f32(),
-          scaleX = f32(),
-          scaleY = f32(),
-          w = f32(),
-          h = f32();
-        const rgba = i32();
-        Object.assign(a, {
-          path,
-          rotation,
-          x: ax,
-          y: ay,
-          scaleX,
-          scaleY,
-          width: w,
-          height: h,
-          rgba,
-        });
-        break;
+    } else if (type === 3) {
+      // physics（官方 4.3 语义；实测游戏骨架未使用，保留完整解码供校验）
+      const bone = int();
+      const flags = u8();
+      const c = {
+        type: "physics",
+        name,
+        bone,
+        skinRequired: (flags & 1) !== 0,
+        x: (flags & 2) !== 0 ? f32() : 0,
+        y: (flags & 4) !== 0 ? f32() : 0,
+        rotate: (flags & 8) !== 0 ? f32() : 0,
+        scaleX: (flags & 16) !== 0 ? f32() : 1,
+        shearX: (flags & 32) !== 0 ? f32() : 0,
+        limit: (flags & 64) !== 0 ? f32() : 5000,
+        step: 1 / u8(),
+        inertia: f32(),
+        strength: f32(),
+        damping: f32(),
+        massInverse: (flags & 128) !== 0 ? f32() : 1,
+        wind: f32(),
+        gravity: f32(),
+      };
+      const flags2 = u8();
+      c.mix = (flags2 & 128) !== 0 ? f32() : 1;
+      constraints.push(c);
+    } else if (type === 4) {
+      // slider（官方 4.3 语义；fromType 越界时读取器直接跳到下一条约束）
+      const flags = u8();
+      const c = {
+        type: "slider",
+        name,
+        skinRequired: (flags & 1) !== 0,
+        loop: (flags & 2) !== 0,
+      };
+      if ((flags & 8) !== 0) {
+        const value = f32();
+        if (nonessential && (flags & 64) !== 0) c.max = value;
+        else c.time = value;
       }
-      case 1: {
-        // Boundingbox
-        const vc = int();
-        const verts = readVertices(vc);
-        if (nonessential) i32();
-        Object.assign(a, { worldVerticesLength: vc * 2, ...verts });
-        break;
-      }
-      case 2: {
-        // Mesh
-        let path = strRef();
-        if (path === null) path = name;
-        const rgba = i32();
-        const vc = int();
-        const uvs = readFloatArray(vc * 2);
-        const triangles = readShortArray();
-        const verts = readVertices(vc);
-        const hull = int();
-        let edges, mw, mh;
-        if (nonessential) {
-          edges = readShortArray();
-          mw = f32();
-          mh = f32();
+      if ((flags & 16) !== 0) c.mix = (flags & 32) !== 0 ? f32() : 1;
+      if ((flags & 64) !== 0) {
+        c.local = (flags & 128) !== 0;
+        c.bone = int();
+        const offset = f32();
+        const fromType = u8();
+        if (fromType > 5) {
+          constraints.push(c);
+          continue;
         }
-        Object.assign(a, {
-          path,
-          rgba,
-          worldVerticesLength: vc * 2,
-          uvs,
-          triangles,
-          ...verts,
-          hull,
-          edges,
-          w: mw,
-          h: mh,
-        });
-        break;
+        c.property = FROM_PROPS[fromType];
+        c.offset = offset;
+        c.offset2 = f32();
+        c.scale = f32();
       }
-      case 3: {
-        // Linkedmesh
-        let path = strRef();
-        if (path === null) path = name;
-        const rgba = i32();
-        const skin = strRef();
-        const parent = strRef();
-        const inheritDeform = bool();
-        let mw, mh;
-        if (nonessential) {
-          mw = f32();
-          mh = f32();
-        }
-        Object.assign(a, {
-          path,
-          rgba,
-          skin,
-          parent,
-          inheritDeform,
-          w: mw,
-          h: mh,
-        });
-        break;
-      }
-      case 4: {
-        // Path
-        const closed = bool(),
-          constantSpeed = bool();
-        const vc = int();
-        const verts = readVertices(vc);
-        const lengths = [];
-        for (let i = 0; i < Math.floor(vc / 3); i++) lengths.push(f32());
-        if (nonessential) i32();
-        Object.assign(a, {
-          closed,
-          constantSpeed,
-          worldVerticesLength: vc * 2,
-          ...verts,
-          lengths,
-        });
-        break;
-      }
-      case 5: {
-        // Point
-        const rotation = f32(),
-          px = f32(),
-          py = f32();
-        if (nonessential) i32();
-        Object.assign(a, { rotation, x: px, y: py });
-        break;
-      }
-      case 6: {
-        // Clipping
-        const endSlot = int();
-        const vc = int();
-        const verts = readVertices(vc);
-        if (nonessential) i32();
-        Object.assign(a, { endSlot, worldVerticesLength: vc * 2, ...verts });
-        break;
-      }
-      default:
-        throw new Error(
-          `spineSkel: 未知附件类型 ${type} @${p - 1}（槽位 ${slotIndex}，附件 ${attachmentName}）`,
-        );
-    }
-    return a;
-  };
-  const readSkin = (name) => {
-    let count;
-    const skin = { name, bones: [], constraints: [], attachments: [] };
-    if (name === undefined) {
-      // default skin：count==0 即无 default
-      count = int();
-      if (count === 0) return null;
-      skin.name = "default";
+      constraints.push(c);
     } else {
-      const bn = int();
-      for (let i = 0; i < bn; i++) skin.bones.push(int());
-      for (const kind of ["ik", "transform", "path"]) {
-        const cn = int();
-        for (let i = 0; i < cn; i++) skin.constraints.push([kind, int()]);
-      }
-      count = int();
+      throw new Error(`spineSkel: 未知约束类型 ${type}（${name}）${ctx()}`);
     }
-    for (let m = 0; m < count; m++) {
-      const slot = int();
-      const an = int();
-      for (let i = 0; i < an; i++) {
-        const aname = strRef();
-        skin.attachments.push({
-          slot,
-          name: aname,
-          ...readAttachment(slot, aname),
-        });
+  }
+
+  // ---- 附件（默认皮肤 + 命名皮肤）----
+  const readAttachment = (slotIndex, placeholder) => {
+    const flags = u8();
+    const type = flags & 7;
+    const name = (flags & 8) !== 0 ? strRef() : placeholder;
+    if (type === 0) {
+      // region
+      const hasPath = (flags & 16) !== 0;
+      const path = hasPath ? strRef() : name;
+      const color = (flags & 32) !== 0 ? i32() : -1;
+      const sequence = (flags & 64) !== 0 ? readSequence() : null;
+      const rotation = (flags & 128) !== 0 ? f32() : 0;
+      const ax = f32(),
+        ay = f32(),
+        scaleX = f32(),
+        scaleY = f32(),
+        aw = f32(),
+        ah = f32();
+      return {
+        type: "region",
+        name,
+        path,
+        color,
+        sequence,
+        rotation,
+        x: ax,
+        y: ay,
+        scaleX,
+        scaleY,
+        width: aw,
+        height: ah,
+      };
+    }
+    if (type === 1) {
+      // bounding box
+      const vertices = readVertices((flags & 16) !== 0);
+      const color = nonessential ? i32() : 0;
+      return { type: "boundingbox", name, vertices, color };
+    }
+    if (type === 2) {
+      // mesh：uvs 为 2N 个 float（每顶点 u,v），三角形数 = (2N - hull - 2)×3（官方口径）
+      const hasPath = (flags & 16) !== 0;
+      const path = hasPath ? strRef() : name;
+      const color = (flags & 32) !== 0 ? i32() : -1;
+      const sequence = (flags & 64) !== 0 ? readSequence() : null;
+      const hullLength = int();
+      const vertices = readVertices((flags & 128) !== 0);
+      const uvs = readFloatArray(vertices.vertexCount * 2);
+      const triangles = readShortArray(
+        (vertices.vertexCount * 2 - hullLength - 2) * 3,
+      );
+      let timelineSlots = null;
+      const slotCount2 = int();
+      if (slotCount2 > 0) {
+        timelineSlots = [];
+        for (let k = 0; k < slotCount2; k++) timelineSlots.push(int());
       }
+      let edges = null,
+        mw = 0,
+        mh = 0;
+      if (nonessential) {
+        edges = readShortArray(int());
+        mw = f32();
+        mh = f32();
+      }
+      return {
+        type: "mesh",
+        name,
+        path,
+        color,
+        sequence,
+        hullLength,
+        vertices,
+        uvs,
+        triangles,
+        timelineSlots,
+        edges,
+        width: mw,
+        height: mh,
+      };
+    }
+    if (type === 3) {
+      // linked mesh：skinIndex + slotIndex + 占位名定位源网格
+      const hasPath = (flags & 16) !== 0;
+      const path = hasPath ? strRef() : name;
+      const color = (flags & 32) !== 0 ? i32() : -1;
+      const sequence = (flags & 64) !== 0 ? readSequence() : null;
+      const inheritTimelines = (flags & 128) !== 0;
+      const sourceSlotIndex = int();
+      const sourceSkinIndex = int();
+      const source = strRef();
+      let mw = 0,
+        mh = 0;
+      if (nonessential) {
+        mw = f32();
+        mh = f32();
+      }
+      return {
+        type: "linkedmesh",
+        name,
+        path,
+        color,
+        sequence,
+        inheritTimelines,
+        sourceSlotIndex,
+        sourceSkinIndex,
+        source,
+        width: mw,
+        height: mh,
+      };
+    }
+    if (type === 4) {
+      // path
+      const vertices = readVertices((flags & 64) !== 0);
+      const lengths = readFloatArray(vertices.vertexCount / 3);
+      const color = nonessential ? i32() : 0;
+      return {
+        type: "path",
+        name,
+        closed: (flags & 16) !== 0,
+        constantSpeed: (flags & 32) !== 0,
+        vertices,
+        lengths,
+        color,
+      };
+    }
+    if (type === 5) {
+      // point
+      const rotation = f32();
+      const px = f32(),
+        py = f32();
+      const color = nonessential ? i32() : 0;
+      return { type: "point", name, rotation, x: px, y: py, color };
+    }
+    if (type === 6) {
+      // clipping
+      const endSlotIndex = int();
+      const vertices = readVertices((flags & 16) !== 0);
+      const color = nonessential ? i32() : 0;
+      return {
+        type: "clipping",
+        name,
+        endSlotIndex,
+        convex: (flags & 32) !== 0,
+        inverse: (flags & 64) !== 0,
+        vertices,
+        color,
+      };
+    }
+    throw new Error(`spineSkel: 未知附件类型 ${type}${ctx()}`);
+  };
+  const readSequence = () => {
+    const count = int();
+    const start = int();
+    const digits = int();
+    const setupIndex = int();
+    return { count, start, digits, setupIndex };
+  };
+  const readSkin = (defaultSkin) => {
+    let slotCount2;
+    const skin = {
+      name: "default",
+      bones: [],
+      constraints: [],
+      attachments: {},
+    };
+    if (defaultSkin) {
+      slotCount2 = int();
+      if (slotCount2 === 0) return null;
+    } else {
+      skin.name = str();
+      if (nonessential) skin.color = i32();
+      const nb = int();
+      for (let k = 0; k < nb; k++) skin.bones.push(int());
+      const nc = int();
+      for (let k = 0; k < nc; k++) skin.constraints.push(int());
+      slotCount2 = int();
+    }
+    for (let s = 0; s < slotCount2; s++) {
+      const slotIndex = int();
+      const nn = int();
+      const entry = { slotIndex, attachments: [] };
+      for (let k = 0; k < nn; k++) {
+        const placeholder = strRef();
+        const q = p;
+        try {
+          entry.attachments.push({
+            placeholder,
+            attachment: readAttachment(slotIndex, placeholder),
+          });
+        } catch (e) {
+          // 带上槽位与占位名，定位最后一个成功附件
+          throw new Error(
+            `spineSkel: 附件解析失败（槽位 ${slotIndex} 占位 ${placeholder}）: ${e.message}`,
+          );
+        }
+      }
+      skin.attachments[slotIndex] = entry;
     }
     return skin;
   };
+  const defaultSkin = readSkin(true);
   const skins = [];
-  {
-    const def = readSkin(undefined);
-    if (def) skins.push(def);
-    const more = int();
-    for (let i = 0; i < more; i++) skins.push(readSkin(strRef()));
-  }
+  const namedSkinCount = int();
+  for (let i = 0; i < namedSkinCount; i++) skins.push(readSkin(false));
 
+  // ---- 事件定义 ----
   const events = [];
-  {
-    const n = int();
-    for (let i = 0; i < n; i++) {
-      const name = strRef();
-      const intValue = intSigned();
-      const floatValue = f32();
-      const stringValue = str();
-      const audioPath = str();
-      let volume, balance;
-      if (audioPath !== null) {
-        volume = f32();
-        balance = f32();
-      }
-      events.push({
-        name,
-        intValue,
-        floatValue,
-        stringValue,
-        audioPath,
-        volume,
-        balance,
-      });
+  const eventCount = int();
+  for (let i = 0; i < eventCount; i++) {
+    const name = str();
+    const e = {
+      name,
+      int: intSigned(),
+      float: f32(),
+      string: str(),
+      audioPath: str(),
+    };
+    if (e.audioPath) {
+      e.volume = f32();
+      e.balance = f32();
     }
+    events.push(e);
   }
 
+  // ---- 动画 ----
+  // 单帧颜色分量（u8/255）
+  const colorFrame = (n) => {
+    const vals = [];
+    for (let k = 0; k < n; k++) vals.push(u8() / 255);
+    return vals;
+  };
+  // 首帧读 time+值；帧间读 time2+值+曲线（time2 向后携带，不重复读）
+  const readTimelineFrames = (frameCount, valueCount) => {
+    const frames = [];
+    let time = f32();
+    let values = [];
+    for (let k = 0; k < valueCount; k++) values.push(f32());
+    for (let frame = 0; frame < frameCount; frame++) {
+      const f = { time, values };
+      frames.push(f);
+      if (frame === frameCount - 1) break;
+      time = f32();
+      values = [];
+      for (let k = 0; k < valueCount; k++) values.push(f32());
+      f.next = { time, values, curve: curveN(valueCount) };
+    }
+    return frames;
+  };
   const animations = [];
-  {
-    const n = int();
-    for (let i = 0; i < n; i++) animations.push(readAnimation(str()));
-  }
-
-  function readAnimation(name) {
-    const slotsTimelines = [];
-    {
-      const n = int();
-      for (let i = 0; i < n; i++) {
-        const slotIndex = int();
-        const n2 = int();
-        for (let j = 0; j < n2; j++) {
-          const type = u8();
-          const fc = int();
-          const frames = [];
-          for (let k = 0; k < fc; k++) {
-            if (type === 0) {
-              // attachment
-              frames.push({ time: f32(), name: strRef() });
-            } else if (type === 1) {
-              // color
-              const time = f32();
-              const rgba = i32();
-              frames.push({ time, rgba });
-              if (k < fc - 1) curve(frames, k);
-            } else {
-              // two color
-              const time = f32();
-              const rgba = i32();
-              const rgba2 = i32();
-              frames.push({ time, rgba, rgba2 });
-              if (k < fc - 1) curve(frames, k);
-            }
-          }
-          slotsTimelines.push({ slotIndex, type, frames });
-        }
-      }
-    }
-
+  const animationCount = int();
+  for (let ai = 0; ai < animationCount; ai++) {
+    const name = str();
+    const slotTimelines = [];
     const boneTimelines = [];
-    {
-      const n = int();
-      for (let i = 0; i < n; i++) {
-        const boneIndex = int();
-        const n2 = int();
-        for (let j = 0; j < n2; j++) {
-          const type = u8();
-          const fc = int();
-          const frames = [];
-          for (let k = 0; k < fc; k++) {
-            const time = f32();
-            const v1 = f32();
-            const v2 = type === 0 ? undefined : f32(); // rotate 单值
-            frames.push(
-              type === 0 ? { time, value: v1 } : { time, x: v1, y: v2 },
-            );
-            if (k < fc - 1) curve(frames, k);
-          }
-          boneTimelines.push({ boneIndex, type, frames });
-        }
-      }
-    }
-
     const ikTimelines = [];
-    {
-      const n = int();
-      for (let i = 0; i < n; i++) {
-        const ikIndex = int();
-        const fc = int();
-        const frames = [];
-        for (let k = 0; k < fc; k++) {
-          frames.push({
-            time: f32(),
-            mix: f32(),
-            softness: f32(),
-            bend: s8(),
-            compress: bool(),
-            stretch: bool(),
-          });
-          if (k < fc - 1) curve(frames, k);
-        }
-        ikTimelines.push({ ikIndex, frames });
-      }
-    }
-
     const transformTimelines = [];
-    {
-      const n = int();
-      for (let i = 0; i < n; i++) {
-        const tcIndex = int();
-        const fc = int();
-        const frames = [];
-        for (let k = 0; k < fc; k++) {
-          frames.push({
-            time: f32(),
-            rotateMix: f32(),
-            translateMix: f32(),
-            scaleMix: f32(),
-            shearMix: f32(),
-          });
-          if (k < fc - 1) curve(frames, k);
-        }
-        transformTimelines.push({ tcIndex, frames });
-      }
-    }
-
     const pathTimelines = [];
-    {
-      const n = int();
-      for (let i = 0; i < n; i++) {
-        const pcIndex = int();
-        const n2 = int();
-        for (let j = 0; j < n2; j++) {
-          const type = s8();
-          const fc = int();
+    const physicsTimelines = [];
+    const sliderTimelines = [];
+    const attachmentTimelines = [];
+    const drawOrder = [];
+    const drawOrderFolders = [];
+    const eventFrames = [];
+    int(); // 时间轴总数（冗余计数，逐段各读）
+
+    // 槽位时间轴
+    for (let i = 0, n = int(); i < n; i++) {
+      const slotIndex = int();
+      for (let ii = 0, nn = int(); ii < nn; ii++) {
+        const type = u8();
+        const frameCount = int();
+        if (type === 0) {
+          // attachment
           const frames = [];
-          for (let k = 0; k < fc; k++) {
-            if (type === 2) {
-              frames.push({
-                time: f32(),
-                rotateMix: f32(),
-                translateMix: f32(),
-              });
-            } else {
-              frames.push({ time: f32(), value: f32() });
-            }
-            if (k < fc - 1) curve(frames, k);
+          for (let f = 0; f < frameCount; f++)
+            frames.push({ time: f32(), name: strRef() });
+          slotTimelines.push({ slotIndex, type: "attachment", frames });
+        } else if (
+          type === 1 ||
+          type === 2 ||
+          type === 3 ||
+          type === 4 ||
+          type === 5
+        ) {
+          // rgba(4)/rgb(3)/rgba2(7)/rgb2(6)/alpha(1)
+          const comp = { 1: 4, 2: 3, 3: 7, 4: 6, 5: 1 }[type];
+          const kind = {
+            1: "rgba",
+            2: "rgb",
+            3: "rgba2",
+            4: "rgb2",
+            5: "alpha",
+          }[type];
+          const bezierCount = int();
+          const frames = [];
+          let time = f32();
+          let vals = colorFrame(comp);
+          for (let f = 0; ; f++) {
+            frames.push({ time, values: vals });
+            if (f === frameCount - 1) break;
+            time = f32();
+            vals = colorFrame(comp);
+            const curve = curveN(comp);
+            frames[frames.length - 1].next = {
+              time,
+              values: vals,
+              curve,
+            };
           }
-          pathTimelines.push({ pcIndex, type, frames });
+          slotTimelines.push({ slotIndex, type: kind, bezierCount, frames });
+        } else {
+          throw new Error(`spineSkel: 未知槽位时间轴类型 ${type}${ctx()}`);
         }
       }
     }
 
-    const deformTimelines = [];
-    {
-      const n = int();
-      for (let i = 0; i < n; i++) {
-        const skinIndex = int();
-        const n2 = int();
-        for (let j = 0; j < n2; j++) {
-          const slotIndex = int();
-          const n3 = int();
-          for (let k = 0; k < n3; k++) {
-            const attachmentName = strRef();
-            const fc = int();
+    // 骨骼时间轴
+    for (let i = 0, n = int(); i < n; i++) {
+      const boneIndex = int();
+      for (let ii = 0, nn = int(); ii < nn; ii++) {
+        const type = u8();
+        const frameCount = int();
+        if (type === 10) {
+          // inherit：4.2+ 独有，4.1 无法表达，转换时降级
+          const frames = [];
+          for (let f = 0; f < frameCount; f++)
+            frames.push({ time: f32(), inherit: u8() });
+          boneTimelines.push({ boneIndex, type: "inherit", frames });
+          continue;
+        }
+        const kind = [
+          "rotate",
+          "translate",
+          "translatex",
+          "translatey",
+          "scale",
+          "scalex",
+          "scaley",
+          "shear",
+          "shearx",
+          "sheary",
+        ][type];
+        if (!kind)
+          throw new Error(`spineSkel: 未知骨骼时间轴类型 ${type}${ctx()}`);
+        const valueCount = kind === "rotate" ? 1 : 2;
+        const bezierCount = int();
+        const boneTimeline = {
+          boneIndex,
+          type: kind,
+          bezierCount,
+          frames: readTimelineFrames(frameCount, valueCount),
+        };
+        boneTimelines.push(boneTimeline);
+      }
+    }
+
+    // IK 约束时间轴：每帧 flags 位标记 mix/softness 有值与曲线
+    for (let i = 0, n = int(); i < n; i++) {
+      const index = int();
+      const frameCount = int();
+      const bezierCount = int();
+      const frames = [];
+      let flags = u8();
+      let time = f32();
+      let mix = (flags & 1) !== 0 ? ((flags & 2) !== 0 ? f32() : 1) : 0;
+      let softness = (flags & 4) !== 0 ? f32() : 0;
+      for (let f = 0; ; f++) {
+        const frameData = {
+          time,
+          mix,
+          softness,
+          bendPositive: (flags & 8) !== 0,
+          compress: (flags & 16) !== 0,
+          stretch: (flags & 32) !== 0,
+        };
+        if (f === frameCount - 1) {
+          frames.push(frameData);
+          break;
+        }
+        frames.push(frameData);
+        flags = u8();
+        const time2 = f32();
+        const mix2 = (flags & 1) !== 0 ? ((flags & 2) !== 0 ? f32() : 1) : 0;
+        const softness2 = (flags & 4) !== 0 ? f32() : 0;
+        let curve = undefined;
+        if ((flags & 64) !== 0) curve = "stepped";
+        else if ((flags & 128) !== 0)
+          curve = [
+            [f32(), f32(), f32(), f32()],
+            [f32(), f32(), f32(), f32()],
+          ];
+        frames[frames.length - 1].next = { time: time2, curve };
+        time = time2;
+        mix = mix2;
+        softness = softness2;
+      }
+      ikTimelines.push({ index, bezierCount, frames });
+    }
+
+    // transform 约束时间轴：固定 6 值（mixRotate/mixX/mixY/mixScaleX/mixScaleY/mixShearY）
+    for (let i = 0, n = int(); i < n; i++) {
+      const index = int();
+      const frameCount = int();
+      const bezierCount = int();
+      const frames = [];
+      let cur = [f32(), f32(), f32(), f32(), f32(), f32()];
+      let time = f32();
+      for (let f = 0; ; f++) {
+        frames.push({ time, values: cur });
+        if (f === frameCount - 1) break;
+        const time2 = f32();
+        const cur2 = [f32(), f32(), f32(), f32(), f32(), f32()];
+        frames[frames.length - 1].next = {
+          time: time2,
+          values: cur2,
+          curve: curveN(6),
+        };
+        time = time2;
+        cur = cur2;
+      }
+      transformTimelines.push({ index, bezierCount, frames });
+    }
+
+    // path 约束时间轴
+    for (let i = 0, n = int(); i < n; i++) {
+      const index = int();
+      for (let ii = 0, nn = int(); ii < nn; ii++) {
+        const type = u8();
+        const frameCount = int();
+        const bezierCount = int();
+        const kind = { 0: "position", 1: "spacing", 2: "mix" }[type];
+        if (!kind)
+          throw new Error(`spineSkel: 未知 path 时间轴类型 ${type}${ctx()}`);
+        const valueCount = kind === "mix" ? 3 : 1;
+        pathTimelines.push({
+          index,
+          type: kind,
+          bezierCount,
+          frames: readTimelineFrames(frameCount, valueCount),
+        });
+      }
+    }
+
+    // physics 约束时间轴（实测骨架未用）
+    for (let i = 0, n = int(); i < n; i++) {
+      const index = int() - 1;
+      for (let ii = 0, nn = int(); ii < nn; ii++) {
+        const type = u8();
+        const frameCount = int();
+        if (type === 8) {
+          const frames = [];
+          for (let f = 0; f < frameCount; f++) frames.push({ time: f32() });
+          physicsTimelines.push({ index, type: "reset", frames });
+          continue;
+        }
+        const kind = {
+          0: "inertia",
+          1: "strength",
+          2: "damping",
+          4: "mass",
+          5: "wind",
+          6: "gravity",
+          7: "mix",
+        }[type];
+        if (!kind)
+          throw new Error(`spineSkel: 未知 physics 时间轴类型 ${type}${ctx()}`);
+        const bezierCount = int();
+        physicsTimelines.push({
+          index,
+          type: kind,
+          bezierCount,
+          frames: readTimelineFrames(frameCount, 1),
+        });
+      }
+    }
+
+    // slider 时间轴（实测骨架未用）
+    for (let i = 0, n = int(); i < n; i++) {
+      const index = int();
+      for (let ii = 0, nn = int(); ii < nn; ii++) {
+        const type = u8();
+        const frameCount = int();
+        const bezierCount = int();
+        const kind = { 0: "time", 1: "mix" }[type];
+        if (!kind)
+          throw new Error(`spineSkel: 未知 slider 时间轴类型 ${type}${ctx()}`);
+        sliderTimelines.push({
+          index,
+          type: kind,
+          bezierCount,
+          frames: readTimelineFrames(frameCount, 1),
+        });
+      }
+    }
+
+    // 附件时间轴（deform / sequence）
+    for (let i = 0, n = int(); i < n; i++) {
+      const skinIndex = int();
+      for (let ii = 0, nn = int(); ii < nn; ii++) {
+        const slotIndex = int();
+        for (let iii = 0, nnn = int(); iii < nnn; iii++) {
+          const attachmentName = strRef();
+          const type = u8();
+          const frameCount = int();
+          if (type === 0) {
+            // deform：帧内 [spanEnd, spanStart, 值...]；end=0 表示整顶点集
+            const bezierCount = int();
             const frames = [];
-            for (let m = 0; m < fc; m++) {
-              const time = f32();
-              let end = int();
-              let start = 0;
-              const verts = [];
-              if (end !== 0) {
-                start = int();
-                end += start;
-                for (let q = start; q < end; q++) verts.push(f32());
+            let time = f32();
+            for (let f = 0; ; f++) {
+              const end = int();
+              let deform;
+              if (end === 0) deform = { full: true };
+              else {
+                const start = int();
+                const values = [];
+                for (let v = start; v < end + start; v++) values.push(f32());
+                deform = { start, values };
               }
-              frames.push({ time, start, end, vertices: verts });
-              if (m < fc - 1) curve(frames, m);
+              frames.push({ time, deform });
+              if (f === frameCount - 1) break;
+              const time2 = f32();
+              frames[frames.length - 1].next = { time: time2, curve: curve1() };
+              time = time2;
             }
-            deformTimelines.push({
+            attachmentTimelines.push({
               skinIndex,
               slotIndex,
               attachmentName,
+              type: "deform",
+              bezierCount,
               frames,
             });
+          } else if (type === 1) {
+            // sequence
+            const frames = [];
+            for (let f = 0; f < frameCount; f++) {
+              const modeAndIndex = i32();
+              frames.push({
+                time: f32(),
+                mode: modeAndIndex & 0xf,
+                index: modeAndIndex >> 4,
+                delay: f32(),
+              });
+            }
+            attachmentTimelines.push({
+              skinIndex,
+              slotIndex,
+              attachmentName,
+              type: "sequence",
+              frames,
+            });
+          } else {
+            throw new Error(`spineSkel: 未知附件时间轴类型 ${type}${ctx()}`);
           }
         }
       }
     }
 
-    const drawOrder = [];
-    {
-      const n = int();
-      if (n > 0) {
-        const slotCount = slots.length;
-        for (let i = 0; i < n; i++) {
-          const time = f32();
-          const changed = int();
-          const slots2 = new Array(slotCount).fill(-1);
-          const pairs = []; // [slotIndex, offset]，JSON 侧换算成 offsets
-          const unchanged = [];
-          let original = 0,
-            unchangedIdx = 0;
-          for (let j = 0; j < changed; j++) {
-            const slot = int();
-            while (original !== slot) unchanged[unchangedIdx++] = original++;
-            const offset = int();
-            pairs.push([slot, offset]);
-            slots2[original + offset] = original++;
-          }
-          while (original < slotCount) unchanged[unchangedIdx++] = original++;
-          for (let j = slotCount - 1; j >= 0; j--)
-            if (slots2[j] === -1) slots2[j] = unchanged[--unchangedIdx];
-          drawOrder.push({ time, pairs, slots: slots2 });
-        }
+    // 绘制顺序时间轴：帧内变更对（原始槽位序号, 偏移）
+    const drawOrderCount = int();
+    for (let i = 0; i < drawOrderCount; i++) {
+      const time = f32();
+      const changes = [];
+      const changeCount = int();
+      let originalIndex = 0;
+      for (let k = 0; k < changeCount; k++) {
+        const slotIndex = int();
+        while (originalIndex !== slotIndex) originalIndex++;
+        const offset = int();
+        changes.push([slotIndex, offset]);
+        originalIndex++;
       }
+      drawOrder.push({ time, changes });
     }
 
-    const animEvents = [];
-    {
-      const n = int();
-      if (n > 0) {
-        for (let i = 0; i < n; i++) {
-          const time = f32();
-          const eventIndex = int();
-          const ev = events[eventIndex];
-          const intValue = intSigned();
-          const floatValue = f32();
-          const stringValue = bool() ? str() : (ev?.stringValue ?? null);
-          let volume, balance;
-          if (ev?.audioPath != null) {
-            volume = f32();
-            balance = f32();
-          }
-          animEvents.push({
-            time,
-            eventIndex,
-            intValue,
-            floatValue,
-            stringValue,
-            volume,
-            balance,
-          });
+    // 绘制顺序文件夹时间轴（4.3 独有，4.1 无法表达，转换时降级）
+    const folderCount = int();
+    for (let i = 0; i < folderCount; i++) {
+      const slotCount3 = int();
+      const slots3 = [];
+      for (let k = 0; k < slotCount3; k++) slots3.push(int());
+      const keyCount = int();
+      const keys = [];
+      for (let k = 0; k < keyCount; k++) {
+        const time = f32();
+        const changes = [];
+        const changeCount = int();
+        let originalIndex = 0;
+        for (let c = 0; c < changeCount; c++) {
+          const slotIndex = int();
+          while (originalIndex !== slotIndex) originalIndex++;
+          const offset = int();
+          changes.push([slotIndex, offset]);
+          originalIndex++;
         }
+        keys.push({ time, changes });
       }
+      drawOrderFolders.push({ slots: slots3, keys });
     }
 
-    return {
+    // 事件时间轴
+    const eventFrameCount = int();
+    for (let i = 0; i < eventFrameCount; i++) {
+      const time = f32();
+      const eventIndex = int();
+      const frame = {
+        time,
+        eventIndex,
+        int: intSigned(),
+        float: f32(),
+        string: str(),
+      };
+      const e = events[frame.eventIndex];
+      if (e && e.audioPath) {
+        frame.volume = f32();
+        frame.balance = f32();
+      }
+      eventFrames.push(frame);
+    }
+
+    if (nonessential) {
+      i32(); // animation color
+    }
+    animations.push({
       name,
-      slots: slotsTimelines,
-      bones: boneTimelines,
-      ik: ikTimelines,
-      transform: transformTimelines,
-      path: pathTimelines,
-      deform: deformTimelines,
+      slotTimelines,
+      boneTimelines,
+      ikTimelines,
+      transformTimelines,
+      pathTimelines,
+      physicsTimelines,
+      sliderTimelines,
+      attachmentTimelines,
       drawOrder,
-      events: animEvents,
-    };
+      drawOrderFolders,
+      events: eventFrames,
+    });
+  }
+
+  if (p !== bytes.length) {
+    throw new Error(
+      `spineSkel: 解析残留 ${bytes.length - p} 字节 ${ctx()}——语法分歧或魔改未覆盖`,
+    );
   }
 
   return {
-    hash,
+    hash: (highHash >>> 0).toString(16) + (lowHash >>> 0).toString(16),
     version,
     x,
     y,
     width,
     height,
+    referenceScale,
     nonessential,
     fps,
     imagesPath,
@@ -756,508 +1040,639 @@ export function parseSkel(bytes) {
     strings,
     bones,
     slots,
-    ik,
-    transform,
-    path,
+    constraints,
+    defaultSkin,
     skins,
     events,
     animations,
   };
 }
 
-// ---------- spine 3.8 JSON 转换（供 3.8 系运行时如 @pixi-spine/runtime-3.8 直接加载） ----------
+function toHexCtx(bytes, p) {
+  const win = bytes.subarray(Math.max(0, p - 4), Math.min(bytes.length, p + 8));
+  return Array.from(win, (b) => b.toString(16).padStart(2, "0")).join(" ");
+}
 
-const rgbaHex = (v) => {
-  const r = (v >>> 24) & 0xff,
-    g = (v >>> 16) & 0xff,
-    b = (v >>> 8) & 0xff,
-    a = v & 0xff;
-  return [r / 255, g / 255, b / 255, a / 255];
-};
-// pixi-spine 的 JSON 曲线是四个独立键 curve/c2/c3/c4（官方 spine 是数组 curve:[...]），按运行时为准
-const curveJson = (f) =>
-  f.curve === "stepped"
-    ? { curve: "stepped" }
-    : Array.isArray(f.curve)
-      ? { curve: f.curve[0], c2: f.curve[1], c3: f.curve[2], c4: f.curve[3] }
-      : undefined;
+// ---- 4.1 JSON 转换 ----
 
-const TRANSFORM_MODES = [
-  "normal",
-  "onlyTranslation",
-  "noRotationOrReflection",
-  "noScale",
-  "noScaleOrReflection",
-];
-const BLEND_MODES = ["normal", "additive", "multiply", "screen"];
-const POSITION_MODES = ["fixed", "percent"];
-const SPACING_MODES = ["length", "fixed", "percent"];
-const ROTATE_MODES = ["tangent", "chain", "chainScale"];
+// 颜色 int(RGBA 各 8 位) -> "rrggbbaa"（时间轴用无 # 口径；前缀为 false 时输出 #，槽位/附件用）
+function rgbaHex(v, hasAlpha = true, prefix = false) {
+  const r = (v >>> 24) & 0xff;
+  const g = (v >>> 16) & 0xff;
+  const b = (v >>> 8) & 0xff;
+  const a = v & 0xff;
+  const hex = (n) => n.toString(16).padStart(2, "0");
+  let s = hex(r) + hex(g) + hex(b);
+  if (hasAlpha) s += hex(a);
+  return (prefix ? "#" : "") + s;
+}
 
-export function toSpine38Json(parsed) {
-  // 资产修补：美术迭代后附件改名，槽位 setup 名与动画 attachment 时间轴引用的旧名在所有
-  // 皮肤表里都解析不到（旧 region 也已从 atlas 删除，皮肤表键名与 atlas 才是现存名）。
-  // 按同槽位附件名集合做最长公共前缀修补（如旧名 shentiA -> shentiA_1、datuiLB_2 -> datuiLB_1）；
-  // 仅对解析落空的名字动手，合法引用原样保留。deform 引用同理修补，见 animationJson。
-  const slotAttNames = new Map(); // slotIndex -> 该槽位在各皮肤里的附件名全集
-  for (const skin of parsed.skins) {
-    for (const att of skin.attachments) {
-      let names = slotAttNames.get(att.slot);
-      if (!names) {
-        names = new Set();
-        slotAttNames.set(att.slot, names);
-      }
-      names.add(att.name);
+// 帧曲线 -> JSON curve 字段：stepped 字符串 / 按值拼接的平铺控制点数组 / 线性省略
+function jsonCurve(frame) {
+  const cur = frame.next?.curve ?? frame.curve;
+  if (cur === undefined) return undefined;
+  if (cur === "stepped") return "stepped";
+  const flat = [];
+  for (const seg of cur) flat.push(seg[0], seg[1], seg[2], seg[3]);
+  return flat;
+}
+
+// 单/双值时间轴帧 -> JSON 帧数组（值名按时间轴类型给：angle/x+y 等）
+function jsonFrames(frames, valueNames) {
+  const out = [];
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const obj = { time: round6(f.time) };
+    if (valueNames.length === 1) obj[valueNames[0]] = round6(f.values[0]);
+    else {
+      obj[valueNames[0]] = round6(f.values[0]);
+      obj[valueNames[1]] = round6(f.values[1]);
+    }
+    const curve = jsonCurve(f);
+    if (curve !== undefined) obj.curve = curve;
+    out.push(obj);
+  }
+  return out;
+}
+
+// 加权顶点 -> 官方 spine JSON 4 元组（[count, boneIdx, x, y, weight, ...]）；二进制权重是每骨 3 float
+function weightedJson(bones, verts) {
+  const out = [];
+  let vi = 0;
+  for (let i = 0; i < bones.length; ) {
+    const bn = bones[i];
+    out.push(bn);
+    i++;
+    for (let k = 0; k < bn; k++) {
+      out.push(bones[i++]);
+      out.push(round6(verts[vi++]));
+      out.push(round6(verts[vi++]));
+      out.push(round6(verts[vi++]));
     }
   }
-  const repairName = (slotIndex, name, candidates) => {
-    if (!name) return name;
-    const cands = candidates ?? slotAttNames.get(slotIndex);
-    if (!cands || cands.has(name)) return name;
-    let best = null;
-    let bestLen = -1;
-    for (const c of cands) {
-      let n = 0;
-      const m = Math.min(name.length, c.length);
-      while (n < m && name[n] === c[n]) n++;
-      if (n > bestLen) {
-        bestLen = n;
-        best = c;
-      }
-    }
-    // 唯一候选直接采用；多候选须有公共前缀，否则无从判定不改
-    return cands.size === 1 || bestLen > 0 ? best : name;
+  return out;
+}
+
+function round6(v) {
+  return Math.round(v * 1e6) / 1e6;
+}
+
+export function toSpine41Json(model, warn = () => {}) {
+  const slotNames = model.slots.map((s) => s.name);
+  const boneNames = model.bones.map((b) => b.name);
+  const root = {};
+
+  root.skeleton = {
+    hash: model.hash,
+    spine: "4.1.23",
+    x: round6(model.x),
+    y: round6(model.y),
+    width: round6(model.width),
+    height: round6(model.height),
   };
-  const doc = {
-    skeleton: {
-      hash: parsed.hash,
-      spine: parsed.version,
-      x: parsed.x,
-      y: parsed.y,
-      width: parsed.width,
-      height: parsed.height,
-    },
-    bones: parsed.bones.map((b) => ({
-      name: b.name,
-      parent: b.parent,
-      rotation: b.rotation,
-      x: b.x,
-      y: b.y,
-      scaleX: b.scaleX,
-      scaleY: b.scaleY,
-      shearX: b.shearX,
-      shearY: b.shearY,
-      length: b.length,
-      transform: TRANSFORM_MODES[b.mode] ?? "normal",
-      ...(b.skinRequired ? { skin: true } : {}),
-    })),
-    slots: parsed.slots.map((s, slotIndex) => {
-      const [r, g, b, a] = rgbaHex(s.rgba);
-      const slot = {
-        name: s.name,
-        bone: s.bone,
-        color: `${hex2(r)}${hex2(g)}${hex2(b)}${hex2(a)}`,
-      };
-      if (s.attachment) slot.attachment = repairName(slotIndex, s.attachment);
-      // dark：槽位两色暗色，二进制里是 RGB888 整数（-1 哨兵 = 无两色，省略键）；
-      // pixi-spine 只在 slot data 带 dark 时创建 Slot.darkColor，twoColor 时间轴直接落其上
-      if (s.rgba2 !== -1) slot.dark = rgbHex(s.rgba2);
-      return slot;
-    }),
-  };
-  if (parsed.ik.length) {
-    doc.ik = parsed.ik.map((c) => ({
-      name: c.name,
-      ...(c.order ? { order: c.order } : {}),
-      ...(c.skinRequired ? { skin: true } : {}),
-      bones: c.bones.map((i) => parsed.bones[i]?.name),
-      target: parsed.bones[c.target]?.name,
-      mix: c.mix,
-      softness: c.softness,
-      bendPositive: c.bend >= 0,
-      ...(c.compress ? { compress: true } : {}),
-      ...(c.stretch ? { stretch: true } : {}),
-      ...(c.uniform ? { uniform: true } : {}),
-    }));
-  }
-  if (parsed.transform.length) {
-    doc.transform = parsed.transform.map((c) => ({
-      name: c.name,
-      ...(c.order ? { order: c.order } : {}),
-      ...(c.skinRequired ? { skin: true } : {}),
-      bones: c.bones.map((i) => parsed.bones[i]?.name),
-      target: parsed.bones[c.target]?.name,
-      ...(c.local ? { local: true } : {}),
-      ...(c.relative ? { relative: true } : {}),
-      rotation: c.offsetRotation,
-      x: c.offsetX,
-      y: c.offsetY,
-      scaleX: c.offsetScaleX,
-      scaleY: c.offsetScaleY,
-      shearY: c.offsetShearY,
-      rotateMix: c.rotateMix,
-      translateMix: c.translateMix,
-      scaleMix: c.scaleMix,
-      shearMix: c.shearMix,
-    }));
-  }
-  if (parsed.path.length) {
-    doc.path = parsed.path.map((c) => ({
-      name: c.name,
-      ...(c.order ? { order: c.order } : {}),
-      ...(c.skinRequired ? { skin: true } : {}),
-      bones: c.bones.map((i) => parsed.bones[i]?.name),
-      target: parsed.slots[c.target]?.name,
-      positionMode: POSITION_MODES[c.positionMode] ?? "percent",
-      spacingMode: SPACING_MODES[c.spacingMode] ?? "length",
-      rotateMode: ROTATE_MODES[c.rotateMode] ?? "tangent",
-      rotation: c.offsetRotation,
-      position: c.position,
-      spacing: c.spacing,
-      rotateMix: c.rotateMix,
-      translateMix: c.translateMix,
-    }));
-  }
+  if (model.nonessential && model.fps) root.skeleton.fps = model.fps;
+  if (model.nonessential && model.imagesPath)
+    root.skeleton.images = model.imagesPath;
 
-  // skins：pixi-spine 3.8 的 JSON 读取器要数组形态 [{name, attachments:{槽名:{附件名:定义}}}]，
-  // 名为 "default" 的皮肤会被运行时自动设为 defaultSkin（官方 spine 新版是按名映射，此处按运行时为准）
-  doc.skins = parsed.skins.map((skin) => {
-    const attachments = {};
-    for (const att of skin.attachments) {
-      const slotName = parsed.slots[att.slot]?.name;
-      if (!slotName) continue;
-      (attachments[slotName] ??= {})[att.name] = attachmentJson(parsed, att);
-    }
-    return { name: skin.name, attachments };
+  root.bones = model.bones.map((b, i) => {
+    const o = { name: b.name };
+    if (b.parent !== null) o.parent = boneNames[b.parent];
+    if (b.rotation) o.rotation = round6(b.rotation);
+    if (b.x) o.x = round6(b.x);
+    if (b.y) o.y = round6(b.y);
+    if (b.scaleX !== 1) o.scaleX = round6(b.scaleX);
+    if (b.scaleY !== 1) o.scaleY = round6(b.scaleY);
+    if (b.shearX) o.shearX = round6(b.shearX);
+    if (b.shearY) o.shearY = round6(b.shearY);
+    if (b.length) o.length = round6(b.length);
+    if (b.inherit !== "Normal") o.transform = b.inherit;
+    if (b.skinRequired) o.skin = true;
+    if (b.color !== undefined) o.color = rgbaHex(b.color);
+    return o;
   });
 
-  if (parsed.events.length) {
-    // pixi-spine 3.8 的 JSON 事件表是按事件名键控的映射（官方 spine 是数组，此处按运行时为准）
-    doc.events = {};
-    for (const e of parsed.events) {
-      const ev = {
-        int: e.intValue ?? 0,
-        float: e.floatValue ?? 0,
-        string: e.stringValue ?? "",
-      };
-      if (e.audioPath !== null && e.audioPath !== undefined) {
-        ev.audio = e.audioPath;
-        ev.volume = e.volume;
-        ev.balance = e.balance;
-      }
-      doc.events[e.name] = ev;
-    }
-  }
+  root.slots = model.slots.map((s) => {
+    const o = { name: s.name, bone: boneNames[s.bone] };
+    if (s.color !== -1 && s.color !== undefined) o.color = rgbaHex(s.color);
+    if (s.darkColor !== -1) o.dark = rgbaHex(s.darkColor, false);
+    if (s.attachment) o.attachment = s.attachment;
+    if (s.blendMode !== "normal") o.blend = s.blendMode;
+    return o;
+  });
 
-  doc.animations = {};
-  for (const anim of parsed.animations) {
-    doc.animations[anim.name] = animationJson(parsed, anim, repairName);
-  }
-  return doc;
-}
-
-function hex2(v) {
-  return Math.round(v * 255)
-    .toString(16)
-    .padStart(2, "0");
-}
-
-function attachmentJson(parsed, att) {
-  switch (att.type) {
-    case 0: {
-      // region
-      const [r, g, b, a] = rgbaHex(att.rgba);
-      return {
-        type: "region",
-        path: att.path,
-        rotation: att.rotation,
-        x: att.x,
-        y: att.y,
-        scaleX: att.scaleX,
-        scaleY: att.scaleY,
-        width: att.width,
-        height: att.height,
-        color: `${hex2(r)}${hex2(g)}${hex2(b)}${hex2(a)}`,
+  const ikConstraints = [];
+  const transformConstraints = [];
+  const pathConstraints = [];
+  model.constraints.forEach((c, i) => {
+    if (c.type === "ik") {
+      const o = {
+        name: c.name,
+        order: i,
+        bones: c.bones.map((bi) => boneNames[bi]),
+        target: boneNames[c.target],
       };
-    }
-    case 1: // boundingbox
-      return {
-        type: "boundingbox",
-        vertexCount: att.worldVerticesLength / 2,
-        vertices: att.bones ? weightedFlat(att) : att.vertices,
+      if (c.skinRequired) o.skin = true;
+      if (!c.bendPositive) o.bendPositive = false;
+      if (c.compress) o.compress = true;
+      if (c.stretch) o.stretch = true;
+      o.mix = c.mix ?? 1;
+      if (c.softness) o.softness = round6(c.softness);
+      ikConstraints.push(o);
+    } else if (c.type === "path") {
+      const o = {
+        name: c.name,
+        order: i,
+        bones: c.bones.map((bi) => boneNames[bi]),
+        target: slotNames[c.target],
+        positionMode: c.positionMode,
+        spacingMode: c.spacingMode,
+        rotateMode: c.rotateMode,
       };
-    case 2: {
-      // mesh
-      const [r, g, b, a] = rgbaHex(att.rgba);
-      return {
-        type: "mesh",
-        path: att.path,
-        color: `${hex2(r)}${hex2(g)}${hex2(b)}${hex2(a)}`,
-        uvs: att.uvs,
-        triangles: att.triangles,
-        vertices: att.bones ? weightedFlat(att) : att.vertices,
-        hull: att.hull ?? 0,
-        ...(att.edges ? { edges: att.edges } : {}),
-        ...(att.w !== undefined ? { width: att.w, height: att.h } : {}),
+      if (c.skinRequired) o.skin = true;
+      if (c.offsetRotation) o.rotation = round6(c.offsetRotation);
+      if (c.position) o.position = round6(c.position);
+      if (c.spacing) o.spacing = round6(c.spacing);
+      o.mixRotate = round6(c.mixRotate);
+      o.mixX = round6(c.mixX);
+      o.mixY = round6(c.mixY);
+      pathConstraints.push(o);
+    } else if (c.type === "transform") {
+      const o = {
+        name: c.name,
+        order: i,
+        bones: c.bones.map((bi) => boneNames[bi]),
+        target: boneNames[c.source],
       };
-    }
-    case 3: {
-      // linkedmesh
-      const [r, g, b, a] = rgbaHex(att.rgba);
-      return {
-        type: "linkedmesh",
-        path: att.path,
-        color: `${hex2(r)}${hex2(g)}${hex2(b)}${hex2(a)}`,
-        skin: att.skin ?? undefined,
-        parent: att.parent,
-        deform: att.inheritDeform,
-        ...(att.w !== undefined ? { width: att.w, height: att.h } : {}),
-      };
-    }
-    case 4: // path attachment
-      return {
-        type: "path",
-        closed: att.closed,
-        constantSpeed: att.constantSpeed,
-        vertexCount: att.worldVerticesLength / 2,
-        vertices: att.bones ? weightedFlat(att) : att.vertices,
-        lengths: att.lengths,
-      };
-    case 5: // point
-      return { type: "point", rotation: att.rotation, x: att.x, y: att.y };
-    case 6: {
-      // clipping
-      // pixi-spine 3.8 的 JSON 读取器按 end 键取结束槽名（findSlot），不是序号
-      return {
-        type: "clipping",
-        end: parsed.slots[att.endSlot]?.name,
-        vertexCount: att.worldVerticesLength / 2,
-        vertices: att.bones ? weightedFlat(att) : att.vertices,
-      };
-    }
-    default:
-      throw new Error(`spineSkel: 未知附件类型 ${att.type}`);
-  }
-}
-
-// 加权顶点：pixi-spine 的 JSON 布局为单 vertices 平铺数组 [boneCount, boneIdx, x, y, weight, ...]，
-// 运行时以 vertices.length 对比 worldVerticesLength/uvs.length 判定加权，不读独立 bones 字段。
-// 解析树的 bones 里穿插每顶点 count，verts 的三元组按骨骼绑定出现顺序 1:1 对齐，用独立游标取值
-function weightedFlat(att) {
-  const out = [];
-  let i = 0;
-  let v = 0;
-  const bones = att.bones;
-  const verts = att.vertices;
-  while (i < bones.length) {
-    const count = bones[i++];
-    out.push(count);
-    for (let j = 0; j < count; j++) {
-      out.push(bones[i++], verts[v], verts[v + 1], verts[v + 2]);
-      v += 3;
-    }
-  }
-  return out;
-}
-
-function animationJson(parsed, anim, repairName) {
-  const out = {};
-
-  // slots：attachment / color / twoColor（pixi-spine 3.8 键名，两色用 light/dark 色串）
-  for (const tl of anim.slots) {
-    const slotName = parsed.slots[tl.slotIndex]?.name;
-    if (!slotName) continue;
-    const s = ((out.slots ??= {})[slotName] ??= {});
-    if (tl.type === 0) {
-      s.attachment = tl.frames.map((f) => ({
-        time: f.time,
-        name: repairName(tl.slotIndex, f.name),
-      }));
-    } else if (tl.type === 1) {
-      s.color = tl.frames.map((f) => {
-        const [r, g, b, a] = rgbaHex(f.rgba);
-        return {
-          time: f.time,
-          color: colorArray(r, g, b, a),
-          ...(curveJson(f) ?? {}),
-        };
+      if (c.skinRequired) o.skin = true;
+      // 4.3 属性映射 -> 4.1 offsets/mixes：仅支持每个 from 属性线性映射到同名 to 属性的标准形；
+      // max 只在 clamp 开启时生效，clamp 关闭时忽略
+      const isStandard =
+        !c.clamp &&
+        c.properties.every(
+          (p) =>
+            p.to.length === 1 &&
+            p.to[0].type === p.from &&
+            p.to[0].offset === 0 &&
+            p.to[0].scale === 1 &&
+            p.fromOffset === 0,
+        );
+      if (!isStandard)
+        warn(`${c.name}: 变换约束含非标准属性映射/钳制，降级为标准形`);
+      const MIX_KEYS = [
+        "mixRotate",
+        "mixX",
+        "mixY",
+        "mixScaleX",
+        "mixScaleY",
+        "mixShearY",
+      ];
+      const OFF_KEYS = ["rotation", "x", "y", "scaleX", "scaleY", "shearY"];
+      if (c.localSource && c.localTarget) o.local = true;
+      if (c.additive) o.relative = true;
+      if (c.clamp) warn(`${c.name}: clamp 在 4.1 无对应语义，忽略`);
+      c.offsets.forEach((v, k) => {
+        if (v) o[OFF_KEYS[k]] = round6(v);
       });
+      c.mixes.forEach((v, k) => {
+        o[MIX_KEYS[k]] = v === null ? 1 : round6(v);
+      });
+      transformConstraints.push(o);
     } else {
-      s.twoColor = tl.frames.map((f) => {
-        const [r, g, b, a] = rgbaHex(f.rgba);
-        const [, r2, g2, b2] = rgbaHex2(f.rgba2);
-        return {
-          time: f.time,
-          light: colorArray(r, g, b, a),
-          dark: colorArray(r2, g2, b2, -1),
-          ...(curveJson(f) ?? {}),
-        };
-      });
+      warn(`约束 ${c.name}（${c.type}）为 4.2+ 特性，4.1 无对应物，已丢弃`);
     }
-  }
+  });
+  if (ikConstraints.length) root.ik = ikConstraints;
+  if (transformConstraints.length) root.transform = transformConstraints;
+  if (pathConstraints.length) root.path = pathConstraints;
 
-  // bones：rotate / translate / scale / shear
-  for (const tl of anim.bones) {
-    const boneName = parsed.bones[tl.boneIndex]?.name;
-    if (!boneName) continue;
-    const b = ((out.bones ??= {})[boneName] ??= {});
-    const kind = ["rotate", "translate", "scale", "shear"][tl.type];
-    b[kind] = tl.frames.map((f) => ({
-      time: f.time,
-      ...(tl.type === 0 ? { angle: f.value } : { x: f.x, y: f.y }),
-      ...(curveJson(f) ?? {}),
-    }));
-  }
-
-  // 约束时间轴：pixi-spine 3.8 用按约束名键控的映射（官方 spine 是数组，此处按运行时为准）
-  if (anim.ik.length) {
-    out.ik = {};
-    for (const tl of anim.ik) {
-      const name = parsed.ik[tl.ikIndex]?.name;
-      if (!name) continue;
-      out.ik[name] = framesJson(tl.frames, (f) => ({
-        time: f.time,
-        mix: f.mix,
-        softness: f.softness,
-        bendPositive: f.bend >= 0,
-        compress: f.compress,
-        stretch: f.stretch,
-      }));
+  // skins：附件表按槽位名 -> 占位名 -> 附件 JSON
+  const attachmentJson = (a, placeholder) => {
+    const o = {};
+    if (a.name !== placeholder) o.name = a.name;
+    if (a.type === "region") {
+      o.type = "region";
+      if (a.path !== a.name) o.path = a.path;
+      if (a.color !== -1) o.color = rgbaHex(a.color);
+      if (a.rotation) o.rotation = round6(a.rotation);
+      o.x = round6(a.x);
+      o.y = round6(a.y);
+      o.scaleX = round6(a.scaleX);
+      o.scaleY = round6(a.scaleY);
+      o.width = round6(a.width);
+      o.height = round6(a.height);
+      if (a.sequence) o.sequence = seqJson(a);
+      return o;
     }
-  }
-  if (anim.transform.length) {
-    out.transform = {};
-    for (const tl of anim.transform) {
-      const name = parsed.transform[tl.tcIndex]?.name;
-      if (!name) continue;
-      out.transform[name] = framesJson(tl.frames, (f) => ({
-        time: f.time,
-        rotateMix: f.rotateMix,
-        translateMix: f.translateMix,
-        scaleMix: f.scaleMix,
-        shearMix: f.shearMix,
-      }));
-    }
-  }
-  if (anim.path.length) {
-    out.path = {};
-    for (const tl of anim.path) {
-      const name = parsed.path[tl.pcIndex]?.name;
-      if (!name) continue;
-      const p = (out.path[name] ??= {});
-      if (tl.type === 0) {
-        (p.position ??= []).push(
-          ...framesJson(tl.frames, (f) => ({
-            time: f.time,
-            position: f.value,
-          })),
-        );
-      } else if (tl.type === 1) {
-        (p.spacing ??= []).push(
-          ...framesJson(tl.frames, (f) => ({ time: f.time, spacing: f.value })),
-        );
+    if (a.type === "mesh") {
+      o.type = "mesh";
+      if (a.path !== a.name) o.path = a.path;
+      if (a.color !== -1) o.color = rgbaHex(a.color);
+      o.uvs = a.uvs.map(round6);
+      o.triangles = a.triangles;
+      o.hull = a.hullLength;
+      o.vertexCount = a.vertices.vertexCount;
+      if (a.vertices.bones) {
+        o.bones = a.vertices.bones;
+        o.vertices = weightedJson(a.vertices.bones, a.vertices.vertices);
       } else {
-        (p.mix ??= []).push(
-          ...framesJson(tl.frames, (f) => ({
-            time: f.time,
-            rotateMix: f.rotateMix,
-            translateMix: f.translateMix,
-          })),
-        );
+        o.vertices = a.vertices.vertices.map(round6);
       }
+      if (a.edges) o.edges = a.edges;
+      if (a.width) o.width = round6(a.width);
+      if (a.height) o.height = round6(a.height);
+      if (a.sequence) o.sequence = seqJson(a);
+      return o;
+    }
+    if (a.type === "linkedmesh") {
+      o.type = "linkedmesh";
+      if (a.path !== a.name) o.path = a.path;
+      if (a.color !== -1) o.color = rgbaHex(a.color);
+      o.parent = a.source;
+      const srcSkin =
+        a.sourceSkinIndex === 0 && model.defaultSkin
+          ? "default"
+          : model.skins[a.sourceSkinIndex - 1]?.name;
+      if (a.sourceSkinIndex > 0 && srcSkin) o.skin = srcSkin;
+      // timelines 键 = 是否继承源网格的变形时间轴（默认 true，省略）
+      if (!a.inheritTimelines) o.timelines = false;
+      if (a.width) o.width = round6(a.width);
+      if (a.height) o.height = round6(a.height);
+      if (a.sequence) o.sequence = seqJson(a);
+      return o;
+    }
+    if (a.type === "path") {
+      o.type = "path";
+      if (a.closed) o.closed = true;
+      if (a.constantSpeed) o.constantSpeed = true;
+      o.vertexCount = a.vertices.vertexCount;
+      o.vertices = a.vertices.vertices.map(round6);
+      if (a.vertices.bones) {
+        o.bones = a.vertices.bones;
+        o.vertices = weightedJson(a.vertices.bones, a.vertices.vertices);
+      }
+      o.lengths = a.lengths.map(round6);
+      if (a.color) o.color = rgbaHex(a.color);
+      return o;
+    }
+    if (a.type === "point") {
+      o.type = "point";
+      o.rotation = round6(a.rotation);
+      o.x = round6(a.x);
+      o.y = round6(a.y);
+      if (a.color) o.color = rgbaHex(a.color);
+      return o;
+    }
+    if (a.type === "clipping") {
+      o.type = "clipping";
+      o.end = slotNames[a.endSlotIndex];
+      o.vertexCount = a.vertices.vertexCount;
+      o.vertices = a.vertices.vertices.map(round6);
+      if (a.vertices.bones) {
+        o.bones = a.vertices.bones;
+        o.vertices = weightedJson(a.vertices.bones, a.vertices.vertices);
+      }
+      if (a.convex) o.convex = true;
+      if (a.color) o.color = rgbaHex(a.color);
+      return o;
+    }
+    if (a.type === "boundingbox") {
+      o.type = "boundingbox";
+      o.vertexCount = a.vertices.vertexCount;
+      o.vertices = a.vertices.vertices.map(round6);
+      if (a.vertices.bones) {
+        o.bones = a.vertices.bones;
+        o.vertices = weightedJson(a.vertices.bones, a.vertices.vertices);
+      }
+      if (a.color) o.color = rgbaHex(a.color);
+      return o;
+    }
+    warn(`未知附件类型 ${a.type}（${a.name}）`);
+    return null;
+  };
+  const seqJson = (a) => ({
+    count: a.sequence.count,
+    start: a.sequence.start,
+    digits: a.sequence.digits,
+    setup: a.sequence.setupIndex,
+  });
+
+  const skinJson = (skin, isDefault) => {
+    const o = { name: skin.name };
+    const boneNamesList = skin.bones.map((bi) => boneNames[bi]);
+    if (boneNamesList.length) o.bones = boneNamesList;
+    const cNames = { ik: [], transform: [], path: [] };
+    skin.constraints.forEach((ci) => {
+      const c = model.constraints[ci];
+      if (c && cNames[c.type]) cNames[c.type].push(c.name);
+    });
+    if (cNames.ik.length) o.ik = cNames.ik;
+    if (cNames.transform.length) o.transform = cNames.transform;
+    if (cNames.path.length) o.path = cNames.path;
+    const attachments = {};
+    for (const slotIndex of Object.keys(skin.attachments)) {
+      const entry = skin.attachments[slotIndex];
+      const slotName = slotNames[entry.slotIndex];
+      const perSlot = {};
+      for (const { placeholder, attachment } of entry.attachments) {
+        const j = attachmentJson(attachment, placeholder);
+        if (j) perSlot[placeholder] = j;
+      }
+      attachments[slotName] = perSlot;
+    }
+    o.attachments = attachments;
+    return o;
+  };
+  const skinsJson = [];
+  if (model.defaultSkin) skinsJson.push(skinJson(model.defaultSkin, true));
+  for (const s of model.skins) skinsJson.push(skinJson(s, false));
+  root.skins = skinsJson;
+
+  if (model.events.length) {
+    // 官方 4.1 JSON：events 是事件名为键的对象（无 name 字段）
+    root.events = {};
+    for (const e of model.events) {
+      const o = {};
+      if (e.int) o.int = e.int;
+      if (e.float) o.float = e.float;
+      if (e.string) o.string = e.string;
+      if (e.audioPath) {
+        o.audio = e.audioPath;
+        o.volume = e.volume ?? 1;
+        o.balance = e.balance ?? 0;
+      }
+      root.events[e.name] = o;
     }
   }
 
-  // deform：skinName -> slotName -> attachmentName -> frames。
-  // 引用名先经旧名修补（候选集 = 该皮肤在该槽位的附件名），修补后仍落空的条目丢弃
-  //（游戏读取器对缺失附件静默跳过，3.8 JSON 读取器严格解析会整体抛错）。
-  const skinAttachments = new Map();
-  for (const skin of parsed.skins) {
-    const bySlot = new Map();
-    for (const att of skin.attachments) {
-      let names = bySlot.get(att.slot);
-      if (!names) {
-        names = new Set();
-        bySlot.set(att.slot, names);
+  // animations
+  const animsOut = {};
+  const VALUE_NAMES = {
+    rotate: ["value"],
+    translate: ["x", "y"],
+    translatex: ["value"],
+    translatey: ["value"],
+    scale: ["x", "y"],
+    scalex: ["value"],
+    scaley: ["value"],
+    shear: ["x", "y"],
+    shearx: ["value"],
+    sheary: ["value"],
+    position: ["value"],
+    spacing: ["value"],
+    mix: ["mixRotate", "mixX", "mixY"],
+  };
+  for (const anim of model.animations) {
+    const o = {};
+    // 骨骼时间轴按骨名分组
+    const bones = {};
+    for (const t of anim.boneTimelines) {
+      if (t.type === "inherit") {
+        warn(
+          `${anim.name}: inherit 时间轴在 4.1 无对应物，丢弃（骨骼 ${boneNames[t.boneIndex]}）`,
+        );
+        continue;
       }
-      names.add(att.name);
+      const boneName = boneNames[t.boneIndex];
+      (bones[boneName] ??= {})[t.type] = jsonFrames(
+        t.frames,
+        VALUE_NAMES[t.type],
+      );
     }
-    skinAttachments.set(skin.name, bySlot);
-  }
-  for (const tl of anim.deform) {
-    const skinName = parsed.skins[tl.skinIndex]?.name;
-    const slotName = parsed.slots[tl.slotIndex]?.name;
-    if (!skinName || !slotName) continue;
-    const attName = repairName(
-      tl.slotIndex,
-      tl.attachmentName,
-      skinAttachments.get(skinName)?.get(tl.slotIndex),
-    );
-    if (!skinAttachments.get(skinName)?.get(tl.slotIndex)?.has(attName))
-      continue;
-    const d = ((out.deform ??= {})[skinName] ??= {});
-    const s = ((d[slotName] ??= {})[attName] ??= []);
-    for (const f of tl.frames) {
-      s.push({
-        time: f.time,
-        ...(f.end !== 0
-          ? { offset: f.start, vertices: f.vertices }
-          : { vertices: [] }),
-        ...(curveJson(f) ?? {}),
+    if (Object.keys(bones).length) o.bones = bones;
+    // 槽位时间轴按槽名分组：颜色分量走官方 4.1 的十六进制串口径（light/dark 键）
+    const slots2 = {};
+    const hexOf = (vals) =>
+      vals
+        .map((v) =>
+          Math.round(v * 255)
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("");
+    for (const t of anim.slotTimelines) {
+      const slotName = slotNames[t.slotIndex];
+      const group = (slots2[slotName] ??= {});
+      if (t.type === "attachment") {
+        group.attachment = t.frames.map((f) => ({
+          time: round6(f.time),
+          name: f.name ?? null,
+        }));
+      } else {
+        const out = [];
+        for (const f of t.frames) {
+          const obj = { time: round6(f.time) };
+          const v = f.values;
+          if (t.type === "rgba") obj.color = hexOf(v);
+          else if (t.type === "rgb") obj.color = hexOf(v);
+          else if (t.type === "alpha") obj.value = round6(v[0]);
+          else if (t.type === "rgba2") {
+            obj.light = hexOf(v.slice(0, 4));
+            obj.dark = hexOf(v.slice(4));
+          } else {
+            obj.light = hexOf(v.slice(0, 3));
+            obj.dark = hexOf(v.slice(3));
+          }
+          const curve = f.next?.curve;
+          if (curve !== undefined)
+            obj.curve =
+              curve === "stepped" ? "stepped" : curve.flatMap((s) => s);
+          out.push(obj);
+        }
+        group[t.type] = out;
+      }
+    }
+    if (Object.keys(slots2).length) o.slots = slots2;
+    // 约束时间轴
+    const ik = {};
+    for (const t of anim.ikTimelines) {
+      const cname = model.constraints[t.index]?.name ?? `ik${t.index}`;
+      ik[cname] = t.frames.map((f, i) => {
+        const obj = {
+          time: round6(f.time),
+          mix: round6(f.mix ?? 0),
+          softness: round6(f.softness ?? 0),
+        };
+        if (!f.bendPositive) obj.bendPositive = false;
+        if (f.compress) obj.compress = true;
+        if (f.stretch) obj.stretch = true;
+        const curve = f.next?.curve;
+        if (curve !== undefined)
+          obj.curve = curve === "stepped" ? "stepped" : curve.flatMap((s) => s);
+        return obj;
       });
     }
-  }
-
-  if (anim.drawOrder.length) {
-    // pixi-spine 3.8 用 offsets 对（槽名 + 偏移），运行时按同一算法复原次序
-    out.drawOrder = anim.drawOrder.map((f) => ({
-      time: f.time,
-      ...(f.pairs.length
-        ? {
-            offsets: f.pairs.map(([slot, offset]) => ({
-              slot: parsed.slots[slot]?.name,
-              offset,
-            })),
+    if (Object.keys(ik).length) o.ik = ik;
+    const transform2 = {};
+    for (const t of anim.transformTimelines) {
+      const cname = model.constraints[t.index]?.name ?? `transform${t.index}`;
+      const MIX_KEYS = [
+        "mixRotate",
+        "mixX",
+        "mixY",
+        "mixScaleX",
+        "mixScaleY",
+        "mixShearY",
+      ];
+      transform2[cname] = t.frames.map((f) => {
+        const obj = { time: round6(f.time) };
+        MIX_KEYS.forEach((k, i2) => (obj[k] = round6(f.values[i2])));
+        const curve = f.next?.curve;
+        if (curve !== undefined)
+          obj.curve = curve === "stepped" ? "stepped" : curve.flatMap((s) => s);
+        return obj;
+      });
+    }
+    if (Object.keys(transform2).length) o.transform = transform2;
+    const path2 = {};
+    for (const t of anim.pathTimelines) {
+      const cname = model.constraints[t.index]?.name ?? `path${t.index}`;
+      (path2[cname] ??= {})[t.type] = jsonFrames(t.frames, VALUE_NAMES[t.type]);
+    }
+    if (Object.keys(path2).length) o.path = path2;
+    if (anim.physicsTimelines.length || anim.sliderTimelines.length) {
+      warn(
+        `${anim.name}: physics/slider 时间轴为 4.2+ 特性，4.1 无对应物，丢弃`,
+      );
+    }
+    // 附件时间轴（deform/sequence）按皮肤名 -> 槽名 -> 附件名分组
+    const attachments = {};
+    for (const t of anim.attachmentTimelines) {
+      const skinName =
+        t.skinIndex === 0 && model.defaultSkin
+          ? "default"
+          : model.skins[t.skinIndex - 1]?.name;
+      if (!skinName) continue;
+      const slotName = slotNames[t.slotIndex];
+      const per = ((attachments[skinName] ??= {})[slotName] ??= {});
+      const tgt = (per[t.attachmentName] ??= {});
+      if (t.type === "deform") {
+        // 官方 4.1 JSON：vertices 只存跨度值，start>0 时以 offset 键给出
+        const out = [];
+        for (const f of t.frames) {
+          const obj = { time: round6(f.time) };
+          if (!f.deform.full) {
+            obj.vertices = f.deform.values.map(round6);
+            if (f.deform.start) obj.offset = f.deform.start;
           }
-        : {}),
-    }));
+          const curve = f.next?.curve;
+          if (curve !== undefined)
+            obj.curve =
+              curve === "stepped" ? "stepped" : curve.flatMap((s) => s);
+          out.push(obj);
+        }
+        tgt.deform = out;
+      } else {
+        // SequenceMode 枚举名：hold/once/loop/pingpong
+        const MODE_NAMES = ["hold", "once", "loop", "pingpong"];
+        tgt.sequence = t.frames.map((f) => ({
+          time: round6(f.time),
+          index: f.index,
+          mode: MODE_NAMES[f.mode] ?? "hold",
+          delay: round6(f.delay ?? 0),
+        }));
+      }
+    }
+    if (Object.keys(attachments).length) o.attachments = attachments;
+    if (anim.drawOrderFolders.length) {
+      warn(
+        `${anim.name}: drawOrder 文件夹时间轴为 4.3 独有，4.1 无法表达，丢弃（${anim.drawOrderFolders.length} 段）`,
+      );
+    }
+    if (anim.drawOrder.length) {
+      o.drawOrder = anim.drawOrder.map((f) => {
+        const offsets = f.changes.map(([slotIndex, offset]) => ({
+          slot: slotNames[slotIndex],
+          offset,
+        }));
+        return { time: round6(f.time), offsets };
+      });
+    }
+    if (anim.events.length) {
+      o.events = anim.events.map((f) => {
+        const e = model.events[f.eventIndex] ?? {};
+        const obj = {
+          name: e.name ?? `event${f.eventIndex}`,
+          time: round6(f.time),
+        };
+        if (f.int) obj.int = f.int;
+        if (f.float) obj.float = round6(f.float);
+        if (f.string) obj.string = f.string;
+        if (e.audioPath) {
+          if (f.volume) obj.volume = f.volume;
+          if (f.balance) obj.balance = f.balance;
+        }
+        return obj;
+      });
+    }
+    animsOut[anim.name] = o;
   }
-  if (anim.events.length) {
-    out.events = anim.events.map((f) => ({
-      time: f.time,
-      name: parsed.events[f.eventIndex]?.name,
-      int: f.intValue,
-      float: f.floatValue,
-      string: f.stringValue,
-      ...(f.volume !== undefined
-        ? { volume: f.volume, balance: f.balance }
-        : {}),
-    }));
-  }
-  return out;
+  root.animations = animsOut;
+  return root;
 }
 
-function framesJson(frames, map) {
-  return frames.map((f) => ({ ...map(f), ...(curveJson(f) ?? {}) }));
+function findAttachment(model, skinIndex, slotIndex, attachmentName) {
+  const skin =
+    skinIndex === 0 && model.defaultSkin
+      ? model.defaultSkin
+      : model.skins[skinIndex - 1];
+  const entry = skin?.attachments[slotIndex];
+  return entry?.attachments.find((a) => a.placeholder === attachmentName)
+    ?.attachment;
 }
 
-const hex2c = (v) =>
-  Math.round(v * 255)
-    .toString(16)
-    .padStart(2, "0");
-function colorArray(r, g, b, a) {
-  // 3.8 JSON color 是 "rrggbb" 或 "rrggbbaa" 字符串；a<0 表示不带 alpha
-  return a < 0
-    ? `${hex2c(r)}${hex2c(g)}${hex2c(b)}`
-    : `${hex2c(r)}${hex2c(g)}${hex2c(b)}${hex2c(a)}`;
-}
-function rgbaHex2(v) {
-  const r = (v >>> 16) & 0xff,
-    g = (v >>> 8) & 0xff,
-    b = v & 0xff;
-  return [0, r / 255, g / 255, b / 255];
-}
-// RGB888 整数 -> "#rrggbb"（3.8 JSON 槽位 dark 的落笔形态）
-function rgbHex(v) {
-  return `#${((v >>> 16) & 0xff).toString(16).padStart(2, "0")}${((v >>> 8) & 0xff).toString(16).padStart(2, "0")}${(v & 0xff).toString(16).padStart(2, "0")}`;
+// ---- 特性盘点（探针用）----
+export function describeSkel(model) {
+  const cons = {};
+  for (const c of model.constraints) cons[c.type] = (cons[c.type] ?? 0) + 1;
+  const timelineTypes = {};
+  const count = (arr, extra) => {
+    for (const t of arr)
+      timelineTypes[t.type] = (timelineTypes[t.type] ?? 0) + 1;
+  };
+  for (const a of model.animations) {
+    count(a.slotTimelines);
+    count(a.boneTimelines);
+    count(a.ikTimelines, true);
+    count(a.transformTimelines, true);
+    count(a.pathTimelines);
+    count(a.physicsTimelines);
+    count(a.sliderTimelines);
+    for (const t of a.attachmentTimelines)
+      timelineTypes[t.type] = (timelineTypes[t.type] ?? 0) + 1;
+    if (a.drawOrder.length)
+      timelineTypes["drawOrder"] = (timelineTypes["drawOrder"] ?? 0) + 1;
+    if (a.drawOrderFolders.length)
+      timelineTypes["drawOrderFolders"] =
+        (timelineTypes["drawOrderFolders"] ?? 0) + 1;
+    if (a.events.length)
+      timelineTypes["events"] = (timelineTypes["events"] ?? 0) + 1;
+  }
+  const attTypes = {};
+  const scanSkin = (skin) => {
+    for (const k of Object.keys(skin.attachments)) {
+      for (const { attachment } of skin.attachments[k].attachments) {
+        attTypes[attachment.type] = (attTypes[attachment.type] ?? 0) + 1;
+        if (attachment.sequence)
+          attTypes["sequence"] = (attTypes["sequence"] ?? 0) + 1;
+      }
+    }
+  };
+  if (model.defaultSkin) scanSkin(model.defaultSkin);
+  for (const s of model.skins) scanSkin(s);
+  return {
+    version: model.version,
+    bones: model.bones.length,
+    slots: model.slots.length,
+    constraints: cons,
+    skins: [
+      model.defaultSkin ? "default" : null,
+      ...model.skins.map((s) => s.name),
+    ].filter(Boolean),
+    events: model.events.map((e) => e.name),
+    animations: model.animations.map((a) => a.name),
+    attachmentTypes: attTypes,
+    timelineTypes,
+    nonessential: model.nonessential,
+    referenceScale: model.referenceScale,
+  };
 }

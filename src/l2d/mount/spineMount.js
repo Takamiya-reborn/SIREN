@@ -1,5 +1,5 @@
 /**
- * Ani（spine）皮肤挂载：pixi-spine 3.8 运行时加载烘焙产物
+ * Ani（spine）皮肤挂载：pixi-spine 4.1 运行时加载烘焙产物（9.8 客户端起全量 spine 4.3 → 4.1 JSON）
  * （<变体>.json + 同名 .atlas + atlas 引用的贴图 PNG，同目录约定由 spineBake.js 保证）。
  * 分层预制体（meta.parts 有序分区，如 aijier 的 B/M/T 三层共享坐标系叠出完整人形）
  * 时按序同时挂全部分区进 Container；单骨架预制体挂默认变体。
@@ -9,7 +9,7 @@
  * 取景几何在 spineFit.js，揭幕闸门在 reveal.js。
  */
 import { Container, Loader } from "pixi.js";
-import { Spine, SpineParser } from "@pixi-spine/all-3.8";
+import { Spine, SpineParser } from "@pixi-spine/all-4.1";
 import { fetchJsonStrict, modelDir } from "../../platform/assets.js";
 import { expressionOverlays } from "../spine/expressions.js";
 import { fitSpine, SKELETON_SCALE } from "./spineFit.js";
@@ -52,7 +52,7 @@ async function mountSpineInner(ctx, url, variantOverride) {
   const base = modelDir(url);
 
   // pixi-spine 的 ESM 在 import 时自动把解析中间件注册进 Loader 全局插件表
-  //（all-3.8.es.js 尾部的 registerLoaderPlugin），此处不再手动挂载——重复注册会让
+  //（all-4.1 的 loader-4.1 尾部 registerLoaderPlugin），此处不再手动挂载——重复注册会让
   // 同一资源跑两遍中间件，第二次 add 同名 atlas 资源时抛 "already exists" 打断加载链
   // 加载期收集全部图集页 baseTexture：揭幕闸门等待期逐帧预上传 GPU（见闸门循环）
   const atlasTextures = [];
@@ -62,14 +62,23 @@ async function mountSpineInner(ctx, url, variantOverride) {
     const t0 = performance.now();
     const model = await new Promise((resolve, reject) => {
       const loader = new Loader();
-      loader.add(resName, skeletonUrl, { metadata: { spineSkeletonScale: SKELETON_SCALE } });
+      loader.add(resName, skeletonUrl, {
+        metadata: { spineSkeletonScale: SKELETON_SCALE },
+      });
       loader.load((loaderRef, resources) => {
         const res = resources[resName];
-        if (!res?.spineData) return reject(new Error(res?.error?.message ?? "spine 资源解析失败"));
+        if (!res?.spineData)
+          return reject(new Error(res?.error?.message ?? "spine 资源解析失败"));
         for (const page of res.spineAtlas?.pages ?? []) {
           if (page.baseTexture) atlasTextures.push(page.baseTexture);
         }
-        resolve(new Spine(res.spineData));
+        const model = new Spine(res.spineData);
+        // autoUpdate 的 dt 来源是 Date.now() 墙钟差且默认不钳制（GLOBAL_DELAY_LIMIT=0）：
+        // 失焦期间 RAF 停摆，回焦首帧的 dt 是整个离开时长，直接灌进 state.update 打坏
+        // 时间轴（非循环轨停尾帧、积压事件一次性喷发）——按 pixi-spine 自带开关钳到
+        // 0.2s，卡顿/失焦的跳步被截断，正常帧不受影响
+        model.localDelayLimit = 0.2;
+        resolve(model);
       });
       loader.onError.add((err) => reject(err));
     });
@@ -85,7 +94,9 @@ async function mountSpineInner(ctx, url, variantOverride) {
   const applySkin = (model, variant) => {
     const skins = model.spineData.skins;
     const name = variant.initialSkin;
-    const skin = (name && model.spineData.findSkin(name)) ?? (skins.length > 1 ? skins[1] : null);
+    const skin =
+      (name && model.spineData.findSkin(name)) ??
+      (skins.length > 1 ? skins[1] : null);
     if (skin) {
       model.skeleton.setSkin(skin);
       model.skeleton.setSlotsToSetupPose();
@@ -220,7 +231,8 @@ async function mountSpineInner(ctx, url, variantOverride) {
     // 零时长循环动画每帧都排 complete，state 级监听必须按 entry 身份过滤再结算。
     ctx._spineTransition = (name) => {
       if (ctx.model !== model) return Promise.resolve(false);
-      if (!model.skeleton.data.findAnimation(name)) return Promise.resolve(false);
+      if (!model.skeleton.data.findAnimation(name))
+        return Promise.resolve(false);
       return new Promise((resolve) => {
         const entry = model.state.setAnimation(0, name, false);
         // 单发动作自带整脸 attachment 时间轴，track 1 的默认表情须停挂让位
@@ -253,13 +265,18 @@ async function mountSpineInner(ctx, url, variantOverride) {
   // 表情覆盖层（track 1 常挂用）不进面板。
   const isLayered = Array.isArray(meta.parts) && meta.parts.length > 1;
   const variantNames = isLayered ? [] : meta.variants.map((v) => v.variant);
-  const overlayNames = new Set(isLayered ? [] : expressionOverlays(model.spineData));
+  const overlayNames = new Set(
+    isLayered ? [] : expressionOverlays(model.spineData),
+  );
   const animNames = isLayered
     ? []
-    : model.spineData.animations.map((a) => a.name).filter((n) => !overlayNames.has(n));
+    : model.spineData.animations
+        .map((a) => a.name)
+        .filter((n) => !overlayNames.has(n));
   ctx._spineTrigger = (name) => {
     if (ctx.model !== model) return;
-    if (variantNames.includes(name) && meta.variants.length > 1) return ctx._spinePlay(name);
+    if (variantNames.includes(name) && meta.variants.length > 1)
+      return ctx._spinePlay(name);
     if (isLayered || !model.spineData.findAnimation(name)) return;
     if (ctx._spineExprName) model.state.clearTrack(1);
     const entry = model.state.setAnimation(0, name, false);
@@ -270,7 +287,8 @@ async function mountSpineInner(ctx, url, variantOverride) {
         if (e !== entry) return;
         model.state.removeListener(listener);
         model.state.setAnimation(0, firstStart, true);
-        if (ctx._spineExprName) model.state.setAnimation(1, ctx._spineExprName, true);
+        if (ctx._spineExprName)
+          model.state.setAnimation(1, ctx._spineExprName, true);
       },
       end: (e) => {
         if (e === entry) model.state.removeListener(listener);

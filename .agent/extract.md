@@ -6,9 +6,12 @@
 
 - Unity bundle 解包、ASTC 纹理直解、typetree 解析均在 scripts/extract/（bundle.js、texture.js）；typetree 整数字段一律 BigInt（int64），比较时注意类型。
 - bundle.js `loadBundle()`：readFileSync 结果必须包一层 `new Uint8Array(buffer)` 拷出精确 ArrayBuffer——小文件走 8KB Buffer 池，直接传 Buffer 时 unityfs-js 取 `source.buffer` 带池内偏移，解析出 undefined。
+- 提取日志里 unityfs-js 的 `While parsing type <X>: Range error` 是空警报：读取入口先触摸强类型类（旧 Unity 字段序硬编码）失败被其内部 catch，随即走按 typetree 通用解析成功——新旧客户端 bundle 均如此，数据无损，无需处理。
 - texture.js `decodeAstcTexture()`：flip 默认 true 出标准 top-down PNG，flip=false 保留 Unity 自底向上原始行序（spine atlas 用 top-down，两解码路径须统一翻转口径，见 spine.md）。
-- moc3 v4 与 v5 同构解析；参数节表中节 51/52/53 = max/min/defaults，两代一致（moc3.js `moc3ParamTables()`）。
+- moc3 v4 与 v5 同构解析；参数节表中节 51/52/53 = max/min/defaults，两代一致（moc3.js `moc3ParamTables()`）。v1/v2（Cubism 3 老皮肤，节表布局不同）不支持——defaults.json 只对 v4/v5 生成，test_models.mjs 的「defaults.json 在位」断言对 10 个 v1/v2 老模型预存失败（aijier_2/3、ailunsamuna_3、aimierbeierding_2、chaijun_4、geliqiya_2、hemin_2/3、mingshi、ougen_5）。
 - bundle 内中文文本是 GBK 编码，读字符串时需转码。
+- 9.8 客户端（0.0.1701）把 UnityFS 头与 SerializedFile 头的引擎版本串蓄意抹成 `0.0.0`（旧包 2022.3.51f1/62f3）——容器格式未变（fmt 8 / SFile v22 / typetree 内嵌），纯反逆向清洗。spine 全链切 4.3 见 spine.md；设备侧 ani bundle 全量重导出，存量 3.8 产物需重提取。
+- 设备侧目录契约经 9.8 实测未变：`files/AssetBundles/{live2d,spinepainting,changeskin}/` + hashes.csv / hashes-live2d.csv / version-live2d.txt、包名 com.bilibili.azurlane。changeskin/ 类别 pull_bundles 不支持，adb 直拉到 .tmp/bundles/（见 spine.md）。
 
 ## 烘焙注入与剔除（extract.js 行为约定）
 

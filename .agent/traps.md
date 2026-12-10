@@ -3,6 +3,7 @@
 ## 提取 / 解析类
 
 - bundle 解析出 undefined → 小文件走 8KB Buffer 池，Buffer 的 `.buffer` 带池内偏移；loadBundle() 已包 Uint8Array 拷出精确 ArrayBuffer（scripts/extract/bundle.js `loadBundle()`）。
+- 提取日志 `While parsing type <X>: Range error` 空警报 → unityfs-js 读取入口先触摸强类型类（旧 Unity 字段序硬编码）失败被其内部 catch，随即走 typetree 通用解析成功——新旧 bundle 皆然，数据无损，无需处理。
 - .skel/.atlas 解析出坏二进制 → TextAsset 走了 typetree m_Script（UTF-8 解码毁二进制段），必须经 `info.object.data` 取原始字节（spineBake.js）。
 
 ## 输出「趴平」/ 全 0 类
@@ -39,10 +40,14 @@
 - 同名 atlas 二次 add 抛 "already exists" → pixi-spine ESM import 已自动注册 Loader 插件，手动再挂即重复（mount/spineMount.js `mountSpineModel()`）。
 - spine 皮肤取景错位/翻转 → spine.json 画布头是导出估算值，与真实网格存在 Y 镜像/偏移，不可作取景依据；须走 fitSpine() 渲染包围盒（src/l2d/mount/spineMount.js）。
 - spine 皮肤身体不可见 → 骨架多套皮肤且 initialSkin 为空，人物部件普遍不在 default 皮肤，挂载层须回落 skins[1]（mount/spineMount.js `applySkin()`）。
-- 3.8 JSON 读取器整体抛错而游戏正常 → 美术迭代旧附件名悬挂引用：setup 名与动画引用经同槽位最长公共前缀修补、仍落空的 deform 条目丢弃（spineSkel.js `repairName()`；游戏读取器静默跳过，pixi-spine 严格解析不跳）。
-- 会话中途页面报 deps 文件不存在 → @pixi-spine/all-3.8 是 CJS 且 import 有模块级副作用，冷发现式预构建中途重跑使旧 ？v= 哈希失效；optimizeDeps.include 随启动预构建规避（vite.config.js）。
+- 4.1 JSON 加载抛错而游戏正常 → 美术迭代改附件名留下悬挂引用（槽位 setup 名与动画 attachment/deform 引用脱节）：游戏读取器静默跳过、官方 JSON 读取器严格解析不跳；4.3 解析链未做旧名修补（3.8 时代有 repairName，已随旧链删除），遇到此类先核对 bundle 内附件名与动画引用。
+- 会话中途页面报 deps 文件不存在 → @pixi-spine/all-4.1 是 CJS 且 import 有模块级副作用，冷发现式预构建中途重跑使旧 ？v= 哈希失效；optimizeDeps.include 随启动预构建规避（vite.config.js）。
 - twoColor 时间轴逐帧 `null.set` 崩 → 槽位 JSON 缺 `dark` 键（pixi-spine 的 Slot.darkColor 可空，spine-unity C# 非空结构体无此分歧）；转换器侧修复见 spine.md 转换方言。
 - spine 事件监听永远不触发、静默退化兜底无报错 → pixi-spine 的 AnimationStateListener `event` 回调是 `(entry, event)` 双参（runtime `entry.listener.event(entry, event_3)`），单参实现会把 TrackEntry 当事件对象取不得名；complete/end 是单参无此坑。
 - 换挂/卸载后整帧渲染崩死（卡帧循环）→ SpineBase.destroy 走到最后才把自己摘离父节点，销毁中途抛错会把半销毁对象滞留渲染树被 ticker 逐帧渲染（`transform` 已置 null）；且 `app.destroy(true)` 内部 `stage.destroy` 还会再清一遍子树。纪律：所有销毁点**先摘离再 destroy + try 包裹**，卸载钩子保证 `app.destroy` 恒被执行（stage/L2dStage.vue `onBeforeUnmount`、mount/spineMount.js 换挂段、mount/reveal.js `reveal()`）。
 - 转场/atlas 加载抛 "frame does not fit inside the base Texture" → atlas 文本声明尺寸与实际贴图尺寸不一致（美术 2x 导出）；spine-unity 归一化 UV 无碍、pixi-spine 像素框裁剪即崩，烘焙缩写修复见 spine.md 烘焙（`scaleAtlasPages()`）。
+- 加载全绿但渲染期每帧崩 `skeletonBones[bones[v]].matrix` 越界 → 加权顶点按 3 float（x,y,w）直灌了 JSON 的 4 元组字段（[boneIdx,x,y,w]），骨骼索引整体错位；加载期不报错、探针验不到，只有实机渲染才暴露（spineSkel.js `weightedJson()`）。
+- 整体过亮 + 半透明区域白色锯齿块 → atlas 的 `pma: true` 是编辑器假声明（spine-unity 真实 PMA 开关在材质上），4.x 贴图实测直通 alpha 却被 pixi-spine 按预乘混合；烘焙剥离 pma 行（判定法：预乘则 RGB ≤ A 恒成立，RGB > A 即直通铁证）。
+- 应用失焦再回焦，spine 动画冻结且重置无效 → pixi-spine autoUpdate 用 Date.now() 墙钟差且默认不钳制（GLOBAL_DELAY_LIMIT=0），回焦首帧把离开时长灌进 state.update，零时长循环轨（表情 track 1）NaN 扩散全骨骼；挂载层 `localDelayLimit = 0.2` 钳制（spineMount.js / changeskin.js）。
+- 变体贴图错乱、改了 atlas 产物却不生效 → 4.x 导出的 atlasAssets 接线错挂（bawu_2：非 hx SkeletonDataAsset 指向 hx Atlas），按 `<变体>.atlas` 名纠偏（spineBake.js 变体循环）。
 - 换挂瞬间转场可见顿帧 → 两笔主线程开销砸在换挂帧：旧模型 GPU 销毁（几十 ms，先摘离后销毁、destroy 推迟一帧）+ 覆盖层预热回填重解析（~300ms，切换进行中不预热、切完回填）；预热缓存见 changeskin.md。
