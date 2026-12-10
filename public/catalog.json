@@ -1,5 +1,5 @@
 {
-  "version": "0.0.1625",
+  "version": "0.0.1701",
   "entries": [
     {
       "painting": "junhe_4",
@@ -758,10 +758,26 @@
       "camp": 7
     },
     {
+      "painting": "daiduo_3",
+      "name": "黛朵（改造）",
+      "derived": true,
+      "ani": true,
+      "l2d": false,
+      "camp": 2
+    },
+    {
       "painting": "daofeng",
       "name": "岛风",
       "ship_group": 30129,
       "skin_id": 301290,
+      "ani": true,
+      "l2d": false,
+      "camp": 3
+    },
+    {
+      "painting": "daofeng_8",
+      "name": "岛风（改造）",
+      "derived": true,
       "ani": true,
       "l2d": false,
       "camp": 3
@@ -1314,25 +1330,25 @@
       "camp": 6
     },
     {
-      "painting": "i404_3",
+      "painting": "i404_2",
       "name": "绛縢华舞",
       "ship_group": 31702,
-      "skin_id": 317022,
+      "skin_id": 317021,
       "ani": true,
       "l2d": false,
       "changeSkins": {
-        "i404_2": {
-          "action": "changeBlack",
-          "index": 1
-        },
         "i404_3": {
           "action": "changeBlack",
           "index": 2
+        },
+        "i404_2": {
+          "action": "changeBlack",
+          "index": 1
         }
       },
       "camp": 3,
       "altPaintings": [
-        "i404_2"
+        "i404_3"
       ]
     },
     {
@@ -2181,25 +2197,25 @@
       "camp": 7
     },
     {
-      "painting": "weikesibao_3",
+      "painting": "weikesibao_2",
       "name": "闪亮的赛车偶像",
       "ship_group": 10236,
-      "skin_id": 102362,
+      "skin_id": 102361,
       "ani": true,
       "l2d": false,
       "changeSkins": {
-        "weikesibao_2": {
-          "action": "changeBlack",
-          "index": 1
-        },
         "weikesibao_3": {
           "action": "changeBlack",
           "index": 2
+        },
+        "weikesibao_2": {
+          "action": "changeBlack",
+          "index": 1
         }
       },
       "camp": 1,
       "altPaintings": [
-        "weikesibao_2"
+        "weikesibao_3"
       ]
     },
     {
