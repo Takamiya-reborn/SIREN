@@ -368,6 +368,15 @@
       "camp": 1
     },
     {
+      "painting": "daiduo_3",
+      "name": "白羽的祈祷 ",
+      "ship_group": 20204,
+      "skin_id": 202042,
+      "ani": true,
+      "l2d": false,
+      "camp": 2
+    },
+    {
       "painting": "yuekechengii_2",
       "name": "白昼美人鱼",
       "ship_group": 10710,
@@ -758,26 +767,10 @@
       "camp": 7
     },
     {
-      "painting": "daiduo_3",
-      "name": "黛朵（改造）",
-      "derived": true,
-      "ani": true,
-      "l2d": false,
-      "camp": 2
-    },
-    {
       "painting": "daofeng",
       "name": "岛风",
       "ship_group": 30129,
       "skin_id": 301290,
-      "ani": true,
-      "l2d": false,
-      "camp": 3
-    },
-    {
-      "painting": "daofeng_8",
-      "name": "岛风（改造）",
-      "derived": true,
       "ani": true,
       "l2d": false,
       "camp": 3
@@ -1561,6 +1554,15 @@
       "ani": true,
       "l2d": false,
       "camp": 8
+    },
+    {
+      "painting": "daofeng_8",
+      "name": "恋天使的呼唤",
+      "ship_group": 30129,
+      "skin_id": 301296,
+      "ani": true,
+      "l2d": false,
+      "camp": 3
     },
     {
       "painting": "buleisite_3",
