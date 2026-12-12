@@ -96,7 +96,7 @@ function spineDisplayName(templateText, modelId) {
  *   mainBundleBytes   主 bundle 字节（精确大小 Uint8Array）
  *   resBundleBytes    spine 皮肤的 <id>_res 字节；无则按 changeskin 判定分支或抛缺资源对
  *   textureMode       "png"（默认，CLI，ASTC 解码成 PNG）| "astc"（移动端，原始块直通）
- *   lua               { shipL2d, shipSkinTemplate, mainuiShift } 文本；null 跳过 l2d.json（基础模型不受影响）
+ *   lua               { shipL2d, shipSkinTemplate, mainuiShift, spineDragConst } 文本；null 跳过 l2d.json（基础模型不受影响）
  *   skinRef           l2d.json 烘焙的皮肤引用（id 或 painting 名，缺省用 id）
  *   includeInventory  是否产出 <id>.inventory.json（逆向参考，移动端传 false）
  *   bundlePath        inventory.json 的 bundle 标注（来源路径记录，CLI 传相对路径）
@@ -157,6 +157,8 @@ export async function extractSkin(opts) {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         emitImage,
         onProgress,
+        // spinepaintingconst.lua 文本（拖拽交互配置源）；缺快照传 null，产物无 dragData 字段
+        dragConst: lua?.spineDragConst ?? null,
       },
     );
     onProgress(100, "完成");

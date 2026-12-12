@@ -12,6 +12,8 @@ import { Container, Loader } from "pixi.js";
 import { Spine, SpineParser } from "@pixi-spine/all-4.1";
 import { fetchJsonStrict, modelDir } from "../../platform/assets.js";
 import { expressionOverlays } from "../spine/expressions.js";
+import { createSpineInteraction } from "../spine/interaction.js";
+import { installSpineFreezeWatchdog } from "./diagnostics.js";
 import { fitSpine, SKELETON_SCALE } from "./spineFit.js";
 import { waitRevealGate } from "./reveal.js";
 
@@ -102,11 +104,14 @@ async function mountSpineInner(ctx, url, variantOverride) {
       model.skeleton.setSlotsToSetupPose();
     }
   };
-  // 起播：该分区 SkeletonGraphic 的 startingAnimation（缺省 'normal' 循环）
+  // 起播：该分区 SkeletonGraphic 的 startingAnimation（缺省 'normal'），恒循环——
+  // 游戏语义：prefab 的 startingLoop 只在 Lua 接管前的首帧生效，SpinePainting.init 的
+  // playPaintingInitIdle 对待机循环直写；在册皮肤 prefab 全部序列化 startingLoop=false
+  //（yunlong_2 实测：照抄它会让 normal 单播一轮后轨道锁死末帧，即"播一会就卡死"）
   const startPart = (model, variant) => {
     const startName = variant.startingAnimation ?? "normal";
     if (model.spineData.findAnimation(startName)) {
-      model.state.setAnimation(0, startName, variant.startingLoop ?? true);
+      model.state.setAnimation(0, startName, true);
     } else if (model.spineData.animations.length) {
       model.state.setAnimation(0, model.spineData.animations[0].name, true);
     }
@@ -193,6 +198,8 @@ async function mountSpineInner(ctx, url, variantOverride) {
   ctx.runtime = null;
   ctx.orch = null;
   ctx.l2dOffset = null;
+  // 旧 spine 交互状态机随旧模型同帧失效（帧杀手纪律：手势闭包按 ctx.spineInteract 判活）
+  ctx.spineInteract = null;
   // children:true 收掉分层壳（Container）下的全部分区：pixi v6 裸 destroy 只摘离
   // 不销毁 children，各分区骨架/贴图数据会随换挂逐次泄漏（L2D 模型无 children，等价裸 destroy）。
   // 必须先摘离再销毁：pixi-spine 的 destroy 走到最后才摘离父节点，中途抛错（如网格/贴图
@@ -220,6 +227,8 @@ async function mountSpineInner(ctx, url, variantOverride) {
     if (stale()) return;
     fitSpine(ctx);
   });
+  // 停格取证：渲染在跑而 trackTime 不推进时倾倒更新链状态（切换形态后偶发停格的定位探针）
+  installSpineFreezeWatchdog(ctx, app, model, stale);
   ctx.currentMotion.value = firstStart;
   // 尺寸变化重取景：走 camera.fitModel 的 spine 分支（见 camera.js）
   ctx._spineFit = () => fitSpine(ctx);
@@ -260,6 +269,13 @@ async function mountSpineInner(ctx, url, variantOverride) {
   }
   // 变体切换接口（多层分区与多套着装的皮肤走重挂）；分层皮肤无变体可切，重挂即复位
   ctx._spinePlay = (name) => mountSpineModel(ctx, url, name);
+  // 交互状态机（仅单骨架；分层预制体无统一 state 且游戏语义即复位）：
+  // meta.dragData/hitAreas 是烘焙产物（ship_drag_datas + 预制体触区矩形），缺失时全旁路
+  ctx.spineInteract = createSpineInteraction(ctx, meta, model, {
+    idleName: firstStart,
+    skinName: model.skeleton.skin?.name ?? null,
+    debug: (line) => console.info(`[spine] ${line}`),
+  });
   // 触发面板分派：变体名走重挂切换，其余按动画名就地单发（播完回落 starting 循环并重挂
   // 默认表情层——单发动作自带整脸 attachment 时间轴，播挂期间 track 1 必须停挂让位）。
   // 表情覆盖层（track 1 常挂用）不进面板。

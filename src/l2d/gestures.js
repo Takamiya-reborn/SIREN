@@ -1,4 +1,4 @@
-/** 指针手势状态机（原生 DOM 事件，模拟 Unity 端控制器）：视线目标是当前指针位置，按住才跟随、松手回正（focusController 内部缓动过渡）；松手时位移小于阈值算点击、否则算拖拽（触发 touch_drag 分区而非 touch_idle 分区）。按下先尝试机器分区分流（拖拽参数机接管），未消费再走 meshHitTest 精确命中 -> 状态机播放路径。读 ctx.app / ctx.model / ctx.orch / ctx.dragScale / ctx.actions.handleHitAreas，写 ctx.lastGesture。 */
+/** 指针手势状态机（原生 DOM 事件，模拟 Unity 端控制器）：视线目标是当前指针位置，按住才跟随、松手回正（focusController 内部缓动过渡）；松手时位移小于阈值算点击、否则算拖拽（触发 touch_drag 分区而非 touch_idle 分区）。按下先尝试机器分区分流（拖拽参数机接管），未消费再走 meshHitTest 精确命中 -> 状态机播放路径。spine 皮肤（无 internalModel）走 ctx.spineInteract 的预制体触区矩形（交互状态机，spine/interaction.js）。读 ctx.app / ctx.model / ctx.orch / ctx.spineInteract / ctx.dragScale / ctx.actions.handleHitAreas，写 ctx.lastGesture。 */
 import { meshHitTest } from "../interaction";;
 
 // 游戏内：松手时位移小于阈值算点击、否则算拖拽
@@ -129,7 +129,18 @@ export function createGestures(ctx) {
     }
     const upZone = pickMachineZone(x, y);
     if (upZone && ctx.orch?.onUp(upZone, dragPos({ x, y }))) return;
-    // spine 皮肤（Ani 类）无网格命中层，松手交互到此为止
+    // spine 皮肤（Ani 类）：无网格命中层，走交互状态机的预制体触区矩形（meta.hitAreas）。
+    // 指针坐标换算模型本地系（与 spineFit 取景同一变换），命中消费即止，未命中旁路
+    const interact = ctx.spineInteract;
+    if (interact && !ctx.model.internalModel) {
+      const m = ctx.model;
+      const lx = (x - m.position.x) / Math.max(m.scale.x, 1e-9);
+      const ly = (y - m.position.y) / Math.max(m.scale.y, 1e-9);
+      // spine 无 meshHitTest 回落路径，未命中也到此为止（返回值只作诊断）
+      if (maxDist >= DRAG_THRESHOLD) interact.dragAt(lx, ly);
+      else interact.tapAt(lx, ly);
+      return;
+    }
     if (!ctx.model?.internalModel) return;
     // 松手点做网格级精确命中（游戏 CubismRaycaster 语义；model.tap 内部是包围盒 hitTest，这里直接算好命中名单直呼 handleHitAreas 绕开它）：点击走 idle/head/body 分区，拖拽走 touch_drag 分区
     const hits = meshHitTest(ctx.model, x, y); // 纯查询,无副作用

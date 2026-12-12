@@ -12,16 +12,20 @@ export async function loadBundle(path) {
   return new Bundle(manager);
 }
 
-// 读本地 Lua 快照文本（l2d.json 烘焙数据源）。快照缺失返回 null（调用方走降级）。
+// 读本地 Lua 快照文本（l2d.json / spine 拖拽配置烘焙数据源）。快照缺失返回 null（调用方走降级）。
 export function loadLuaSources(root, server) {
   const luaRoot = resolve(root, ".tmp", "lua", server);
   const luaPath = join(luaRoot, "sharecfg", "ship_l2d.lua");
   const templatePath = join(luaRoot, "sharecfgdata", "ship_skin_template.lua");
   const shiftPath = join(luaRoot, "sharecfg", "ship_skin_newmainui_shift.lua");
+  const spineDragPath = join(luaRoot, "view", "ship", "spinepaintingconst.lua");
   if (!existsSync(luaPath) || !existsSync(templatePath)) return null;
   return {
     shipL2d: readFileSync(luaPath, "utf8"),
     shipSkinTemplate: readFileSync(templatePath, "utf8"),
     mainuiShift: existsSync(shiftPath) ? readFileSync(shiftPath, "utf8") : null,
+    spineDragConst: existsSync(spineDragPath)
+      ? readFileSync(spineDragPath, "utf8")
+      : null,
   };
 }

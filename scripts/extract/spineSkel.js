@@ -1084,10 +1084,8 @@ function jsonFrames(frames, valueNames) {
     const f = frames[i];
     const obj = { time: round6(f.time) };
     if (valueNames.length === 1) obj[valueNames[0]] = round6(f.values[0]);
-    else {
-      obj[valueNames[0]] = round6(f.values[0]);
-      obj[valueNames[1]] = round6(f.values[1]);
-    }
+    else
+      valueNames.forEach((k, i2) => (obj[k] = round6(f.values[i2])));
     const curve = jsonCurve(f);
     if (curve !== undefined) obj.curve = curve;
     out.push(obj);
@@ -1233,8 +1231,12 @@ export function toSpine41Json(model, warn = () => {}) {
       c.offsets.forEach((v, k) => {
         if (v) o[OFF_KEYS[k]] = round6(v);
       });
+      // 4.3 mix 旗标未置位 = mix 0（该属性不生效），且只有 properties 名单内的属性参与；
+      // 4.1 JSON 的 mix 缺省值是 1（完全生效），故未生效项必须显式写 0——yunlong_2 实测
+      // 照缺省落 1 会让只做位置跟随的约束（yj）强行旋转跟随，眼镜等附件被拧到错误位置
+      const propIdx = new Set(c.properties.map((p) => p.from));
       c.mixes.forEach((v, k) => {
-        o[MIX_KEYS[k]] = v === null ? 1 : round6(v);
+        o[MIX_KEYS[k]] = propIdx.has(k) && v !== null ? round6(v) : 0;
       });
       transformConstraints.push(o);
     } else {
@@ -1513,9 +1515,15 @@ export function toSpine41Json(model, warn = () => {}) {
         "mixScaleY",
         "mixShearY",
       ];
+      // 4.3 只应用约束 properties 名单内的属性，未映射属性的流值是死数据；4.1 会应用
+      // 时间轴写的全部 mix——未映射属性必须钉在 setup 值（0），否则动画期会强行生效
+      const c = model.constraints[t.index];
+      const propIdx = new Set(c?.properties?.map((p) => p.from) ?? [0, 1, 2, 3, 4, 5]);
       transform2[cname] = t.frames.map((f) => {
         const obj = { time: round6(f.time) };
-        MIX_KEYS.forEach((k, i2) => (obj[k] = round6(f.values[i2])));
+        MIX_KEYS.forEach((k, i2) =>
+          (obj[k] = propIdx.has(i2) ? round6(f.values[i2]) : 0),
+        );
         const curve = f.next?.curve;
         if (curve !== undefined)
           obj.curve = curve === "stepped" ? "stepped" : curve.flatMap((s) => s);

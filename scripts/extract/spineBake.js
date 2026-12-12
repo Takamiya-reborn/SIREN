@@ -9,6 +9,7 @@
 // typetree 的 m_Script 经 UTF-8 解码已毁二进制段（详见 spineSkel.js 头注）。
 
 import { parseSkel, toSpine41Json } from "./spineSkel.js";
+import { bakeSpineDragData } from "./spineDrag.js";
 
 /** 主 bundle 是否 spine（MonoScript 表里有 SkeletonGraphic 而非 Cubism 全家桶）。 */
 export function isSpineBundle(bundle) {
@@ -96,10 +97,23 @@ function resolveDefaultVariant(mainBundle) {
   };
 }
 
-/** 根容器的 hitArea 子节点（触区容器）RectTransform -> 内容取景区（UGUI y-up，中心点 + 尺寸）。
- * 这是游戏作者在预制体里手写的展示区域，查看器按它取景；无 hitArea 子节点（纯展示预制体）返回 null。 */
-function resolveHitAreaRect(mainBundle) {
-  // 根 = prefabItem 容器所属 GameObject（与 resolveComposition 同判定）
+/** RectTransform -> 矩形（UGUI y-up，中心点 + 尺寸）。anchoredPosition 是锚框参考点
+ * 位移；按 pivot 还原矩形中心（锚框/轴心缺省按中心处理）。 */
+function rectFromRt(rt) {
+  const size = rt.m_SizeDelta;
+  const pos = rt.m_AnchoredPosition;
+  const pivot = rt.m_Pivot ?? { x: 0.5, y: 0.5 };
+  return {
+    cx: pos.x + (0.5 - pivot.x) * size.x,
+    cy: pos.y + (0.5 - pivot.y) * size.y,
+    width: size.x,
+    height: size.y,
+  };
+}
+
+/** 根容器的 hitArea 触区容器（GameObject 名 hitArea 的直接子节点）：返回
+ * { rt, nameByGo, rtByGo, goByTransform } 或 null。根 = prefabItem 容器所属 GameObject。 */
+function resolveHitAreaContainer(mainBundle) {
   let rootPid = null;
   for (const info of mainBundle.byClass("MonoBehaviour")) {
     const tree = mainBundle.readTypetree(info);
@@ -128,18 +142,41 @@ function resolveHitAreaRect(mainBundle) {
     if (nameByGo.get(go) !== "hitArea") continue;
     const rt = rtByGo.get(go);
     if (!rt) continue;
-    // anchoredPosition 是锚框参考点位移；按 pivot 还原矩形中心（锚框/轴心缺省按中心处理）
-    const size = rt.m_SizeDelta;
-    const pos = rt.m_AnchoredPosition;
-    const pivot = rt.m_Pivot ?? { x: 0.5, y: 0.5 };
-    return {
-      cx: pos.x + (0.5 - pivot.x) * size.x,
-      cy: pos.y + (0.5 - pivot.y) * size.y,
-      width: size.x,
-      height: size.y,
-    };
+    return { rt, nameByGo, rtByGo, goByTransform };
   }
   return null;
+}
+
+/** 根容器的 hitArea 触区容器矩形 -> 内容取景区。游戏作者在预制体里手写的展示区域，
+ * 查看器按它取景；无 hitArea 子节点（纯展示预制体）返回 null。 */
+function resolveHitAreaRect(mainBundle) {
+  const hitArea = resolveHitAreaContainer(mainBundle);
+  return hitArea ? rectFromRt(hitArea.rt) : null;
+}
+
+/** hitArea 触区容器下全部命名子触区矩形（游戏拖拽路由的命中区：MainSpinePainting
+ * 给 hitArea/<名> 子物体挂 EventTriggerListener，按名路由 ship_drag_datas 的 hit 字段）。
+ * 子矩形中心 = 容器中心 + 子锚位（锚框按中心处理，与单矩形口径一致）。
+ * 返回 { [名]: {cx, cy, width, height} }，容器缺位或无子节点返回 null。 */
+function resolveHitAreaRects(mainBundle) {
+  const hitArea = resolveHitAreaContainer(mainBundle);
+  if (!hitArea) return null;
+  const containerRect = rectFromRt(hitArea.rt);
+  const rects = {};
+  for (const child of hitArea.rt.m_Children ?? []) {
+    const go = hitArea.goByTransform.get(String(child.m_PathID));
+    const name = hitArea.nameByGo.get(go);
+    const rt = hitArea.rtByGo.get(go);
+    if (!name || !rt) continue;
+    const rect = rectFromRt(rt);
+    rects[name] = {
+      cx: containerRect.cx + rect.cx,
+      cy: containerRect.cy + rect.cy,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+  return Object.keys(rects).length ? rects : null;
 }
 
 /**
@@ -154,7 +191,13 @@ export async function bakeSpine(
   mainBundle,
   resBundle,
   displayName,
-  { sink, emitImage, onProgress = () => {}, warn = console.warn },
+  {
+    sink,
+    emitImage,
+    onProgress = () => {},
+    warn = console.warn,
+    dragConst = null,
+  },
 ) {
   const res = resBundle;
 
@@ -206,7 +249,9 @@ export async function bakeSpine(
     if (atlasText && atlasText.name !== `${variant}.atlas`) {
       const fixed = textByName(`${variant}.atlas`);
       if (fixed) {
-        warn(`${variant}: atlasAssets 错接 ${atlasText.name}，按名纠偏为 ${fixed.name}`);
+        warn(
+          `${variant}: atlasAssets 错接 ${atlasText.name}，按名纠偏为 ${fixed.name}`,
+        );
         atlasText = fixed;
       }
     }
@@ -312,6 +357,11 @@ export async function bakeSpine(
   };
   const hitArea = resolveHitAreaRect(mainBundle);
   if (hitArea) meta.hitArea = hitArea;
+  // 命名触区矩形（游戏拖拽路由的命中区）与拖拽交互配置（ship_drag_datas 解析产物）
+  const hitAreaRects = resolveHitAreaRects(mainBundle);
+  if (hitAreaRects) meta.hitAreas = hitAreaRects;
+  const dragData = bakeSpineDragData(dragConst, modelId);
+  if (dragData) meta.dragData = dragData;
   if (composition) {
     // 有序分区表：挂载层按此序同时挂全部分区叠出完整人形（分层预制体语义）
     meta.parts = variants
