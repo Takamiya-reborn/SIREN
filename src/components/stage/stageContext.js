@@ -26,6 +26,9 @@ export function createStageContext({ status, currentMotion, hud, fill, emit }) {
     userView: { zoom: 1, offX: 0, offY: 0 },
     dragScale: 1,
     lastGesture: 'tap',
+    // 形态切换黑幕桥：L2dStage 注入 (on: boolean) => void，App 经 stage.curtain 置位、
+    // 挂载总入口收场时撤下（mount/index.js settle）
+    _curtain: null,
     status,
     currentMotion,
     hud,

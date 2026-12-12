@@ -40,6 +40,8 @@ const lockFrame = usePersistedFlag('l2d.lockFrame', false)
 const hideDev = usePersistedFlag('l2d.hideDev', false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
 const fps = ref(0)
+// 形态切换黑幕（App 对缺换出动画方向的黑屏补偿）：ctx._curtain 由挂载总入口消费
+const curtainOn = ref(false)
 
 /** 舞台上下文：各 l2d/ 模块共享的可变状态（契约注释见 stageContext.js） */
 const ctx = createStageContext({
@@ -52,6 +54,8 @@ const ctx = createStageContext({
 
 // 动作库补丁（渐变归零 / Meta.Loop / idle 确定性选支）：安装一次，读 ctx
 installMotionPatches(ctx)
+// 黑幕桥：挂载链经 ctx 撤幕，App 经 stage.curtain 置幕
+ctx._curtain = (on) => (curtainOn.value = on)
 // 取景适配与动作播放 API
 ctx.camera = createCamera(ctx)
 const actions = createActions(ctx)
@@ -121,12 +125,17 @@ defineExpose({
   releaseReveal: () => {
     ctx._revealHold = false
   },
+  /** 形态切换黑幕（缺换出动画方向的黑屏补偿）：置幕后挂载链收旧换新在黑幕后进行，
+   * 挂载总入口在收场时撤幕（mount/index.js settle）。返回 void，节奏由调用方控制 */
+  curtain: (on) => (curtainOn.value = on),
 })
 </script>
 
 <template>
   <div class="stage">
     <div ref="canvasHost" class="canvas-host" />
+    <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
+    <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
       :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :hide-dev="hideDev" :fps="fps"
       @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
@@ -147,6 +156,21 @@ defineExpose({
 .canvas-host {
   width: 100%;
   height: 100%;
+}
+
+/* 形态切换黑幕：盖住 canvas 层，黑入 0.25s；pointer-events 关闭避免拦截手势 */
+.curtain {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.25s ease-out;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.curtain.on {
+  opacity: 1;
 }
 
 .canvas-host :deep(canvas) {

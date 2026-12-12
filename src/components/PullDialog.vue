@@ -21,8 +21,8 @@ const job = ref(null)
 let pollTimer = null
 
 const online = computed(() => devices.value.filter((d) => d.state === 'device'))
-/** 双形态条目（SkinTab 条目带 alt + l2d）：一次拉全两套资源，切形态不再二次拉取 */
-const isDual = computed(() => !!(props.target?.alt && (props.target?.l2d ?? true)))
+/** 双形态条目（SkinTab 条目带 alt，基底 L2D 或 spine）：一次拉全两套资源，切形态不再二次拉取 */
+const isDual = computed(() => !!props.target?.alt)
 const phaseText = computed(() =>
   job.value?.phase === 'extract' ? '正在解包烘焙…' : '正在拉取 bundle…',
 )
