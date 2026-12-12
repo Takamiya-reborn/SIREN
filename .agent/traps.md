@@ -51,3 +51,7 @@
 - 应用失焦再回焦，spine 动画冻结且重置无效 → pixi-spine autoUpdate 用 Date.now() 墙钟差且默认不钳制（GLOBAL_DELAY_LIMIT=0），回焦首帧把离开时长灌进 state.update，零时长循环轨（表情 track 1）NaN 扩散全骨骼；挂载层 `localDelayLimit = 0.2` 钳制（spineMount.js / changeskin.js）。
 - 变体贴图错乱、改了 atlas 产物却不生效 → 4.x 导出的 atlasAssets 接线错挂（bawu_2：非 hx SkeletonDataAsset 指向 hx Atlas），按 `<变体>.atlas` 名纠偏（spineBake.js 变体循环）。
 - 换挂瞬间转场可见顿帧 → 两笔主线程开销砸在换挂帧：旧模型 GPU 销毁（几十 ms，先摘离后销毁、destroy 推迟一帧）+ 覆盖层预热回填重解析（~300ms，切换进行中不预热、切完回填）；预热缓存见 changeskin.md。
+- spine 皮肤播完一轮待机后定格（渲染活着、控制台干净）→ prefab 的 `startingLoop` 序列化为 false 被照抄，起播待机单播一轮后轨道锁死末帧；游戏对 Lua 接管后的待机恒循环直写，prefab 值只在首帧生效。起播恒循环（spineMount.js `startPart()`，在册全部皮肤 prefab 均为 false）。
+- spine 皮肤配件（眼镜/挂件等）漂移或倾斜到错误位置 → transform 约束 mix 旗标语义错位：4.3 二进制 mix 旗标未置位 = 0（该属性不生效），而 4.1 JSON 的 mix 缺省值是 1（完全生效）——照缺省落 1 会把只做位置跟随的约束变成旋转/缩放全跟随。两层都要修：约束 setup（spineSkel.js `toSpine41Json()` 约束段）与动画期时间轴（未映射属性钉 0）；当时全面审计由此立。
+- path 约束链（飘带/身体链）末端乱动 → path mix 时间轴三值键漏写：jsonFrames 只写 mixRotate/mixX，mixY 键缺失被 pixi 回落成 mixX，链的 Y 向跟随错混合（yunlong_2 136 条 mix 轴全中招）。修复后审计器全绿（scripts/tests/probe/spine_audit.mjs）。
+- 提取 spine 皮肤报 `.skel` 解析越界、头部即错位 → 设备侧缓存了旧格式 bundle：aluomangshi_2 实测是 spine 3.8.99 旧包（9.8 更新前下载，游戏未重下），4.3 解析链不认。先读版本串鉴别（偏移 8 起），让游戏内进一次该皮肤触发重下后重拉。

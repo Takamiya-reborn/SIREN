@@ -129,7 +129,10 @@ ani（spine）皮肤的产物布局：
 ```text
 <out_dir>/
 ├── <id>.spine.json        # 元数据：painting、名称、默认变体、变体表（骨架/图集/贴图、
-│                          #   startingAnimation/startingLoop/initialSkin）、分层预制体 parts
+│                          #   startingAnimation/startingLoop/initialSkin）、分层预制体 parts、
+│                          #   hitAreas（预制体触区命名矩形）与 dragData（拖拽交互配置，
+│                          #   源 = spinepaintingconst.lua 的 ship_drag_datas；Lua 快照缺失
+│                          #   时两字段缺省，交互全旁路）
 ├── <变体>.json            # spine 4.1 JSON（官方方言，pixi-spine all-4.1 加载）
 ├── <变体>.skel            # 原始 .skel 字节归档
 ├── <变体>.atlas           # 图集描述文本（4.x 原文剥离 pma 假声明后落盘）

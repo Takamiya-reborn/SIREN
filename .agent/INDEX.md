@@ -7,6 +7,7 @@
 | 新功能 / 改行为，不确定落在哪个文件 | [architecture.md](architecture.md) |
 | 提取、烘焙、皮肤目录、资源格式 | [extract.md](extract.md) |
 | ani/spine 皮肤（语法、烘焙、挂载、目录） | [spine.md](spine.md) |
+| spine 皮肤交互状态机（拖拽配置、门控、双形态联动、表情层） | [spine-interaction.md](spine-interaction.md) |
 | 双形态换装转场（changeskin，探查纪要未定案） | [changeskin.md](changeskin.md) |
 | 动作播放、挂载、交互、物理、视线等运行时行为 | [runtime.md](runtime.md) |
 | 皮肤小游戏（type 13 从动轮 / 15/16 下棋 / 棋盘清盘 / C# 参数覆盖语义） | [minigames.md](minigames.md) |

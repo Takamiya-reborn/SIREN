@@ -109,6 +109,14 @@ node scripts/tests/probe/config.mjs <皮肤目录> entries | interaction
 - `entries`：l2d.json 动作条目摘要（id / 分区 / mode / 参数 / 触发器 / active 变体与名单规模）。
 - `interaction`：interaction.json 的 clip 状态与门控参数摘要（state/carry 区间、statePids、gated 可产出参数）。
 
+### spine_audit.mjs — spine 转换链差分审计
+
+```
+node scripts/tests/probe/spine_audit.mjs [皮肤目录 ...]
+```
+
+parseSkel(4.3 二进制) 与转换 JSON（4.1 方言）**全类别逐字段对账**：骨骼（名/父/inherit/length）、槽位、四类约束（order/bones/target/offsets/mixes——mix 按 4.3 旗标语义：未置位 = 0 且仅 properties 名单内属性生效）、皮肤附件（region 字段 / mesh uvs+三角形+hull / 加权流逐值还原对账 / linkedmesh 父引用）、全部动画时间轴类型的帧时刻、值与曲线（stepped/线性/bezier 控制点逐段）、事件。`0 分歧` = 转换语义与 4.3 解析一致；改 spineSkel.js / spineBake.js 转换逻辑后必跑。方法论与排查纪律见 .agent/spine-interaction.md 审计节、.agent/testing.md 排查纪律节。
+
 ### drive.mjs — 交互管线驱动
 
 ```

@@ -99,17 +99,21 @@ idle 是循环状态，不属于“反应动作播放中”。它没有普通动
 
 ## 4. 控制层和配置文件
 
-| 文件或目录                            | 运行时职责                                                             |
-| ------------------------------------- | ---------------------------------------------------------------------- |
-| `sharecfg/ship_l2d.lua`               | 每个皮肤的命中分区、参数机、触发器、动作状态和联动数据                 |
-| `sharecfg/name_code.lua`              | 共用名模板的舰名代换表（皮肤名 `{namecode:N}` 占位符，如 Fletcher 级） |
-| `sharecfgdata/ship_skin_template.lua` | painting 名与数字皮肤 id 的映射                                        |
-| `view/ship/live2d.lua`                | 动作播放、idle 切换、点击、动作结束回落                                |
-| `view/ship/live2ddrag.lua`            | DragMachine、拖拽、按压、冷却、参数机联动                              |
-| `view/ship/live2dextend.lua`          | 参数叠加、平滑、扩展动作门和特殊玩法                                   |
-| `mgr/live2dmgr.lua`                   | Live2D 实例装配、生命周期和控制层管理                                  |
-| prefab / AnimatorController           | Cubism 对象、Animator 参数、状态和转移                                 |
-| AnimationClip                         | 参数、部件和 Transform 的时间曲线                                      |
+| 文件或目录                             | 运行时职责                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sharecfg/ship_l2d.lua`                | 每个皮肤的命中分区、参数机、触发器、动作状态和联动数据                                   |
+| `sharecfg/name_code.lua`               | 共用名模板的舰名代换表（皮肤名 `{namecode:N}` 占位符，如 Fletcher 级）                   |
+| `sharecfgdata/ship_skin_template.lua`  | painting 名与数字皮肤 id 的映射                                                          |
+| `view/ship/live2d.lua`                 | 动作播放、idle 切换、点击、动作结束回落                                                  |
+| `view/ship/live2ddrag.lua`             | DragMachine、拖拽、按压、冷却、参数机联动                                                |
+| `view/ship/live2dextend.lua`           | 参数叠加、平滑、扩展动作门和特殊玩法                                                     |
+| `mgr/live2dmgr.lua`                    | Live2D 实例装配、生命周期和控制层管理                                                    |
+| `view/ship/spinepainting.lua`          | ani（spine）皮肤状态机：门控、idle 变体链、拖拽动作、骨架皮肤切换、BGM/特效/穿透动画事件 |
+| `view/ship/spinepaintingconst.lua`     | `ship_drag_datas` 按皮肤逐条配置的拖拽交互（与 `ship_l2d` 平行，ani 皮肤专用）           |
+| `view/ship/changeskinlink.lua`         | 双形态 L2D→spine 联动：按 L2D 拖拽参数存档驱动 spine 骨架皮肤或槽位附件                  |
+| `view/helper/shipexpressionhelper.lua` | `ship_skin_expression` 表：按语音类型/好感度取表情动作（spine 在 track 1 叠播）          |
+| prefab / AnimatorController            | Cubism 对象、Animator 参数、状态和转移                                                   |
+| AnimationClip                          | 参数、部件和 Transform 的时间曲线                                                        |
 
 `ship_l2d` 中每一项通常对应一台 DragMachine，字段包括 `draw_able_name`、`parameter`、`range`、`start_value`、`offset_x/y`、`smooth`、`revert`、`action_trigger`、`action_trigger_active`、`listener_data` 和 `relation_parameter`。
 

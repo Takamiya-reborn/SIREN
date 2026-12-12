@@ -1,6 +1,6 @@
 # Ani（spine）皮肤兼容
 
-游戏另有一类动态皮肤（ani 类）不是 Cubism 而是 spine 骨架动画。本文件覆盖其资源形态、解析语法、烘焙产物与浏览器挂载链。L2D 管线约定见 extract.md，目录判据见 extract.md 皮肤目录节。
+游戏另有一类动态皮肤（ani 类）不是 Cubism 而是 spine 骨架动画。本文件覆盖其资源形态、解析语法、烘焙产物与浏览器挂载链。L2D 管线约定见 extract.md，目录判据见 extract.md 皮肤目录节。ani 皮肤的交互状态机与拖拽配置见 spine-interaction.md。
 
 **2026-12-10 起（CN 9.8 客户端大更新）全链切 spine 4.3**：设备侧全部 ani bundle（含老皮肤）重导出为 spine 4.3.23；提取链 4.3 → 4.1 JSON，运行时 @pixi-spine/all-4.1。旧 3.8 链（spineSkel.js / all-3.8 / test_spine_skel.mjs）已整体删除；models/ 里的 3.8 时代存量产物不再可加载，需要时用新客户端 bundle 重提取。
 
@@ -30,7 +30,7 @@
 
 - 变体表 = res 内全部 SkeletonDataAsset。4.x 导出的 atlasAssets 接线可能错挂（bawu_2 实测：非 hx SkeletonDataAsset 指向 hx Atlas）——atlasFile 与变体名不匹配时按 `<变体>.atlas` 名纠偏（warn 上报），匹配不到沿用原引用。预制体两种路由：分层 `resolveComposition()`（根 GameObject 的 RectTransform 子层级按序挂多个 SkeletonGraphic，共享坐标系，返回有序分区表）与单骨架 `resolveDefaultVariant()`（prefabItem[0] → SkeletonGraphic → skeletonDataAsset）。
 - 产物（models/<角色>/<皮肤>/，与 L2D 皮肤同目录约定）：
-  - `<皮肤>.spine.json` 元数据：`{type:"spine", painting, name, default, variants:[{variant, skeleton, atlas, raw, canvas, startingAnimation, startingLoop, initialSkin, default}], parts?}`（分层预制体才有 parts 有序分区名数组）；
+  - `<皮肤>.spine.json` 元数据：`{type:"spine", painting, name, default, variants:[{variant, skeleton, atlas, raw, canvas, startingAnimation, startingLoop, initialSkin, default}], parts?}`（分层预制体才有 parts 有序分区名数组）；交互还原新增 `hitAreas`（预制体触区命名矩形）与 `dragData`（ship_drag_datas 解析产物，见 spine-interaction.md）；
   - 每变体：`<变体>.json`（spine 4.1 JSON）+ `<变体>.skel`（原始字节归档）+ `.atlas` + 贴图 PNG（按 atlas 页原始名落盘）。
 - 贴图行序统一 top-down：ASTC 与 exportFile 两路径翻转口径一致（texture.js `decodeAstcTexture()` flip 默认 true；flip=false 保留 Unity 自底向上原始行序）。pixi-spine 无 spine-unity 的内部 UV 转换，必须给标准 top-down PNG。
 - 坑：.skel/.atlas 的 TextAsset 必须经 `info.object.data` 取原始字节；typetree 的 m_Script 经 UTF-8 解码已毁二进制段。
@@ -64,3 +64,4 @@
 ## 测试
 
 - 4.3 解析链无独立单测：整链（解析→4.1 JSON→pixi-spine 加载）由 `.tmp/spine43ref/probe_json43.mjs` 探针验证（mosike_2 645 骨骼 / daofeng_8 / bawu_2 三副骨架全绿），探针不入测试入口；语法权威核对用 `.tmp/spine43ref/SkeletonBinary.ts|java`（4.3 分支官方规格）。仓库不留特化探针的纪律不适用于 .tmp（gitignore 工作区）。
+- **转换语义验收 = 差分审计器**：scripts/tests/probe/spine_audit.mjs——parseSkel(4.3) vs 转换 JSON 全类别逐字段对账（骨骼/约束/附件/时间轴含曲线逐段），0 分歧 = 语义一致；语义分歧与排查纪律见 spine-interaction.md 审计节、traps.md spine 类。改 spineSkel.js/spineBake.js 转换逻辑后必跑。
