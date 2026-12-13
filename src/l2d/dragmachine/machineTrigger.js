@@ -117,7 +117,7 @@ export async function applyTrigger(m) {
           idle.length === 1 &&
           idle[0] === m.orch.idleIndex;
     if (same && !activeData.repeat_flag) {
-      // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+      // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
       m.orch.debug?.(
         `${m.parameterName} 重复idle豁免(目标${idle}==当前${m.orch.idleIndex})触发跳过`,
       );
@@ -179,7 +179,7 @@ export function onListenerEvent(m, type, data) {
     changed = true;
     const listIndex = ch.length >= 4 ? ch[3] : 1;
     if (listIndex > 0) m.actionListIndex = listIndex;
-    // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+    // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
     m.orch.debug?.(
       `${m.parameterName} 联动 type${type} 命中[${checkName}] kind${ch[0]} ${ch[2]} → target ${m.parameterTargetValue}`,
     );

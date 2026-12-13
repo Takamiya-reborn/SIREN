@@ -21,10 +21,16 @@
 //     - 未指定 --serial 且设备列表为空时自动扫描常见模拟器端口（AVD/LDPlayer 5555-5559、
 //       MuMu 7555/16384、Nox 62001/62025、逍遥 21503）并重查，模拟器开着即可直接跑
 
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import readline from "node:readline/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import process from "node:process";
 
 import {
@@ -47,6 +53,33 @@ const LSL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 function die(msg) {
   console.error(`错误: ${msg}`);
   process.exit(1);
+}
+
+/** 双形态配对展开：catalog 同条目的基底与 altPaintings 互为配套，任一侧被点名即整组拉取
+ * （查看器形态开关要两侧产物都在，缺一侧切形态就得二次拉取）。大小写不敏感（bundle 名全小写）；
+ * 名字不在 catalog（changeskin 覆盖层等）原样保留。返回 { ids, paired }，paired 是展开提示行。 */
+export function expandDualFormIds(skinIds, catalog) {
+  const byPainting = new Map();
+  for (const e of catalog?.entries ?? []) {
+    for (const name of [e.painting, ...(e.altPaintings ?? [])])
+      byPainting.set(String(name).toLowerCase(), e);
+  }
+  const out = [];
+  const paired = [];
+  for (const id of skinIds) {
+    const entry = byPainting.get(String(id).toLowerCase());
+    const group =
+      entry && entry.altPaintings?.length
+        ? [entry.painting, ...entry.altPaintings]
+        : null;
+    if (!group) {
+      out.push(id);
+      continue;
+    }
+    paired.push(`${entry.painting} ↔ ${entry.altPaintings.join(", ")}`);
+    for (const name of group) if (!out.includes(name)) out.push(name);
+  }
+  return { ids: out, paired };
 }
 
 // adb 命令经 Connect 层执行；失败按 CLI 语义直接退出
@@ -255,12 +288,19 @@ async function main() {
         if (answer !== "y") die("已取消");
       }
     } else {
-      const missing = args.skinIds.filter(
-        (n) => !byName.has(n) && !spineNames.has(n),
-      );
+      // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对）
+      let catalog = null;
+      try {
+        catalog = JSON.parse(readFileSync(resolve(ROOT, "public/catalog.json"), "utf8"));
+      } catch {
+        console.warn("警告: catalog.json 读取失败，双形态不展开配对");
+      }
+      const { ids, paired } = expandDualFormIds(args.skinIds, catalog);
+      for (const line of paired) console.log(`双形态配对: ${line}（整组拉取）`);
+      const missing = ids.filter((n) => !byName.has(n) && !spineNames.has(n));
       if (missing.length)
         die(`远端不存在: [${missing.join(", ")}]（用 --list 查看可用皮肤 id）`);
-      targets = args.skinIds;
+      targets = ids;
     }
 
     let ok = 0,
@@ -278,7 +318,26 @@ async function main() {
           // （_res 才是骨架数据所在，不受影响）；提取层拆分形态目录时再消解
           console.warn(`警告: ${name} 同时存在于 live2d 与 spinepainting，spine 主 bundle 跳过（_res 照拉）`);
         }
-        jobs.push([REMOTE_SPINE_DIR, `${name}_res`, `${name}_res`, spineSizes.get(`${name}_res`) ?? null]);
+        // _res 与设备索引对账：索引无此条目 = 设备侧已无此文件（9.8 重导出后骨架并入
+        // 主包，旧结构 _res 不再存在）——本地残留会以旧格式毒化烘焙（extract 优先读
+        // _res），按设备索引权威对账删除；索引有条目才派 _res 拉取 job（设备上没有时
+        // 拉取必 404，盲派只会制造失败噪音）
+        const resLocal = resolve(args.dest, `${name}_res`);
+        if (!spineSizes.has(`${name}_res`)) {
+          if (existsSync(resLocal)) {
+            unlinkSync(resLocal);
+            console.warn(
+              `警告: 设备侧无 ${name}_res（骨架已并入主包），删除本地过期残留`,
+            );
+          }
+        } else {
+          jobs.push([
+            REMOTE_SPINE_DIR,
+            `${name}_res`,
+            `${name}_res`,
+            spineSizes.get(`${name}_res`) ?? null,
+          ]);
+        }
       } else {
         jobs.push([REMOTE_FILES_DIR, name, name, byName.get(name) ?? null]);
       }
@@ -323,4 +382,5 @@ async function main() {
   }
 }
 
-main();
+// CLI 入口守卫：被单测 import 时不执行 main（dev api.js 经子进程 spawn 不受影响）
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();

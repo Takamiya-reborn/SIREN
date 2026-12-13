@@ -11,6 +11,11 @@ const FILES = [
   ["shipL2d", "lua/ship_l2d.lua", "sharecfg/ship_l2d.lua"],
   ["shipSkinTemplate", "lua/ship_skin_template.lua", "sharecfgdata/ship_skin_template.lua"],
   ["mainuiShift", "lua/ship_skin_newmainui_shift.lua", "sharecfg/ship_skin_newmainui_shift.lua"],
+  // spine 拖拽交互配置与档案页三张表（spine dragData / profile.json 烘焙源，可选缺失走降级）
+  ["spineDragConst", "lua/spinepaintingconst.lua", "view/ship/spinepaintingconst.lua"],
+  ["characterVoice", "lua/character_voice.lua", "sharecfg/character_voice.lua"],
+  ["skinWords", "lua/ship_skin_words.lua", "sharecfgdata/ship_skin_words.lua"],
+  ["skinWordsExtra", "lua/ship_skin_words_extra.lua", "sharecfg/ship_skin_words_extra.lua"],
 ];
 
 const DB_NAME = "siren-lua";
@@ -69,11 +74,12 @@ async function fetchBundled(path) {
 }
 
 /**
- * 返回 extractSkin 的 lua 参数形态：{ shipL2d, shipSkinTemplate, mainuiShift } 文本；
- * null = 全链失败（调用方走降级）。
+ * 返回 extractSkin 的 lua 参数形态：{ shipL2d, shipSkinTemplate, mainuiShift,
+ * spineDragConst, characterVoice, skinWords, skinWordsExtra } 文本；
+ * null = 全链失败（调用方走降级）。基础两表缺失才整体降级，其余可选缺失单独为 null。
  */
 export async function loadLuaSources() {
-  const [shipL2d, shipSkinTemplate, mainuiShift] = await Promise.all(
+  const sources = await Promise.all(
     FILES.map(async ([key, bundledPath, relPath]) => {
       const cached = await idbGet(key).catch(() => null);
       if (cached) {
@@ -90,13 +96,14 @@ export async function loadLuaSources() {
         idbPut(key, { text, fetchedAt: Date.now() }).catch(() => {});
         return text;
       } catch (e) {
-        console.warn(`[lua] ${key} 随包与网络均失败，l2d.json 走降级`, e);
+        console.warn(`[lua] ${key} 随包与网络均失败，对应烘焙数据走降级`, e);
         return null;
       }
     }),
   );
-  if (!shipL2d || !shipSkinTemplate) return null;
-  return { shipL2d, shipSkinTemplate, mainuiShift };
+  const lua = Object.fromEntries(FILES.map(([key], i) => [key, sources[i]]));
+  if (!lua.shipL2d || !lua.shipSkinTemplate) return null;
+  return lua;
 }
 
 /** 缓存命中后的后台静默刷新：TTL 节流，失败静默保留旧值 */

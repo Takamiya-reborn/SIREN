@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Capacitor } from '@capacitor/core'
 import FormToggle from './components/FormToggle.vue'
-import L2dStage from './components/stage/L2dStage.vue'
+import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
@@ -17,14 +17,19 @@ const activeId = ref(MODELS[0]?.id ?? '')
 
 /**
  * 形态状态：activeId 恒为目录基底 painting（侧栏高亮锚点），activeForm 决定
- * 挂载哪套资源——'l2d' 挂基底目录，'ani' 挂 altPaintings[0] 的 spine 产物。
- * 不做跨会话记忆：换皮肤/重开一律回 l2d 形态（游戏默认态）。
+ * 挂载哪套资源——'l2d' 挂基底目录，'ani' 挂 altPaintings[0] 的产物。
+ * 基底可为 L2D 或 spine（ani↔ani 双形态：两条独立动态皮肤 bundle 互切，如 yunlong_2/3），
+ * 段位文案随基底类型取 L2D/ANI 或双 ANI（两段都是动态皮肤）。
+ * 不做跨会话记忆：换皮肤/重开一律回基底形态（游戏默认态）。
  */
 const activeForm = ref('l2d')
 const activeEntry = computed(() => CATALOG.entries.find((e) => e.painting === activeId.value))
 const altModel = computed(() => MODELS.find((m) => m.id === activeEntry.value?.altPaintings?.[0]))
 const isDual = computed(() =>
-  !!(activeEntry.value?.ani && (activeEntry.value?.l2d ?? true) && activeEntry.value?.altPaintings?.length),
+  !!(activeEntry.value?.ani && activeEntry.value?.altPaintings?.length),
+)
+const formLabels = computed(() =>
+  activeEntry.value?.l2d ?? true ? ['L2D', 'ANI'] : ['ANI', 'ANI'],
 )
 const activeModel = computed(() =>
   activeForm.value === 'ani' && altModel.value ? altModel.value : MODELS.find((m) => m.id === activeId.value),
@@ -80,12 +85,12 @@ function onPullRequest(target) {
 }
 
 /**
- * 形态切换编排（L2D↔ANI 胶囊入口）：置揭幕闸门后换挂提前开跑，目标形态的加载与换出
- * 动画（L2D 的 change_out / spine 的 change_out）全程并行；换出播完 releaseReveal 放行，
- * 挂载链收旧换新并在揭幕瞬间起播换入组（spine 的 login / L2D 的 change_in）——换出动画
- * 在前收尾，换入动画随揭幕播放，两段之间无"加载模型中"空窗。换出期间旧模型定格在收尾
- * 姿态（_holdPose 窗口保持到闸门放行），引擎不回 idle。两侧组名缺失/被拦都退化为直接换挂
- * （playAndWait 立即返回，闸门照常放行）。
+ * 形态切换编排（形态胶囊入口，L2D↔spine 与 spine↔spine 双形态共用）：置揭幕闸门后
+ * 换挂提前开跑，目标形态的加载与换出动画（各形态自身的 change_out）全程并行；换出播完
+ * releaseReveal 放行，挂载链收旧换新并在揭幕瞬间起播换入组（进侧按类型 login/change_in，
+ * 见 setForm 内注）——换出动画在前收尾，换入动画随揭幕播放，两段之间无"加载模型中"
+ * 空窗。换出期间旧模型定格在收尾姿态（_holdPose 窗口保持到闸门放行），引擎不回 idle。
+ * 两侧组名缺失/被拦都退化为直接换挂（playAndWait 立即返回，闸门照常放行）。
  */
 const switching = ref(false)
 
@@ -128,11 +133,24 @@ async function setForm(next) {
       } else {
         // playAndWait 捕获换出钩子须先于挂载链清钩子（mount 置空 _spineTransition 等），
         // 所以先取 promise 再置 activeForm 开挂；watcher 是微任务，挂载同步段消费 _entryGroup
-        // 之前 setEntryGroup 一定已登记
+        // 之前 setEntryGroup 一定已登记。
+        // 换入组按进侧类型：spine 侧游戏语义 change_in→login 两级（挂载链内置回落）——
+        // L2D→ANI 走 login（基线编排），ani↔ani 走 change_in（进侧是另一套 spine 皮肤）
         const outDone = stageRef.value?.playAndWait('change_out')
-        stageRef.value?.setEntryGroup?.(next === 'ani' ? 'login' : 'change_in')
+        stageRef.value?.setEntryGroup?.(
+          next === 'ani' && (activeEntry.value?.l2d ?? true) ? 'login' : 'change_in',
+        )
         activeForm.value = next
-        await outDone
+        if (await outDone) {
+          // 换出动画收尾即揭幕（闸门由 finally 放行）
+        } else {
+          // 换出动画缺失（如 yunlong_2→3）：黑幕亮起盖住换挂，对齐游戏对缺动画方向
+          // 的黑屏再亮起处理。闸门在 finally 放行，换挂发生在不透明黑幕后，挂载总入口
+          // 收场时撤幕；15s 兜底防挂载链异常滞留黑幕
+          stageRef.value?.curtain(true)
+          setTimeout(() => stageRef.value?.curtain(false), 15000)
+          await new Promise((r) => setTimeout(r, 300))
+        }
       }
     } finally {
       stageRef.value?.releaseReveal()
@@ -180,11 +198,14 @@ const tabs = computed(() =>
 const stageRef = ref(null)
 /** 当前模型的可触发动作组（由舞台加载后上报）与最近一次触发项 */
 const triggers = ref([])
+/** 档案页词条按钮清单（<id>.profile.json 上报）：存在时面板以词条为准 */
+const profileEntries = ref(null)
 const activeTrigger = ref('')
 /** 舞台加载完成上报：刷新触发面板。换入动画（change_in/login）不再走挂载后补播——
  * 由挂载链消费 setEntryGroup 登记的换入组，揭幕瞬间起播 */
-function onStageMotions(ids) {
+function onStageMotions(ids, entries) {
   triggers.value = ids
+  profileEntries.value = entries ?? null
   // 双形态皮肤预热换装转场覆盖层：首切零停顿（无预热时覆盖层加载有数百毫秒空窗）。
   // 预热目标 = 切换方向的目标形态（反方向侧）的转场配置。形态切换进行中不预热——
   // 挂载完成恰逢转场播放中，此刻重新解析骨架会把转场卡出可见顿帧
@@ -194,35 +215,48 @@ function onStageMotions(ids) {
   if (cs && !switching.value) stageRef.value?.warmChangeSkin(cs.action)
 }
 /**
- * 状态触发面板展示全量动作组：idle/touch_idle/touch_drag 等常驻与手势组也出
- * 按钮（触发开关不只驱动动作、还驱动语音）；模型里没有可播动作的组点击即
- * no-op。effect 例外——它是 ambient.js 采样叠加的常驻氛围层，既非事件也无
- * 台词，不进面板。按 TRIGGER_ORDER 排列，未收录的排末尾。
+ * 状态触发面板清单。烘焙了 profile.json 的皮肤（extract.js 的档案页滤网产物）：
+ * 词条按钮为准（游戏档案页同款滤网，profile_index 序；模型没有对应动作组的词条
+ * 点击 no-op，与游戏 TrustConfig 的行为一致），非词条动作组（touch_idle/touch_drag/
+ * idle/change_* 等游戏档案页没有的）不出现。未烘焙的皮肤回退全量动作组清单：
+ * effect 例外——它是 ambient.js 采样叠加的常驻氛围层，既非事件也无台词，不进面板。
+ * 按 TRIGGER_ORDER 排列，未收录的排末尾。
  */
 const AMBIENT_GROUPS = new Set(['effect'])
 const triggerItems = computed(() => {
+  if (profileEntries.value) {
+    return profileEntries.value.map((e) => {
+      // Ex 差分动作组缺失时回落基础动作（游戏 checkActionExist 同语义）
+      const playable =
+        e.ex && e.fallback && !triggers.value.includes(e.action)
+          ? e.fallback
+          : e.action
+      return { id: playable, raw: e.action, label: e.label, diff: e.diff }
+    })
+  }
   const rank = (id) => {
     const i = TRIGGER_ORDER.indexOf(id)
     return i === -1 ? TRIGGER_ORDER.length : i
   }
   return triggers.value
     .filter((id) => !AMBIENT_GROUPS.has(id))
-    .map((id) => ({ id, label: TRIGGER_LABELS[id] ?? id }))
+    .map((id) => ({ id, raw: id, label: TRIGGER_LABELS[id] ?? id, diff: false }))
     .sort((a, b) => rank(a.id) - rank(b.id)) // Array.sort 稳定，同级保持声明顺序
 })
 
-function playTrigger(id) {
-  activeTrigger.value = id
-  stageRef.value?.play(id)
+function playTrigger(item) {
+  activeTrigger.value = item.id
+  stageRef.value?.play(item.id)
 }
 </script>
 
 <template>
   <div class="layout">
     <!-- 舞台永远占满容器，两侧栏作为蒙板浮在上面。key 用基底 id：形态切换只换 url 走原地重挂，不重建舞台 -->
-    <L2dStage v-if="activeModel" ref="stageRef" class="stage" :key="activeId" :model-url="activeModel.url"
+    <Stage v-if="activeModel" ref="stageRef" class="stage" :key="activeId" :model-url="activeModel.url"
       @motions="onStageMotions" />
-    <FormToggle v-if="isDual && activeModel" :form="activeForm" :switching="switching" @change="setForm" />
+    <FormToggle v-if="isDual && activeModel" :form="activeForm" :labels="formLabels" :switching="switching"
+      @change="setForm" />
     <SkinTab v-model="activeId" :tabs="tabs" title="皮肤列表" @pull-request="onPullRequest" />
     <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
     <PullDialog :target="pullTarget" @close="pullTarget = null" @baked="onBaked" />

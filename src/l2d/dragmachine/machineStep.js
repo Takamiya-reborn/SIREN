@@ -15,7 +15,7 @@ export function step(m, dt, now, playing, playActionName) {
     else {
       m.clickTriggerTime = null;
       m.orch.pressLock(`确认窗作废 ${m.parameterName}`, false);
-      // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+      // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
       m.orch.debug?.(
         `${m.parameterName} 确认窗口作废(${able ? "过窗" : `冷却中${m.nextTriggerTime.toFixed(2)}s`})`,
       );

@@ -9,7 +9,7 @@
  */
 export const RING_PARAM = "Paramring";
 
-/** @param {() => boolean} state 开关状态读取器（L2dStage 的响应式 ref） */
+/** @param {() => boolean} state 开关状态读取器（Stage 的响应式 ref） */
 export function createOathRing(state) {
   let attachedModel = null;
   return {

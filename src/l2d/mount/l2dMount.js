@@ -4,14 +4,14 @@ import { fetchJson, metaSibling } from "../../platform/assets.js";
 import { installColorPatch } from "../fx/colorPatches";
 import { installPalette } from "../fx/palette";
 import { loadAmbient } from "../fx/ambient";
-import { DragOrchestrator, loadL2dConfig } from "../../dragmachine";
-import { InteractionRuntime, loadInteraction } from "../../interaction";
+import { DragOrchestrator, loadL2dConfig } from "../dragmachine";
+import { InteractionRuntime, loadInteraction, meshHitTest } from "../interaction";
 import { snapshotAfterMotion } from "../motion/diff";
-import { waitRevealGate, scheduleReveal } from "./reveal.js";
+import { waitRevealGate, scheduleReveal } from "../../stage/reveal.js";
 import { maybeAnchorSweep, installFrameProbe } from "./diagnostics.js";
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）：要求 ctx.camera（camera.js）、
+ * @param ctx 舞台上下文（见 stage/Stage.vue）：要求 ctx.camera（camera.js）、
  *   ctx.actions（actions.js）、ctx.hintsCtl（hints 提示层控制器）已就位
  * @param {string} url 模型 model3.json 地址
  */
@@ -41,6 +41,8 @@ export async function mountL2dModel(ctx, url) {
   // 新模型先按"无状态机"处理（interaction.json 就绪后运行时才接管；首支动作起播若早于数据就绪，模型本来就是干净的默认参数，无需复位）
   ctx.runtime = null;
   ctx.orch = null;
+  // mesh 命中是 L2D 链能力：登记给共享手势层（gestures.js 不 import 类型目录），spine 链不登记
+  ctx.meshHitTest = meshHitTest;
   ctx.l2dOffset = null;
   // 形态切换可从 spine 链原地换挂过来：清掉 spine 侧宿主钩子，play()/取景/过渡不再被旧皮肤分流
   // （旧 spine 模型销毁后 spineData/state 已置 null，残留钩子一碰即抛）
@@ -109,6 +111,15 @@ export async function mountL2dModel(ctx, url) {
     return;
   }
   ctx.runtime = new InteractionRuntime(model, interaction);
+  // 档案页词条按钮清单（<id>.profile.json，extract.js 从 character_voice/ship_skin_words
+  // 烘焙的游戏档案页滤网产物）：状态触发面板的主清单来源；缺失（旧产物/快照没拉全）时
+  // 面板回退动作组清单
+  const profile = await fetchJson(metaSibling(url, "profile.json"));
+  if (stale()) {
+    model.destroy();
+    return;
+  }
+  ctx.profile = profile?.entries ?? null;
   // 誓约戒指覆盖层：afterMotionUpdate 逐帧写开关值（见 l2d/fx/ring.js）
   ctx.oathRing?.attach(model);
   // 动作边界预热：节点跟随每支动作实际驱动的状态/摆位参数（表外回零边补账）
@@ -248,7 +259,11 @@ export async function mountL2dModel(ctx, url) {
   // （model.on('hit') 仅作后备：常规路径在 onPointerUp 里用 meshHitTest 精确命中后直呼 handleHitAreas，绕开 model.tap 内部的包围盒 hitTest）
   model.on("hit", ctx.actions.handleHitAreas);
 
-  // 上报动作组清单，供状态触发面板展示
-  ctx.emit("motions", Object.keys(model.internalModel.settings?.motions ?? {}));
+  // 上报动作组清单与档案页词条，供状态触发面板展示（词条存在时面板以词条为准）
+  ctx.emit(
+    "motions",
+    Object.keys(model.internalModel.settings?.motions ?? {}),
+    ctx.profile,
+  );
   ctx.hintsCtl.rebuild(model);
 }

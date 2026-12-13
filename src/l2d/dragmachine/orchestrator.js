@@ -1,6 +1,6 @@
 /**
  * 编排器（游戏 Live2D 类的路由面）：持有全部机器、idle 变体号与动作白/黑名单。
- * 本文件是 DragOrchestrator 壳：构造器 + 路由面 + 指针分发 + 播放闸 + 持久化/复位；播放路由在 playRoute.js、下棋小游戏在 xiaqi.js、参数图层在 layers.js、HUD 读数在 readouts.js——均为自由函数（首参传编排器实例），方法在此一行委托，公开方法签名不变。
+ * 本文件是 DragOrchestrator 壳：构造器 + 路由面 + 指针分发 + 播放闸 + 持久化/复位；播放路由在 playRoute.js、下棋小游戏在 chess.js、参数图层在 layers.js、HUD 读数在 readouts.js——均为自由函数（首参传编排器实例），方法在此一行委托，公开方法签名不变。
  * == 编排器级状态契约（属主 × 写入点 × 复位责任） ==
  * | 变量 | 写入点 | 复位时机 |
  * | machineAble（按压锁） | pressLock 唯一入口（写入方全集：machine.onDown/applyClickTrigger/onUp/onCancel/step 窗口作废、triggers.js type3×4+type8、resetAll）；setMachineAble 仅供测试拦截与 pressLock 落底 | pressLock(…,false) 各收尾路径 / resetAll |
@@ -13,17 +13,17 @@
  * 机器级状态（_active/isTriggerAtion/nextTriggerTime/…）契约见 machine.js 头注释；写机器状态前先查那张表。
  * @param model pixi Live2DModel
  * @param config loadL2dConfig 的结果
- * @param playAction (clipName) => boolean 播放回调，L2dStage 提供：解析 clip 名 -> 动作组并播放（FORCE），返回是否真的播了
+ * @param playAction (clipName) => boolean 播放回调，Stage 提供：解析 clip 名 -> 动作组并播放（FORCE），返回是否真的播了
  */
 import { DragMachine } from "./machine.js";
 import * as playRoute from "./playRoute.js";
-import * as xiaqi from "./xiaqi.js";
+import * as xiaqi from "./chess.js";
 import * as layers from "./layers.js";
 import * as readouts from "./readouts.js";
-import { fetchJson, metaSibling } from "../platform/assets.js";
+import { fetchJson, metaSibling } from "../../platform/assets.js";
 
-/** 井字棋八连线表：真身与下棋逻辑同住 xiaqi.js，此处保持原导出面不变 */
-export { XIAQI_LINES } from "./xiaqi.js";
+/** 井字棋八连线表：真身与下棋逻辑同住 chess.js，此处保持原导出面不变 */
+export { XIAQI_LINES } from "./chess.js";
 
 /** 加载与模型同目录的拖拽参数机配置；缺失（未烘焙/非 L2D 皮肤）返回 null */
 export async function loadL2dConfig(modelUrl) {
@@ -143,7 +143,7 @@ export class DragOrchestrator {
     return v;
   }
 
-  // ---- 指针事件分发（L2dStage 调用；返回是否被机器消费）----
+  // ---- 指针事件分发（Stage 调用；返回是否被机器消费）----
 
   /** 按下命中分区：startDrag 广播给该分区的**全部**机器（游戏 onPointDown 遍历 drags 匹配 drawAbleName，非只第一台）——wuzang_3 的 TouchDrag2 上充能、联动、长按三套机器共享分区，靠同时按压协同；各机器自己的 ignoreAction/已激活守卫在 machine.onDown 内 */
   onDown(zoneName, pos) {

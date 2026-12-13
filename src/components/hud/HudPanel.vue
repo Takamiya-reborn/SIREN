@@ -2,7 +2,7 @@
 /** 调试/注入面板壳：工具栏（Toolbar.vue）+ 注入面板（ViewGroup+InjectGroup）+ 调试面板
  * （PlaybackGroup/StateGroup/MachineGroup/MinigameGroup/CalibrationGroup）。分组折叠结构在
  * GroupSection.vue，共享样式在 panel.css（非 scoped 引入一次）。顶层 props/emits 面与原
- * 单文件版一致（L2dStage 的接线零改动）。 */
+ * 单文件版一致（Stage 的接线零改动）。 */
 import Toolbar from './Toolbar.vue'
 import ViewGroup from './groups/ViewGroup.vue'
 import InjectGroup from './groups/InjectGroup.vue'
@@ -27,7 +27,7 @@ defineProps({
   lockFrame: { type: Boolean, default: false },
   /** 隐藏 dev 功能：收起其余工具按钮与调试/注入面板（给非开发者的测试员/用户留干净界面） */
   hideDev: { type: Boolean, default: false },
-  /** FPS 读数（L2dStage 每 0.5s 采样 app.ticker.FPS） */
+  /** FPS 读数（Stage 每 0.5s 采样 app.ticker.FPS） */
   fps: { type: Number, default: 0 },
 })
 

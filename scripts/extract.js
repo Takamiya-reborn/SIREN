@@ -6,7 +6,7 @@
 //     node scripts/extract.js <painting 名>
 //     node scripts/extract.js <bundle_path> <out_dir>   # 皮肤产物平铺进 out_dir（changeskin 仍归 models/changeskin/）
 //
-// 可选: --server CN（Lua 快照服务器目录）  --painting <名>  --no-lua（跳过 l2d.json 烘焙）
+// 可选: --server CN（Lua 快照服务器目录）  --painting <名>  --no-lua（跳过 l2d.json/profile.json 烘焙）
 //
 // 产物 (out_dir) —— 一次提取即完整模型资源，逆向无需再回头 dump:
 //
@@ -16,6 +16,7 @@
 //     <id>.defaults.json      参数默认值/min/max（解析自 moc3 二进制）
 //     <id>.inventory.json     bundle 全量参考：GameObject 表、全部组件 typetree（CubismMoc._bytes 除外）、AnimationClip 事件与绑定
 //     <id>.l2d.json           ship_l2d 交互配置（Lua 快照烘焙，快照缺失时跳过）
+//     <id>.profile.json       档案页词条按钮清单（character_voice/ship_skin_words 快照烘焙，快照缺失时跳过）
 //     textures/texture_XX.png
 //     motions/<clip_name>.motion3.json
 //
@@ -35,7 +36,7 @@ import process from "node:process";
 
 import { extractSkin } from "./extract/api.js";
 import { encodePng } from "./extract/png.js";
-import { loadLuaSources } from "./extract/node-io.js";
+import { loadLuaSources } from "./extract/nodeIo.js";
 import { toU8 } from "./extract/bytes.js";
 
 // 固定路径约定：bundle 由 pull_bundles.js 拉到 .tmp/bundles/<skin_id>，产物按 models/<角色>/<skin_id>/ 归档（scan_models.mjs 按此路径生成清单）
@@ -103,7 +104,7 @@ async function main() {
 
   const lua = args.noLua ? null : loadLuaSources(ROOT, args.server);
   if (!args.noLua && !lua)
-    warn(`Lua 快照不存在，跳过 l2d.json（服务器: ${args.server}）`);
+    warn(`Lua 快照不存在，跳过 l2d.json/profile.json（服务器: ${args.server}）`);
 
   const relBundle = bundlePath.startsWith(ROOT)
     ? bundlePath.slice(ROOT.length + 1).replaceAll("\\", "/")

@@ -3,6 +3,7 @@
 import { suite } from "../helpers/suite.mjs";
 import { buildCatalog, parseSpinePaintings } from "../../gen_catalog.js";
 import {
+  bundlesReady,
   classifyState,
   isAniPainting,
   pullPaintings,
@@ -257,6 +258,72 @@ check(
   "不在目录非 ani（白名单先行拒绝）",
   isAniPainting(formCatalog, "ghost") === false,
 );
+
+section("bundlesReady");
+// 临时目录注入 + 远端大小 stub：l2d 只查主 bundle，ani 需主 bundle + _res 依赖对，
+// 且本地字节数必须与索引远端大小一致（设备侧重导过时本地旧包不得以"在盘"名义混过）
+const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+const { tmpdir } = await import("node:os");
+const { join } = await import("node:path");
+const bundlesDir = mkdtempSync(join(tmpdir(), "bundles-ready-"));
+const SIZES = {
+  skin_only: 100,
+  skin_s: 200,
+  skin_s_res: 2000,
+  skin_ani_res: 3000,
+};
+for (const [f, size] of Object.entries(SIZES))
+  writeFileSync(join(bundlesDir, f), Buffer.alloc(size));
+const sizeOf = (painting, res) =>
+  SIZES[res ? `${painting}_res` : painting] ?? null;
+eq(
+  "l2d 主 bundle 在盘且大小一致即就绪",
+  bundlesReady(formCatalog, ["skin_only"], bundlesDir, sizeOf),
+  true,
+);
+check(
+  "缺 bundle 不就绪",
+  bundlesReady(formCatalog, ["ghost"], bundlesDir, sizeOf) === false,
+);
+check(
+  "ani 索引有 _res 条目但本地缺 → 不就绪",
+  bundlesReady(formCatalog, ["skin_ani"], bundlesDir, sizeOf) === false,
+);
+check(
+  "ani 主包 + _res 齐全且大小一致即就绪",
+  bundlesReady(formCatalog, ["skin_s"], bundlesDir, sizeOf),
+  true,
+);
+check(
+  "清单任一缺件整体不就绪",
+  bundlesReady(formCatalog, ["skin_only", "ghost"], bundlesDir, sizeOf) ===
+    false,
+);
+check(
+  "远端大小查不到（索引缺失）保守不就绪",
+  bundlesReady(formCatalog, ["skin_only"], bundlesDir, () => null) === false,
+);
+// 9.8 新结构：索引无 _res 条目（骨架并入主包）且本地无 _res → 就绪
+rmSync(join(bundlesDir, "skin_s_res"));
+const sizeOfNew = (painting, res) => (res ? null : SIZES[painting] ?? null);
+check(
+  "ani 新结构（索引无 _res、本地无 _res）就绪",
+  bundlesReady(formCatalog, ["skin_s"], bundlesDir, sizeOfNew) === true,
+);
+// 本地残留旧 _res 而索引无条目 = 过期残留，不就绪（交给拉取链清理）
+writeFileSync(join(bundlesDir, "skin_s_res"), Buffer.alloc(1999));
+check(
+  "ani 新结构但本地残留旧 _res 不就绪",
+  bundlesReady(formCatalog, ["skin_s"], bundlesDir, sizeOfNew) === false,
+);
+rmSync(join(bundlesDir, "skin_s_res"));
+// 混版本陷阱（aluomangshi_2 实测）：主包已重拉、_res 还是旧包且大小对不上索引
+writeFileSync(join(bundlesDir, "skin_s_res"), Buffer.alloc(1999));
+check(
+  "ani 本地 _res 大小与索引不符（旧包）不就绪",
+  bundlesReady(formCatalog, ["skin_s"], bundlesDir, sizeOf) === false,
+);
+rmSync(bundlesDir, { recursive: true, force: true });
 
 // 双形态条目一次拉全：基底 + altPaintings 去重入列，已烘焙的侧跳过
 section("pullPaintings");

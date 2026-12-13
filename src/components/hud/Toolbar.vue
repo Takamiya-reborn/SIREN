@@ -1,5 +1,5 @@
 <script setup>
-/** 舞台右下角工具排（开关转发给 L2dStage 的 refs；交互点/誓约戒指是测试者功能，不随 dev 隐藏收起） */
+/** 舞台右下角工具排（开关转发给 Stage 的 refs；交互点/誓约戒指是测试者功能，不随 dev 隐藏收起） */
 defineProps({
   showHints: { type: Boolean, default: true },
   showDebug: { type: Boolean, default: false },

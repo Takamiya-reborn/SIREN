@@ -1,6 +1,6 @@
 /** 挂载链内嵌诊断（常驻静默，条件触发）：锚点元凶自动取证与帧探针。 */
 import { Ticker } from "pixi.js";
-import { anchorCulpritSweep } from "../../interaction/hints/anchorSweep.js";
+import { anchorCulpritSweep } from "../interaction/hints/anchorSweep.js";
 
 /** 点消失类问题的自动取证（l2dMount 的 motionStart 处理器一行调用）：起播 3s 后若过半
  * 交互点出画，跑一次元凶扫描（逐参数写 moc 默认看锚点是否归位，点名失控参数；单参全败

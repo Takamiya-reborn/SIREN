@@ -12,6 +12,7 @@
 // 说明:
 //     - 文件清单即 docs/azurlane.md 记录的子集，各服务器目录结构一致
 //         - 默认含控制层（view/ship/live2d*.lua、mgr/live2dmgr.lua）：交互语义的根修依据
+//         - 另含 spine（ani）皮肤控制层（spinepainting*.lua 等）：语义见 .agent/spine-interaction.md
 //         - 落点固定在 .tmp/lua/（无路径参数）；extract.js 从同一位置读取
 //     - 游戏版本更新后重拉快照（--force 覆盖本地），再重跑 extract.js 烘焙
 
@@ -49,6 +50,26 @@ const REFERENCE = [
   "view/ship/live2dextend.lua",
   "view/ship/live2dpainting.lua",
   "mgr/live2dmgr.lua",
+];
+// spine（ani）皮肤控制层：SpinePainting 状态机、拖拽配置表、主界面装配、
+// 双形态 L2D→spine 联动（ChangeSkinLink）与表情层（ship_skin_expression 表）
+const SPINE = [
+  "view/ship/spinepainting.lua",
+  "view/ship/spinepaintingconst.lua",
+  "view/ship/spinepaintingdrag.lua",
+  "view/ship/changeskinlink.lua",
+  "view/newmain/view/painting/mainspinepainting.lua",
+  "view/helper/shipexpressionhelper.lua",
+  "sharecfg/ship_skin_expression.lua",
+  "sharecfg/ship_skin_expression_ex.lua",
+];
+// 档案页词条链（profile.json 烘焙数据源）：character_voice 是按钮权威定义，
+// ship_skin_words 是台词文本（sharecfgdata 存全量条目，sharecfg 侧是流式存根），
+// ship_skin_words_extra 是差分/好感度追加词（Ex 按钮）
+const PROFILE = [
+  "sharecfg/character_voice.lua",
+  "sharecfgdata/ship_skin_words.lua",
+  "sharecfg/ship_skin_words_extra.lua",
 ];
 
 function die(msg) {
@@ -193,7 +214,7 @@ async function main() {
   const proxy =
     args.proxy ?? process.env.HTTPS_PROXY ?? process.env.https_proxy;
 
-  const files = [...REQUIRED, ...REFERENCE];
+  const files = [...REQUIRED, ...REFERENCE, ...SPINE, ...PROFILE];
   let ok = 0;
   for (const srv of servers) {
     console.log(`目标: ${resolve(DEST, srv)}（${files.length} 个文件）\n`);

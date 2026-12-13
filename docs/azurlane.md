@@ -28,7 +28,7 @@
 ```text
 files/
 ├── AssetBundles/live2d/       # 每套 L2D 皮肤一个 UnityFS bundle
-├── AssetBundles/spinepainting/ # ani 动态皮肤：主 bundle + <painting>_res 骨架资源对
+├── AssetBundles/spinepainting/ # ani 动态皮肤：主 bundle（9.8 重导出起骨架内嵌主包，旧结构另有 <painting>_res 骨架资源对）
 ├── AssetBundles/changeskin/   # 双形态换装转场专用 prefab（见下文）
 ├── hashes.csv                 # 全类别 bundle 索引和哈希
 ├── hashes-live2d.csv          # live2d 类别索引和哈希
@@ -38,9 +38,9 @@ files/
 
 皮肤标识通常是 `<舰娘拼音>_<皮肤序号>`。索引中另存在 `_hx` 后缀的 bundle，是 CN 审核用的和谐变体（客户端在和谐模式下经 HXSet 自动改拉），本仓库不收录：拉取器与皮肤目录均默认跳过，一律使用非和谐版本。`hashes-live2d.csv` 只负责定位和校验，模型、Animator、AnimationClip、纹理和自定义 MonoBehaviour 都位于对应 bundle。
 
-ani 类动态皮肤不是 Cubism 而是 spine 骨架动画（spine 3.8）：`spinepainting/<painting>` 主 bundle 只含 SkeletonGraphic UI 预制体，骨架与贴图在伴生 `<painting>_res` bundle（SkeletonDataAsset、SpineAtlasAsset、.skel、.atlas、Texture2D）。预制体有两种组装：单 SkeletonGraphic，或根 GameObject 子层级按序挂多个 SkeletonGraphic 共享坐标系（分层合成，如人物多层分别出骨）。皮肤语义同 spine-unity 的 initialSkinName——空串不设皮肤，人物部件普遍存放在非 default 的命名皮肤里（如常规/誓约两套着装）。贴图是 spine 编辑器预乘 alpha（PMA）导出，游戏端以 PMA 材质混合渲染（羽化边缘依赖正确的预乘混合语义）。这类皮肤无 Animator 交互层，纯观看；提取与浏览器还原见 [unpack.md](unpack.md) 3.4 节。
+ani 类动态皮肤不是 Cubism 而是 spine 骨架动画（spine 4.3，CN 9.8 客户端起；浏览器端经官方 4.1 JSON 方言由 pixi-spine all-4.1 加载）：`spinepainting/<painting>` 资源两种结构并存——9.8 重导出后主 bundle 自包含（`.skel`/`.atlas` 与贴图内嵌主包），旧结构主 bundle 只含 SkeletonGraphic UI 预制体、骨架与贴图在伴生 `<painting>_res` bundle（SkeletonDataAsset、SpineAtlasAsset、.skel、.atlas、Texture2D）。预制体有两种组装：单 SkeletonGraphic，或根 GameObject 子层级按序挂多个 SkeletonGraphic 共享坐标系（分层合成，如人物多层分别出骨）。皮肤语义同 spine-unity 的 initialSkinName——空串不设皮肤，人物部件普遍存放在非 default 的命名皮肤里（如常规/誓约两套着装）。贴图 alpha 语义经逐像素实测为直通 alpha（4.x 导出；atlas 文本里的 pma 行是编辑器假声明，见 unpack.md 3.4 节的剥离处理）。这类皮肤无 Animator 交互层：交互由 Lua 侧 SpinePainting 状态机驱动（`ship_drag_datas` 拖拽配置——hit_area 白名单、触区可见性门控、换待机/换骨架皮肤，部分皮肤才有配置），控制层语义见 [unpack.md](unpack.md) 3.4 节与仓库 `.agent/spine-interaction.md`。
 
-部分皮肤存在双形态：同一显示名下 L2D 与 ani 两个 bundle 并存（游戏数据里是两条独立模板，如 jianwu_2/jianwu_3），玩家可在两种形态间切换。切换动画由 `ship_skin_template.change_skin = {group, action, next, state, index, ...}` 数据驱动：`action` 指名 `changeskin/` 类别下的专用转场 prefab（内嵌 spine 骨架 `.skel`/`.atlas` 与贴图，无 `_res` 依赖对，与 spinepainting 的主/伴生结构不同），`index` 与转场骨架内的动画名 `change_N` 同源，区分切换方向。游戏端控制层（ChangeSkinMgr）按骨架事件驱动换挂与换入动画的时机；该系统的查看器还原处于探查阶段，实现细节与已知限制见仓库 `.agent/changeskin.md`（未定案）。此类 bundle 同样不在 pull_bundles.js 按名拉取范围内，需按 bundle 名手动 adb pull。
+部分皮肤存在双形态：同一显示名下 L2D 与 ani 两个 bundle 并存（游戏数据里是两条独立模板，如 jianwu_2/jianwu_3），玩家可在两种形态间切换。切换动画由 `ship_skin_template.change_skin = {group, action, next, state, index, ...}` 数据驱动：`action` 指名 `changeskin/` 类别下的专用转场 prefab（内嵌 spine 骨架 `.skel`/`.atlas` 与贴图的自包含结构，9.8 起 spinepainting 皮肤主包亦为此结构，以设备索引有无 `_res` 条目区分），`index` 与转场骨架内的动画名 `change_N` 同源，区分切换方向。游戏端控制层（ChangeSkinMgr）按骨架事件驱动换挂与换入动画的时机；该系统的查看器还原处于探查阶段，实现细节与已知限制见仓库 `.agent/changeskin.md`（未定案）。此类 bundle 同样不在 pull_bundles.js 按名拉取范围内，需按 bundle 名手动 adb pull。
 
 一个皮肤在逻辑上由三组数据组成：
 
@@ -50,7 +50,7 @@ ani 类动态皮肤不是 Cubism 而是 spine 骨架动画（spine 3.8）：`spi
 
 ## 2. Unity 与 Cubism 对象
 
-游戏使用 Unity 和 Cubism SDK for Unity，且两代 SDK 并存：旧皮肤由 Cubism 4 SDK 序列化，新皮肤由 Cubism 5 SDK 序列化。两代的 Unity 对象名和字段完全一致，下表对两者通用；差异在 moc3 二进制的版本字节（4 或 5），提取时原样保留，不做转换。Unity prefab 中没有 Web 端的 `.model3.json`，而是直接序列化 Cubism 运行时对象：
+游戏使用 Unity 和 Cubism SDK for Unity，且多代 SDK 并存：存量最老的皮肤由 Cubism 3 SDK 序列化（moc3 版本字节 1/2），较老皮肤由 Cubism 4 SDK 序列化（版本字节 4），新皮肤由 Cubism 5 SDK 序列化（版本字节 5）。各代的 Unity 对象名和字段完全一致，下表通用；差异在 moc3 二进制的版本字节，提取时原样保留，不做转换（参数 min/max/defaults 三表的节偏移布局 1/2/4/5 同构，defaults.json 全版本可提取）。Unity prefab 中没有 Web 端的 `.model3.json`，而是直接序列化 Cubism 运行时对象：
 
 | Unity/Cubism 对象         | 运行时职责                                        |
 | ------------------------- | ------------------------------------------------- |
@@ -99,17 +99,21 @@ idle 是循环状态，不属于“反应动作播放中”。它没有普通动
 
 ## 4. 控制层和配置文件
 
-| 文件或目录                            | 运行时职责                                                             |
-| ------------------------------------- | ---------------------------------------------------------------------- |
-| `sharecfg/ship_l2d.lua`               | 每个皮肤的命中分区、参数机、触发器、动作状态和联动数据                 |
-| `sharecfg/name_code.lua`              | 共用名模板的舰名代换表（皮肤名 `{namecode:N}` 占位符，如 Fletcher 级） |
-| `sharecfgdata/ship_skin_template.lua` | painting 名与数字皮肤 id 的映射                                        |
-| `view/ship/live2d.lua`                | 动作播放、idle 切换、点击、动作结束回落                                |
-| `view/ship/live2ddrag.lua`            | DragMachine、拖拽、按压、冷却、参数机联动                              |
-| `view/ship/live2dextend.lua`          | 参数叠加、平滑、扩展动作门和特殊玩法                                   |
-| `mgr/live2dmgr.lua`                   | Live2D 实例装配、生命周期和控制层管理                                  |
-| prefab / AnimatorController           | Cubism 对象、Animator 参数、状态和转移                                 |
-| AnimationClip                         | 参数、部件和 Transform 的时间曲线                                      |
+| 文件或目录                             | 运行时职责                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sharecfg/ship_l2d.lua`                | 每个皮肤的命中分区、参数机、触发器、动作状态和联动数据                                   |
+| `sharecfg/name_code.lua`               | 共用名模板的舰名代换表（皮肤名 `{namecode:N}` 占位符，如 Fletcher 级）                   |
+| `sharecfgdata/ship_skin_template.lua`  | painting 名与数字皮肤 id 的映射                                                          |
+| `view/ship/live2d.lua`                 | 动作播放、idle 切换、点击、动作结束回落                                                  |
+| `view/ship/live2ddrag.lua`             | DragMachine、拖拽、按压、冷却、参数机联动                                                |
+| `view/ship/live2dextend.lua`           | 参数叠加、平滑、扩展动作门和特殊玩法                                                     |
+| `mgr/live2dmgr.lua`                    | Live2D 实例装配、生命周期和控制层管理                                                    |
+| `view/ship/spinepainting.lua`          | ani（spine）皮肤状态机：门控、idle 变体链、拖拽动作、骨架皮肤切换、BGM/特效/穿透动画事件 |
+| `view/ship/spinepaintingconst.lua`     | `ship_drag_datas` 按皮肤逐条配置的拖拽交互（与 `ship_l2d` 平行，ani 皮肤专用）           |
+| `view/ship/changeskinlink.lua`         | 双形态 L2D→spine 联动：按 L2D 拖拽参数存档驱动 spine 骨架皮肤或槽位附件                  |
+| `view/helper/shipexpressionhelper.lua` | `ship_skin_expression` 表：按语音类型/好感度取表情动作（spine 在 track 1 叠播）          |
+| prefab / AnimatorController            | Cubism 对象、Animator 参数、状态和转移                                                   |
+| AnimationClip                          | 参数、部件和 Transform 的时间曲线                                                        |
 
 `ship_l2d` 中每一项通常对应一台 DragMachine，字段包括 `draw_able_name`、`parameter`、`range`、`start_value`、`offset_x/y`、`smooth`、`revert`、`action_trigger`、`action_trigger_active`、`listener_data` 和 `relation_parameter`。
 
@@ -348,7 +352,7 @@ idle 是循环动作，起播时立即把自己的状态和摆位末值落到账
 ```text
 <skin>/
 ├── <id>.model3.json       # Cubism 模型入口、参数、部件、drawable、HitAreas
-├── <id>.moc3              # Cubism 模型二进制，v4 或 v5
+├── <id>.moc3              # Cubism 模型二进制，版本字节 1/2/4/5（Cubism 3~5 均有存量）
 ├── <id>.physics3.json     # 物理输入、输出和重力配置
 ├── <id>.char.json         # Live2dChar 的视线、阻尼和基础开关
 ├── <id>.interaction.json  # 动作 state/carry、事件和状态节点数据
@@ -366,4 +370,4 @@ idle 是循环动作，起播时立即把自己的状态和摆位末值落到账
 
 Lua 文件来自社区维护的 [AzurLaneLuaScripts](https://github.com/AzurLaneTools/AzurLaneLuaScripts)，不是游戏 bundle 的一部分。C# 控制器由 APK 中的 `libil2cpp.so`、`global-metadata.dat` 和 Il2CppDumper 输出辅助确认。项目中的 `scripts/pull_lua.js`、`scripts/pull_cs.js` 和 `scripts/disasm.js` 分别用于获取 Lua 快照、C# dump 和定点反汇编。
 
-本文涉及的运行时装配、动作状态和参数机实现集中在 [src/l2d](../src/l2d/)、[src/dragmachine](../src/dragmachine/) 和 [src/interaction](../src/interaction/)；对应行为由 `scripts/tests/` 下 unit/（dragmachine 控制层、interaction 状态机、render 渲染参数层）与 asset/（真实模型资产回归）的测试覆盖。
+本文涉及的运行时装配、动作状态和参数机实现集中在 [src/stage](../src/stage/)、[src/l2d](../src/l2d/)（含 dragmachine 参数机与 interaction 状态机）和 [src/spine](../src/spine/)；对应行为由 `scripts/tests/` 下 unit/（dragmachine 控制层、interaction 状态机、render 渲染参数层）与 asset/（真实模型资产回归）的测试覆盖。

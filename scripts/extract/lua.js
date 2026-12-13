@@ -197,24 +197,26 @@ function idleIndex(interaction) {
   return Object.fromEntries(entries);
 }
 
+// 解析皮肤引用（id 或 painting 名）→ { skinId, painting, template }
+function resolveSkinRef(templateText, skinRef) {
+  if (/^\d+$/.test(skinRef)) {
+    const skinId = parseInt(skinRef);
+    const template = readSkinTemplate(templateText, skinId);
+    return { skinId, painting: template.painting, template };
+  }
+  const template = readTemplateByPainting(templateText, skinRef);
+  return { skinId: parseInt(template.id), painting: skinRef, template };
+}
+
 // 从 Lua 快照文本烘焙 l2d.json 内容对象。skinRef 是皮肤 id 或 painting 名。
 // sources: { shipL2d, shipSkinTemplate, mainuiShift|null } 全部为文本；快照缺失由调用方判定后传 null 并走降级。
 // log: { info(msg), warn(msg) }——warn 自动带 [warn] 前缀（由 CLI 层统一加工）。
 // 返回 l2d.json 对象；模板查不到皮肤时抛错（调用方决定是否降级）。
 export function bakeL2dFromSources(sources, skinRef, interaction, log) {
-  const templateText = sources.shipSkinTemplate;
-  let skinId;
-  let painting;
-  let template;
-  if (/^\d+$/.test(skinRef)) {
-    skinId = parseInt(skinRef);
-    template = readSkinTemplate(templateText, skinId);
-    painting = template.painting;
-  } else {
-    painting = skinRef;
-    template = readTemplateByPainting(templateText, painting);
-    skinId = parseInt(template.id);
-  }
+  const { skinId, painting, template } = resolveSkinRef(
+    sources.shipSkinTemplate,
+    skinRef,
+  );
 
   // live2d_offset 与机器条目解耦：老皮肤没有参数机也照常烘焙——游戏端对无 offset 皮肤按
   // Live2DPainting 默认语义取景（根缩放 52 + 原点位移），缺了 offset 查看器只能退回 ROI 拟合
@@ -247,5 +249,188 @@ export function bakeL2dFromSources(sources, skinRef, interaction, log) {
     mainui_shift: shiftEntry,
     idle_index: idleIndex(interaction),
     entries: found,
+  };
+}
+
+// ---- profile.json（档案页词条按钮）烘焙 ----
+// 语义对齐游戏舰船档案页（ShipProfileScene → ShipProfileInformationPage）：
+// 按钮清单从全局词条表 character_voice 出发，按 per-skin 台词数据（ship_skin_words /
+// ship_skin_words_extra）筛选——不是从模型动作组出发。滤网五道照搬 GetCVListForProfile 的
+// L2D 分支，其中解锁类门控全部放开：好感度/誓约/蓝图/META 查看器一律视为满档，
+// AB 实验屏蔽的特殊触摸与立绘展示门控的获取词也照常收录；只有 unlock_condition 为
+// -1（永不显示，如战场互动 link1~6）保留隐藏，与游戏一致。
+
+const LUA_WORDS_RE = /^_G\.pg\.base\.ship_skin_words\[(\d+)\] = \{$/gm;
+const LUA_WORDS_EXTRA_RE =
+  /^\tpg\.base\.ship_skin_words_extra\[(\d+)\] = \{$/gm;
+const LUA_VOICE_RE = /^\tpg\.base\.character_voice\.(\w+) = \{$/gm;
+
+function readTableById(text, re, id) {
+  const matches = [...text.matchAll(re)];
+  for (let index = 0; index < matches.length; index++) {
+    if (parseInt(matches[index][1]) === id)
+      return luaBlock(text, matches, index);
+  }
+  return null;
+}
+
+// character_voice 全量词条，按 profile_index 排序（游戏 UpdateCvList 同序）
+function readCharacterVoice(text) {
+  const matches = [...text.matchAll(LUA_VOICE_RE)];
+  return matches
+    .map((match, index) => ({
+      key: match[1],
+      ...luaBlock(text, matches, index),
+    }))
+    .sort((a, b) => a.profile_index - b.profile_index);
+}
+
+// 同舰组的默认皮肤（SKIN_TYPE_DEFAULT = -1，取最低 id）：台词数据缺皮肤条目时游戏
+// ShipWordHelper 回退默认皮肤，这里用同一语义
+function findDefaultSkinId(templateText, shipGroup) {
+  const matches = [...templateText.matchAll(LUA_TEMPLATE_RE)];
+  let found = null;
+  for (let index = 0; index < matches.length; index++) {
+    const end =
+      index + 1 < matches.length
+        ? matches[index + 1].index
+        : templateText.length;
+    const block = templateText.slice(matches[index].index, end);
+    if (!new RegExp(`^\\tship_group = ${shipGroup},$`, "m").test(block))
+      continue;
+    if (!/^\tskin_type = -1,$/m.test(block)) continue;
+    const id = parseInt(matches[index][1]);
+    if (found === null || id < found) found = id;
+  }
+  return found;
+}
+
+// 好感度档位词条取值：words_extra 的差分词是 { [阈值, 文本] } 单档数组（全解锁语义下
+// 恒取唯一档），兼容直接落字符串的旧格式
+function tierText(value) {
+  if (Array.isArray(value) && value.length) return String(value[0][1] ?? "");
+  return typeof value === "string" ? value : "";
+}
+
+// 从 Lua 快照文本烘焙 profile.json 内容对象。skinRef 是皮肤 id 或 painting 名。
+// sources 需含 shipSkinTemplate / characterVoice / skinWords / skinWordsExtra（文本）。
+// 返回 { skin_id, painting, ship_group, entries }；entries 是档案页按钮的有序清单：
+//   { key, label, action, ex, fallback, diff, mainEx }
+//   - ex: 差分 Ex 按钮（游戏 ShipProfileExCvBtn），action 指向 <l2d_action>_ex，
+//     模型缺 _ex 动作组时由前端回落 fallback 基础动作（游戏 checkActionExist 同语义）
+//   - diff: 差分标记（游戏 tag_diff，ExistDifferentWord：非默认皮肤且本皮肤写了该词）
+//   - mainEx: 好感度追加主界面词（游戏 AddMainExBtn，插在普通触摸按钮之前）
+export function bakeProfileFromSources(sources, skinRef, log) {
+  if (!sources.characterVoice || !sources.skinWords)
+    throw new Error("缺少 character_voice / ship_skin_words 快照");
+  const { skinId, painting, template } = resolveSkinRef(
+    sources.shipSkinTemplate,
+    skinRef,
+  );
+  const voiceList = readCharacterVoice(sources.characterVoice);
+  const defaultSkinId =
+    findDefaultSkinId(sources.shipSkinTemplate, template.ship_group) ?? skinId;
+  const words =
+    readTableById(sources.skinWords, LUA_WORDS_RE, skinId) ??
+    readTableById(sources.skinWords, LUA_WORDS_RE, defaultSkinId) ??
+    {};
+  const extra =
+    (sources.skinWordsExtra &&
+      (readTableById(sources.skinWordsExtra, LUA_WORDS_EXTRA_RE, skinId) ??
+        readTableById(
+          sources.skinWordsExtra,
+          LUA_WORDS_EXTRA_RE,
+          defaultSkinId,
+        ))) ||
+    {};
+
+  const isDefault = skinId === defaultSkinId;
+  const spineUseL2d = template.spine_use_live2d === 1;
+  // 台词存在性：查词表字段非空；main 按槽位拆条
+  const hasWord = (key) => {
+    const v = words[key];
+    return typeof v === "string" && v !== "" && v !== "nil";
+  };
+  const wordsMain = hasWord("main") ? String(words.main).split("|") : [];
+  // words_extra.main = 差分追加主界面词段（游戏 GetWordAndCV main 分支把它拼接在基础
+  // main 之后）；words_extra.main_extra = 好感度解锁追加段（GetMainSceneWordCnt 计入）
+  const extraMain = tierText(extra.main)
+    .split("|")
+    .filter((s) => s !== "");
+  const mainExtra = tierText(extra.main_extra)
+    .split("|")
+    .filter((s) => s !== "");
+
+  const diffMark = (key) => !isDefault && hasWord(key);
+
+  // 按钮清单（有序）。词条缺 l2d_action 在 L2D 档案页不出按钮；非 main 词条游戏允许
+  // 无台词只播动作（ShipProfileCvBtn.Update 只隐藏无词的 main_*），照搬
+  const entries = [];
+  let mainInserted = false;
+  for (const voice of voiceList) {
+    // 好感度追加主界面词：插在普通触摸按钮（touch，profile_index 11）之前
+    if (!mainInserted && voice.profile_index >= 11 && mainExtra.length) {
+      const base = wordsMain.length;
+      for (let n = 0; n < mainExtra.length; n++) {
+        const slot = base + n + 1;
+        const fallbackVoice = voiceList.find((v) => v.key === `main${slot}`);
+        entries.push({
+          key: `main_${slot}`,
+          label: `主界面${slot}Ex`,
+          // 主界面 Ex 按钮的游戏动作：character_voice.mainN 的 l2d_action，超出
+          // 词条表范围时按 ShipProfileMainExCvBtn 回退 main_3
+          action: fallbackVoice?.l2d_action || "main_3",
+          ex: true,
+          fallback: null,
+          diff: false,
+          mainEx: true,
+        });
+      }
+      mainInserted = true;
+    }
+
+    if (voice.unlock_condition[0] === -1) continue;
+    if (!voice.l2d_action || voice.l2d_action === "") continue;
+    // 混合形态皮肤（spine_use_live2d = 1）的 L2D 形态没有战斗状态族动作，游戏按
+    // sp_trans_l2d 标记在档案页隐藏这批词条
+    if (voice.sp_trans_l2d === 1 && spineUseL2d) continue;
+
+    const mainSlot =
+      voice.key.startsWith("main") && /^main(\d+)$/.exec(voice.key)
+        ? parseInt(voice.key.slice(4))
+        : null;
+    if (mainSlot !== null && mainSlot > wordsMain.length) continue;
+
+    const diff = mainSlot !== null ? diffMark("main") : diffMark(voice.key);
+    entries.push({
+      key: voice.key,
+      label: String(voice.voice_name ?? voice.key),
+      action: voice.l2d_action,
+      ex: false,
+      fallback: null,
+      diff,
+      mainEx: false,
+    });
+
+    // 差分 Ex 按钮：words_extra 里该词条有差分词就出（main 看 words_extra.main 整体存在）
+    const hasExtra =
+      mainSlot !== null ? extraMain.length > 0 : tierText(extra[voice.key]) !== "";
+    if (!hasExtra) continue;
+    entries.push({
+      key: `${voice.key}_ex`,
+      label: `${voice.voice_name ?? voice.key}Ex`,
+      action: `${voice.l2d_action}_ex`,
+      ex: true,
+      fallback: voice.l2d_action,
+      diff: diffMark(mainSlot !== null ? "main" : `${voice.key}_ex`),
+      mainEx: false,
+    });
+  }
+
+  return {
+    skin_id: skinId,
+    painting,
+    ship_group: template.ship_group,
+    entries,
   };
 }

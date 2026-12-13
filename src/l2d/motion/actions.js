@@ -2,7 +2,7 @@
 import { MotionPriority } from "pixi-live2d-display/cubism4";
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）；须先于 mount/l2dMount.js 装配并存入 ctx.actions
+ * @param ctx 舞台上下文（见 stage/Stage.vue）；须先于 mount/l2dMount.js 装配并存入 ctx.actions
  * @returns {{ playMotion, idleGroupIndex, resetInteraction, playLuaAction, handleHitAreas }}
  */
 export function createActions(ctx) {

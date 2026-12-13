@@ -1,10 +1,10 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { installMotionPatches } from '../../l2d/motion/patches'
-import { createCamera } from '../../l2d/camera'
+import { createCamera } from '../../stage/camera'
 import { createActions } from '../../l2d/motion/actions'
-import { createGestures } from '../../l2d/gestures'
-import { mountModel } from '../../l2d/mount/index.js'
+import { createGestures } from '../../stage/gestures'
+import { mountModel } from '../../stage/mount.js'
 import HudPanel from '../hud/HudPanel.vue'
 import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
@@ -23,7 +23,7 @@ const status = ref('正在初始化舞台…')
 const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
-// 触点涟漪（游戏"触点特效"的复刻，l2d/fx/clickEffect.js）开关；
+// 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
 // 誓约戒指（游戏 ship.propose 的外置开关，l2d/fx/ring.js 逐帧写 Paramring）开关，localStorage 持久化
@@ -40,6 +40,8 @@ const lockFrame = usePersistedFlag('l2d.lockFrame', false)
 const hideDev = usePersistedFlag('l2d.hideDev', false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
 const fps = ref(0)
+// 形态切换黑幕（App 对缺换出动画方向的黑屏补偿）：ctx._curtain 由挂载总入口消费
+const curtainOn = ref(false)
 
 /** 舞台上下文：各 l2d/ 模块共享的可变状态（契约注释见 stageContext.js） */
 const ctx = createStageContext({
@@ -52,6 +54,8 @@ const ctx = createStageContext({
 
 // 动作库补丁（渐变归零 / Meta.Loop / idle 确定性选支）：安装一次，读 ctx
 installMotionPatches(ctx)
+// 黑幕桥：挂载链经 ctx 撤幕，App 经 stage.curtain 置幕
+ctx._curtain = (on) => (curtainOn.value = on)
 // 取景适配与动作播放 API
 ctx.camera = createCamera(ctx)
 const actions = createActions(ctx)
@@ -92,10 +96,10 @@ defineExpose({
    * 返回 {swap, finished, destroy}；未烘焙返回 null，调用方退化直切链。
    * 动态 import 与 spineMount 同策略：pixi-spine 不进舞台主包 */
   playChangeSkin: (action, index) =>
-    import('../../l2d/spine/changeskin.js').then((m) => m.playChangeOverlay(ctx, action, index)),
+    import('../../spine/changeskin.js').then((m) => m.playChangeOverlay(ctx, action, index)),
   /** 预热转场覆盖层（后台加载进缓存，不播） */
   warmChangeSkin: (action) =>
-    import('../../l2d/spine/changeskin.js').then((m) => m.warmChangeOverlay(action)),
+    import('../../spine/changeskin.js').then((m) => m.warmChangeOverlay(action)),
   /** 换入动画（finish 事件时机由 App 编排）：游戏两级 fallback——change_in 存在放
    * change_in，缺失回落 login（mainlive2dpainting/mainspinepainting 同语义） */
   playChangeIn: (group) => {
@@ -121,12 +125,17 @@ defineExpose({
   releaseReveal: () => {
     ctx._revealHold = false
   },
+  /** 形态切换黑幕（缺换出动画方向的黑屏补偿）：置幕后挂载链收旧换新在黑幕后进行，
+   * 挂载总入口在收场时撤幕（stage/mount.js settle）。返回 void，节奏由调用方控制 */
+  curtain: (on) => (curtainOn.value = on),
 })
 </script>
 
 <template>
   <div class="stage">
     <div ref="canvasHost" class="canvas-host" />
+    <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
+    <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
       :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :hide-dev="hideDev" :fps="fps"
       @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
@@ -147,6 +156,21 @@ defineExpose({
 .canvas-host {
   width: 100%;
   height: 100%;
+}
+
+/* 形态切换黑幕：盖住 canvas 层，黑入 0.25s；pointer-events 关闭避免拦截手势 */
+.curtain {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.25s ease-out;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.curtain.on {
+  opacity: 1;
 }
 
 .canvas-host :deep(canvas) {

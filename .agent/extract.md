@@ -6,9 +6,12 @@
 
 - Unity bundle 解包、ASTC 纹理直解、typetree 解析均在 scripts/extract/（bundle.js、texture.js）；typetree 整数字段一律 BigInt（int64），比较时注意类型。
 - bundle.js `loadBundle()`：readFileSync 结果必须包一层 `new Uint8Array(buffer)` 拷出精确 ArrayBuffer——小文件走 8KB Buffer 池，直接传 Buffer 时 unityfs-js 取 `source.buffer` 带池内偏移，解析出 undefined。
+- 提取日志里 unityfs-js 的 `While parsing type <X>: Range error` 是空警报：读取入口先触摸强类型类（旧 Unity 字段序硬编码）失败被其内部 catch，随即走按 typetree 通用解析成功——新旧客户端 bundle 均如此，数据无损，无需处理。
 - texture.js `decodeAstcTexture()`：flip 默认 true 出标准 top-down PNG，flip=false 保留 Unity 自底向上原始行序（spine atlas 用 top-down，两解码路径须统一翻转口径，见 spine.md）。
-- moc3 v4 与 v5 同构解析；参数节表中节 51/52/53 = max/min/defaults，两代一致（moc3.js `moc3ParamTables()`）。
+- moc3 版本字节 1/2（Cubism 3 世代）与 4/5 节表完全同构：头部 0x40 起递增 u32 节偏移表，表[51/52/53] = max/min/defaults 三张 n_f32（仅节表项数不同：81/101/102 vs 117~149），`moc3ParamTables()` 全版本放行。对账基准 = 捆绑 Core 的 `model.parameters.{maximumValues,minimumValues,defaultValues}`（tests/helpers/cubism.mjs 可在 Node 直读），全量回归在 asset/test_moc3_params.mjs（21 模型 × 3 表逐字段 0 分歧）。版本字节 3（Cubism 4.0）无样本未开放。
 - bundle 内中文文本是 GBK 编码，读字符串时需转码。
+- 9.8 客户端（0.0.1701）把 UnityFS 头与 SerializedFile 头的引擎版本串蓄意抹成 `0.0.0`（旧包 2022.3.51f1/62f3）——容器格式未变（fmt 8 / SFile v22 / typetree 内嵌），纯反逆向清洗。spine 全链切 4.3 见 spine.md；设备侧 ani bundle 全量重导出，存量 3.8 产物需重提取。
+- 设备侧目录契约经 9.8 实测未变：`files/AssetBundles/{live2d,spinepainting,changeskin}/` + hashes.csv / hashes-live2d.csv / version-live2d.txt、包名 com.bilibili.azurlane。changeskin/ 类别 pull_bundles 不支持，adb 直拉到 .tmp/bundles/（见 spine.md）。
 
 ## 烘焙注入与剔除（extract.js 行为约定）
 
@@ -24,9 +27,17 @@
 - 模板有、快照缺的机器条目：warn 后按已有条目降级烘焙，缺键过滤不落 null 条目。
 - `mainui_shift` 烘焙自 sharecfg/ship_skin_newmainui_shift.lua（主页 mellow 主题 per-skin 容器位移表，皮肤未收录落 null）；`painting` 一并烘焙，供取景侧半身像名单匹配（lua.js `readMainuiShift()`）。
 
+## profile.json 烘焙（extract/lua.js `bakeProfileFromSources()`）
+
+- 状态触发面板的游戏档案页滤网产物，数据源 = pull_lua.js `PROFILE` 组三张表（character_voice / sharecfgdata/ship_skin_words 全量 / sharecfg/ship_skin_words_extra），快照缺表时单独跳过（不影响 l2d.json）。语义与已知近似见 profile.md。
+- ship_skin_words 的 sharecfg 侧是 `__stream__` 偏移存根，全量条目只在 sharecfgdata 侧，读错侧拿不到数据。
+- 台词数据缺皮肤条目回退同舰组默认皮肤（`skin_type === -1` 最低 id，lua.js `findDefaultSkinId()`）。
+
 ## 皮肤目录（gen_catalog.js / update.js）
 
 - 一键更新：`npm run update`（scripts/update.js）串 `pull_lua.js --force` → `pull_bundles.js --index` → `gen_catalog.js`，末尾 diff 报版本变化与新增/移除皮肤；任一步失败即中止。代理取值优先级：`--proxy` 显式值 > `HTTPS_PROXY` 环境 > 本机端口探测（7890/7892/7897）。
+- 大版本更新后的标准流程：`npm run clear`（scripts/clear.js，清 bundle 缓存 + 设备索引 + models/ 烘焙产物，`--lua` 连 Lua 快照；列清单确认后删除，只动管线自管路径，models/ 保留 .gitkeep）→ `npm run update` → 设备在线逐皮肤重拉重烘。动机：重导出后本地旧缓存按旧版本对账失效，混版本对会毒化烘焙（traps.md Ani 节）。
+- UI 拉取缓存直烘：`/api/extract` 对 bundle 全部就绪的皮肤跳过 pull_bundles 直接烘焙（`bundlesReady()`：主包在盘且大小与设备索引一致；ani 的 `_res` 与索引对账，索引无条目而本地残留判不就绪）；`/api/device?painting=` 返回 `needPull`，PullDialog 据此放行「无需设备直接烘焙」。
 - 判据：`painting ∈ hashes`，**大小写不敏感**（模板 painting 可含大写如 Z46_2；lua.js `readTemplateByPainting()`）。
 - 阵营取 `ship_group`：扫 statistics 的 nationality 字段；模板 id 尾数不可靠（qiye_9 教训）。值域：1-9 / 11 郁金 / 96 风暴 / 97 META / 其余归其他（src/catalog.js `CAMP_LABELS`）。
 - `{namecode:N}` 占位由 name_code.lua 代换。

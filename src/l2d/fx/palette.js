@@ -18,7 +18,7 @@ const AXIS_IDS = [
 const PANEL_PARAM = "BANZI";
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）：写入 ctx.palette
+ * @param ctx 舞台上下文（见 stage/Stage.vue）：写入 ctx.palette
  * @param model 已挂载的 Live2DModel
  */
 export function installPalette(ctx, model) {

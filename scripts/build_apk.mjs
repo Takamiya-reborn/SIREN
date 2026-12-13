@@ -95,6 +95,11 @@ const LUA_FILES = [
   ["sharecfg/ship_l2d.lua", "ship_l2d.lua"],
   ["sharecfgdata/ship_skin_template.lua", "ship_skin_template.lua"],
   ["sharecfg/ship_skin_newmainui_shift.lua", "ship_skin_newmainui_shift.lua"],
+  // spine 拖拽交互配置与档案页三张表（spine dragData / profile.json 烘焙源，可选）
+  ["view/ship/spinepaintingconst.lua", "spinepaintingconst.lua"],
+  ["sharecfg/character_voice.lua", "character_voice.lua"],
+  ["sharecfgdata/ship_skin_words.lua", "ship_skin_words.lua"],
+  ["sharecfg/ship_skin_words_extra.lua", "ship_skin_words_extra.lua"],
 ];
 const provisionLua = () => {
   const outDir = path.join(root, "public", "lua");

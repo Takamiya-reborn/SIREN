@@ -40,7 +40,7 @@ export default defineConfig({
   // 冷发现式预构建会在会话中途重跑并使旧 ?v= 哈希失效（页面报 deps 文件不存在）；
   // include 让它随启动一起预构建，从根源避免中途换挡
   optimizeDeps: {
-    include: ["@pixi-spine/all-3.8"],
+    include: ["@pixi-spine/all-4.1"],
   },
   server: {
     watch: {

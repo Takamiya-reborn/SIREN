@@ -77,7 +77,8 @@ export async function ensureSkin(id, { gameRoot, bundles }, onProgress) {
   const resBundleBytes = resEntry
     ? await readWhole(`${gameRoot}/${resEntry.dir}/${id}_res`)
     : null;
-  const lua = resEntry ? null : await loadLuaSources();
+  // lua 烘焙源不分形态加载：spine 的显示名与 dragData 也走 ship_skin_template/spinepaintingconst
+  const lua = await loadLuaSources();
 
   const sessionId = fileStore.open(dir, bundleSize);
   const sink = (d, rel, bytes) => fileStore.put(sessionId, rel, bytes);

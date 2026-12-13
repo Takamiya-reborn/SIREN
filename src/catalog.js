@@ -137,9 +137,10 @@ export const TRIGGER_LABELS = {
 };
 
 /**
- * 状态触发面板的展示顺序。起居栏段与游戏内 L2D 界面一致；touch_idle/touch_drag
- * 跟在触摸家族后面，其余段按场景排（形态切换 → 待机/氛围 → 战斗秘书 → 商店猫）。
- * 未收录的组排在末尾，保持 model3.json 里的相对顺序。
+ * 状态触发面板回退清单的展示顺序——只对未烘焙 profile.json 的皮肤生效（烘焙了档案页
+ * 词条的皮肤按 profile_index 序展示词条按钮，不走本表）。起居栏段与游戏内 L2D 界面
+ * 一致；touch_idle/touch_drag 跟在触摸家族后面，其余段按场景排（形态切换 → 待机/氛围
+ * → 战斗秘书 → 商店猫）。未收录的组排在末尾，保持 model3.json 里的相对顺序。
  */
 export const TRIGGER_ORDER = [
   "login",

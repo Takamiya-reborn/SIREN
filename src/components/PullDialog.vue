@@ -4,8 +4,8 @@ import { X } from 'lucide-vue-next'
 
 /**
  * 拉取确认/进度浮层：点未烘焙条目时弹出，确认后由 dev server 跑
- * "adb 拉取 bundle -> extract.js 烘焙"，前端轮询 /api/job 展示进度。
- * 完成时 emit('baked', painting) 交由父层刷新清单并加载。
+ * "adb 拉取 bundle -> extract.js 烘焙"（bundle 全在盘时服务端跳过拉取直接烘焙），
+ * 前端轮询 /api/job 展示进度。完成时 emit('baked', painting) 交由父层刷新清单并加载。
  */
 const props = defineProps({
   /** 拉取目标 SkinTab 条目 { id, label }；null = 关闭 */
@@ -16,13 +16,15 @@ const emit = defineEmits(['close', 'baked'])
 const phase = ref('confirm') // confirm | progress | error
 const devices = ref([])
 const deviceReady = ref(false)
+/** 是否需要设备拉取：bundle 全在盘（服务端判定）时不要求 adb，确认按钮不因无设备禁用 */
+const needPull = ref(true)
 const selectedSerial = ref(null)
 const job = ref(null)
 let pollTimer = null
 
 const online = computed(() => devices.value.filter((d) => d.state === 'device'))
-/** 双形态条目（SkinTab 条目带 alt + l2d）：一次拉全两套资源，切形态不再二次拉取 */
-const isDual = computed(() => !!(props.target?.alt && (props.target?.l2d ?? true)))
+/** 双形态条目（SkinTab 条目带 alt，基底 L2D 或 spine）：一次拉全两套资源，切形态不再二次拉取 */
+const isDual = computed(() => !!props.target?.alt)
 const phaseText = computed(() =>
   job.value?.phase === 'extract' ? '正在解包烘焙…' : '正在拉取 bundle…',
 )
@@ -38,9 +40,12 @@ function deviceLabel(d) {
 
 async function loadDevices() {
   deviceReady.value = false
+  needPull.value = true
   try {
-    const r = await fetch('/api/device')
-    devices.value = (await r.json()).devices ?? []
+    const r = await fetch(`/api/device?painting=${encodeURIComponent(props.target.id)}`)
+    const body = await r.json()
+    devices.value = body.devices ?? []
+    needPull.value = body.needPull ?? true
   } catch {
     devices.value = []
   }
@@ -117,26 +122,31 @@ onBeforeUnmount(stopPoll)
         <X :size="16" />
       </button>
 
-      <!-- 确认态：展示 adb 设备，无在线设备时禁用确认 -->
+      <!-- 确认态：bundle 全在盘时不要求设备（needPull=false 只提示直接烘焙）；
+           需要拉取时展示 adb 设备，无在线设备禁用确认 -->
       <template v-if="phase === 'confirm'">
-        <h3 class="title">拉取皮肤「{{ target.label }}」？</h3>
-        <p class="hint">将从设备拉取 bundle 并解包烘焙到 models/，完成后自动加载。</p>
-        <p v-if="isDual" class="hint dual">双形态皮肤会同时拉取 L2D 与 Ani 两套资源。</p>
-        <div v-if="!deviceReady" class="device loading">正在检测设备…</div>
-        <template v-else-if="online.length">
-          <!-- 多台不同设备：下拉选择目标；单台（含多端口去重后）保持静态展示 -->
-          <select v-if="online.length > 1" v-model="selectedSerial" class="device select">
-            <option v-for="d in online" :key="d.serial" :value="d.serial">{{ deviceLabel(d) }}</option>
-          </select>
-          <ul v-else class="device">
-            <li>{{ deviceLabel(online[0]) }}</li>
-          </ul>
+        <h3 class="title">{{ needPull ? `拉取皮肤「${target.label}」？` : `烘焙皮肤「${target.label}」？` }}</h3>
+        <p v-if="needPull" class="hint">将从设备拉取 bundle 并解包烘焙到 models/，完成后自动加载。</p>
+        <p v-else class="hint cached">本地已缓存 bundle，直接解包烘焙，无需连接设备。</p>
+        <p v-if="isDual && needPull" class="hint dual">双形态皮肤会同时拉取 L2D 与 Ani 两套资源。</p>
+        <template v-if="needPull">
+          <div v-if="!deviceReady" class="device loading">正在检测设备…</div>
+          <template v-else-if="online.length">
+            <!-- 多台不同设备：下拉选择目标；单台（含多端口去重后）保持静态展示 -->
+            <select v-if="online.length > 1" v-model="selectedSerial" class="device select">
+              <option v-for="d in online" :key="d.serial" :value="d.serial">{{ deviceLabel(d) }}</option>
+            </select>
+            <ul v-else class="device">
+              <li>{{ deviceLabel(online[0]) }}</li>
+            </ul>
+          </template>
+          <p v-else class="device none">未检测到 adb 设备，请先连接模拟器/手机</p>
         </template>
-        <p v-else class="device none">未检测到 adb 设备，请先连接模拟器/手机</p>
         <div class="actions">
           <button class="btn" type="button" @click="close">取消</button>
-          <button class="btn primary" type="button" :disabled="deviceReady && !online.length" @click="start">
-            确认拉取
+          <button class="btn primary" type="button"
+            :disabled="deviceReady && needPull && !online.length" @click="start">
+            {{ needPull ? '确认拉取' : '确认烘焙' }}
           </button>
         </div>
       </template>
@@ -219,6 +229,11 @@ onBeforeUnmount(stopPoll)
 
 .hint.dual {
   margin-top: -8px;
+  color: #4fc08d;
+}
+
+/* 本地缓存直接烘焙的提示：与双形态提示同色系（放行语义） */
+.hint.cached {
   color: #4fc08d;
 }
 

@@ -3,7 +3,7 @@ import { CLICK_RADIUS, CLICK_TIME, CLICK_CONFIRM } from "./math.js";
 
 export function onDown(m, pos, playing) {
   if (m.ignoreAction && playing) {
-    // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+    // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
     m.orch.debug?.(`${m.drawAbleName} 播放中拒按(ignore_action=1)`);
     return;
   }
@@ -85,12 +85,12 @@ export function onUp(m, pos) {
   } else if (clickJudged && dx && dy && quick && clickAllowed) {
     // 松手判定成功，0.1s 后触发（游戏 clickTriggerTime）
     m.clickTriggerTime = now + CLICK_CONFIRM;
-    // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+    // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
     m.orch.debug?.(`${m.parameterName} 点击判定成功,0.1s后触发`);
   } else {
     m.orch.pressLock(`非点击松手 ${m.drawAbleName}`, false);
     if (clickJudged) {
-      // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+      // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
       m.orch.debug?.(
         `${m.parameterName} 非点击松手` +
           (!dx || !dy ? "(位移超30px)" : "") +

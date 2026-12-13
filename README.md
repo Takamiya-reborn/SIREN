@@ -58,28 +58,31 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。还在因为电脑上需
 
 - 前端使用 Vue 3 + Vite，PixiJS 与 pixi-live2d-display 负责模型加载和渲染；bundled 的 Cubism Core 为 5.x，向后兼容加载 4/5 两代 moc3。
 - dev server 实时扫描 `models/<角色>/<皮肤id>/`，前端按模型入口加载皮肤，无需手工登记。
-- 标准 Cubism 资源负责渲染，`char.json`、`interaction.json` 和 `l2d.json` 作为本项目扩展数据，分别承载基础交互参数、动作状态信息和参数机配置。
+- 标准 Cubism 资源负责渲染，`char.json`、`interaction.json`、`l2d.json` 和 `profile.json` 作为本项目扩展数据，分别承载基础交互参数、动作状态信息、参数机配置和档案页词条按钮清单。
 - `fades.json` 保存 Unity Animator 按动作提取的 AnyState 转场时长；查看器按 clip 应用交叉渐变，并让交互参数复位使用同一时长，缺失时回退到 300ms。
+- 状态触发面板对齐游戏舰船档案页：按钮清单按游戏词条表（`character_voice`）与台词数据筛选烘焙为 `profile.json`，主界面词条按台词数截断、差分 Ex 按钮齐全；未烘焙时回退为动作组清单。
 - 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
 - `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留“播放中”状态。
-- `src/l2d/` 负责舞台、镜头、动作与手势装配，`src/dragmachine/` 与 `src/interaction/` 负责拖拽参数机与交互状态机；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
-- ani（spine）皮肤走独立挂载链（pixi-spine 3.8），贴图按预乘 alpha（PMA）语义渲染；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
-- 双形态皮肤（L2D 与 ani 并存）提供形态开关：切换动画由独立的 changeskin 转场覆盖层播放（事件驱动换挂与换入时机），实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
+- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景），`src/l2d/` 与 `src/spine/` 是两条平行的皮肤链，拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
+- ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按直通 alpha 渲染（4.x 导出实测，atlas 文本的 `pma:` 假声明剥离）；拖拽交互对齐游戏 SpinePainting 状态机（`ship_drag_datas` 烘焙为 `dragData`，hit_area 白名单 + 触区可见性门控后按 Unity 射线口径分发）；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
+- 双形态皮肤（L2D 与 ani 并存，或 ani↔ani 两段动态皮肤）提供形态开关：切换动画由独立的 changeskin 转场覆盖层播放（事件驱动换挂与换入时机），拉取链对配对条目整组拉取；实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
 - 未烘焙 `l2d.json` 的皮肤仍可加载，但会跳过参数机层，退回基础交互路径。
+- 未烘焙 `profile.json` 的皮肤状态触发面板回退为动作组清单，不影响加载与交互。
 
 ## 项目结构
 
 ```
-scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取）、pull_lua.js（Lua 快照拉取）、extract.js + extract/（解包重组并烘焙交互配置与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
+scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取）、pull_lua.js（Lua 快照拉取）、clear.js（缓存清理）、extract.js + extract/（解包重组并烘焙交互配置、词条清单与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
 tools/adb/            # Android 平台工具（Apache 2.0，NOTICE 随目录分发）
 tools/Il2CppDumper/   # 游戏 C# 程序集 dump 工具（MIT，逆向期参考，仅保留 x64 主程序与 config.json）
 models/               # 导出的标准 Cubism 模型（moc3 v4/v5），按 <角色>/<皮肤id> 两级目录组织（不入库）；changeskin/ 顶级目录例外，存放双形态换装转场覆盖层（跨皮肤共享，不入侧栏）
-src/                  # Vue 前端（图鉴 + L2D 舞台 + 交互层）
+src/                  # Vue 前端（图鉴 + 舞台 + 交互层）
 ├── catalog.js        # 皮肤清单与目录（MODELS/CATALOG，唯一带 Vue 依赖的模块）
-├── components/       # UI：stage/（L2dStage 舞台壳 + ctx 装配 + 生命周期）、hud/（HUD 面板：壳 + 工具排 + 折叠组壳 + 6 面板组 + 共享样式）、sidebar/（SkinTab/StateTab 侧栏 + 筛选状态）
-├── l2d/              # 舞台运行时（普通模块 + ctx 对象，不依赖 vue）：mount/（挂载总入口、L2D/spine 两条挂载链、揭幕时序、取景几何）、motion/（动作库补丁、播放 API、曲线差分）、hud/（每帧读数、参数注入）、fx/（氛围层、调色板、涟漪、誓约戒指）、camera、gestures（取景与指针手势）
-├── dragmachine/      # 拖拽参数机：machine（单台壳 + 触发/指针/步进/数学分件）、orchestrator（编排器壳 + 播放路由/下棋/参数图层/HUD 读数分件）、triggers（触发处理器表）
-└── interaction/      # 交互状态机：runtime（有向图运行时）、hitTest（网格命中）、hints/（交互点提示 + 判定引导环 + 锚点诊断）
+├── components/       # UI：stage/（Stage 双类型通用舞台壳 + ctx 装配 + 生命周期）、hud/（HUD 面板：壳 + 工具排 + 折叠组壳 + 6 面板组 + 共享样式）、sidebar/（SkinTab/StateTab 侧栏 + 筛选状态）
+├── stage/            # 皮肤类型无关的舞台共享层（普通模块 + ctx 对象，不依赖 vue）：mount（挂载总入口，按 url 分流两条皮肤链）、reveal（揭幕时序）、gestures（指针手势）、camera（取景）、clickEffect（触点涟漪）
+├── l2d/              # L2D 皮肤链：mount/（挂载链 + 诊断）、motion/（动作库补丁、播放 API、曲线差分）、hud/（每帧读数、参数注入）、fx/（氛围层、调色板、誓约戒指）、dragmachine/（拖拽参数机）、interaction/（交互状态机）
+├── spine/            # spine 皮肤链：mount/（挂载链 + 取景几何 + 停格诊断）、interaction（触区交互状态机）、expressions（表情覆盖层）、changeskin（双形态换装转场覆盖层）
+└── platform/         # 资源寻址（皮肤目录、changeskin 覆盖层 URL）
 ```
 
 `.tmp/` 为管线工作目录（gitignore），由脚本按需自动创建：`pull_bundles.js` 建 `.tmp/bundles/`，游戏 Lua 参考快照由 `pull_lua.js` 拉到 `.tmp/lua/`（见下）。
@@ -143,6 +146,18 @@ node scripts/pull_bundles.js --index   # 刷新 .tmp/hashes-live2d.csv 等索引
 node scripts/pull_lua.js               # 刷新 .tmp/lua/ 快照
 node scripts/gen_catalog.js            # 重新生成 public/catalog.json
 ```
+
+### 游戏大版本更新后
+
+设备侧资源全量重导出/换格式后，本地缓存的 bundle 与烘焙产物按旧版本对账失效（混版本对会让烘焙炸在解析期），一条命令清空重来：
+
+```bash
+npm run clear       # 列清单确认后删除：bundle 缓存 + 设备索引 + models/ 烘焙产物（--lua 连 Lua 快照）
+npm run update      # 重拉 Lua 快照 + 刷新设备索引 + 重排目录
+# 之后设备在线逐皮肤重拉重烘（UI 点选或 pull_bundles.js <skin_id>）
+```
+
+清理只动管线自管路径，`.tmp/` 下的手工排查文件不碰；`models/` 删除时保留 `.gitkeep`。
 
 ### Android 应用（mobile 分支）
 

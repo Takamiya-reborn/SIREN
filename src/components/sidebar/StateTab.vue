@@ -4,7 +4,7 @@ import { PanelRightClose, PanelRightOpen, Play } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 
 defineProps({
-  /** [{ id, label }] */
+  /** [{ id, raw, label, diff }]；raw 是触发目标在 profile.json 里的原始动作组名（Ex 回落后 id≠raw），diff 是差分标记 */
   items: { type: Array, required: true },
   /** 最近一次触发的动作组 id，用于高亮反馈 */
   active: { type: String, default: '' },
@@ -24,13 +24,16 @@ const collapsed = ref(true)
       <h2 v-if="title" class="title">{{ title }}</h2>
       <ScrollBar :inset="6">
         <ul class="list">
-          <li v-for="item in items" :key="item.id">
+          <li v-for="item in items" :key="item.raw">
             <button class="card" :class="{ active: item.id === active }" type="button"
-              @click="$emit('select', item.id)">
-              <span class="label">{{ item.label ?? item.id }}</span>
+              @click="$emit('select', item)">
+              <span class="label">
+                {{ item.label ?? item.id }}
+                <span v-if="item.diff" class="diff" title="差分台词（与默认皮肤不同）">差分</span>
+              </span>
               <span class="id">
                 <Play :size="14" />
-                {{ item.id }}
+                {{ item.raw }}
               </span>
             </button>
           </li>
@@ -146,10 +149,23 @@ const collapsed = ref(true)
 }
 
 .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   overflow: hidden;
   font: 600 15px/1.3 system-ui, sans-serif;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 差分标记（游戏 tag_diff 的小字角标）：该皮肤此词条与默认皮肤写法不同 */
+.diff {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border: 1px solid rgba(79, 192, 141, 0.4);
+  border-radius: 6px;
+  font: 500 10px/1.4 system-ui, sans-serif;
+  color: #4fc08d;
 }
 
 /* 右侧小字展示原始动作组 id，方便对照 model3.json */

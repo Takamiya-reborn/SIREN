@@ -1,7 +1,7 @@
 # 换装转场（changeskin）探查纪要
 
 > **状态标注：本文件为探查纪要，链路尚未经过专门测试与挖掘，未定案——不要当结论引用。**
-> 已在查看器内跑通 jianwu（jianwu3c）单点，时序/标定与游戏源码对齐，但完整行为学（其他皮肤、
+> 2026-12-10 起 jianwu3c 覆盖层已随 4.3 链重提取（covers 重算），查看器内形态开关链路待实机复测。已在查看器内跑通 jianwu（jianwu3c）单点（3.8 时代），时序/标定与游戏源码对齐，但完整行为学（其他皮肤、
 > 边界组合、音效）未经实机对照验证。
 
 双形态皮肤（L2D↔spine 两形态，如 jianwu_2/jianwu_3）的形态开关动画不是模型自身动作，而是
@@ -53,7 +53,7 @@ change_out/change_in 模型动作链并存但语义不同。
   在端点）在各动画全程的**时间交集矩形**，按动画名归档进 variants[].covers（挂载本地 px，
   y-down，×解析 0.01）。曲线段（bezier）展开求值（spineBake.js `sampleAt()` 配 dense 表）
   ——ease 曲线无过冲，帧时刻采样即精确。
-- 挂载层（src/l2d/spine/changeskin.js `fitOverlay()`）：contain 语义贴合安全区
+- 挂载层（src/spine/changeskin.js `fitOverlay()`）：contain 语义贴合安全区
   （scale = max(vw/w, vh/h)）再乘 `SAFE_MARGIN = 1.1`——房间贴图边缘是羽化笔触（半透明），
   视口须小于四边形才不透底。纯数值换算，无顶点时序依赖（顶点探测路线曾因 visible=false
   挡住 updateTransform、顶点全零而全面失败，已弃用）。
@@ -62,13 +62,13 @@ change_out/change_in 模型动作链并存但语义不同。
 
 ## 查看器编排
 
-- src/l2d/spine/changeskin.js `playChangeOverlay()`：加载（warmCache 预热缓存单次消费）
+- src/spine/changeskin.js `playChangeOverlay()`：加载（warmCache 预热缓存单次消费）
   → fitOverlay（安全区 contain × SAFE_MARGIN）→ 起播 change_N → 事件 `action` 放行换挂
   （handle.swap）→ 事件 `finish` 挂起销毁计时（+0.5s）；complete/end/15s 兜底；提前销毁时
   两个 promise 一并放行防挂起。播放期逐帧自置顶（模型换挂会把新模型插到覆盖层之上）。
 - src/App.vue `setForm()`：holdReveal → playChangeSkin → activeForm 切换开挂 →
   await overlay.swap → releaseReveal（幕后换挂）→ await overlay.finished →
-  playChangeIn('change_in')（change_in→login fallback，L2dStage.vue `playChangeIn()`）→
+  playChangeIn('change_in')（change_in→login fallback，Stage.vue `playChangeIn()`）→
   回填预热。覆盖层路径**不登记换入组**（login 压在 finish 之后，避免与转场后半段叠播）；
   未烘焙的 action 退化原 change_out 链。
 - 换挂顿帧治理：旧模型销毁先摘离、destroy 推迟一帧（mount/spineMount.js 换挂段、mount/reveal.js

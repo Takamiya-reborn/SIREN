@@ -8,6 +8,7 @@
     "dev": "vite",
     "test": "node scripts/tests/run_all.mjs",
     "update": "node scripts/update.js",
+    "clear": "node scripts/clear.js",
     "apk": "node scripts/build_apk.mjs",
     "release": "node scripts/release.mjs"
   },
@@ -15,7 +16,7 @@
     "@alexaltea/capstone-js": "^5.0.9",
     "@capacitor/core": "^8.6.3",
     "@capacitor/filesystem": "^8.1.6",
-    "@pixi-spine/all-3.8": "^3.0.10",
+    "@pixi-spine/all-4.1": "^3.1.2",
     "lucide-vue-next": "^0.577.0",
     "pixi-live2d-display": "^0.4.0",
     "pixi.js": "^6.5.10",
