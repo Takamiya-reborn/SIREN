@@ -128,7 +128,11 @@ const PASS_FIELDS = [
 ];
 
 function normalizeEntry(e) {
-  const out = { active: e.active !== false };
+  const out = {};
+  // active 只在源条目显式给出时透传（全表只出现 true）：缺省 = 无 active = 触区可见性
+  // 受本条目 idle/skin 门控（游戏 updateHitArea 对无 active 的 hit 条目逐条 SetActive）；
+  // 显式 active = true = 触区不参与门控。缺省补 true 会把门控语义整个翻掉。
+  if (e.active !== undefined) out.active = e.active;
   for (const [from, to] of PASS_FIELDS) {
     if (e[from] !== undefined && e[from] !== "") out[to] = e[from];
   }
@@ -138,14 +142,24 @@ function normalizeEntry(e) {
   return out;
 }
 
-/** 烘焙单个 painting 的拖拽配置。语义映射见 .agent/spine-interaction.md 的 ship_drag_datas 节。 */
+/** 烘焙单个 painting 的拖拽配置。语义映射见 .agent/spine-interaction.md 的 ship_drag_datas 节。
+ * 查表大小写不敏感：游戏权威 painting 串来自 ship_skin_template.painting（带原大小写，
+ * 如 I404_2/*_DOA），本地目录名来自 bundle 名（Unity 全小写）；表键无大小写冲突，放宽安全。 */
 export function bakeSpineDragData(constText, painting) {
   if (!constText || !painting) return null;
-  const raw = parseShipDragDatas(constText)[painting];
+  const table = parseShipDragDatas(constText);
+  const raw =
+    table[painting] ??
+    table[
+      Object.keys(table).find((k) => k.toLowerCase() === painting.toLowerCase())
+    ];
   if (!raw?.drag_data) return null;
   const d = raw.drag_data;
-  // list 型的 config_client 是纯动作名数组（点击依序播），不走条目归一化
+  // hit_area 名单 = 拖拽分发的白名单（游戏 getDragTouchAble：只有名单内触区挂监听；
+  // 缺省/空表 = 无拖拽分发，触区走特殊触点/语音路径）。名单含预制体不存在的名字时
+  // 该条目游戏内同样死（无子物体可命中），运行时按实际触区矩形分发自然对齐。
   const out = {
+    hitArea: Array.isArray(raw.hit_area) ? raw.hit_area : [],
     type: d.type === "list" ? "list" : "normal",
     lockLayer: d.lock_layer === true,
     config: Array.isArray(d.config_client)

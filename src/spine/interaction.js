@@ -64,6 +64,27 @@ export function resolveDragAction(entry, idleName, rng = Math.random) {
 }
 
 /**
+ * 触区可见性（游戏 updateHitArea：无 active 的 hit 条目逐条 SetActive(触区,
+ * idle匹配 且 skin匹配)，UGUI 隐掉的物体不接射线）：
+ * - 门控条目 = 带 hit 且 active 非 true（源表只出现 active=true 或缺省，缺省即门控）
+ * - 同名触区按条目序逐条覆写，最后一条门控条目定可见性
+ * - idle/skin 缺省不限；无门控条目的触区保持预制体默认（可见）
+ */
+export function zoneVisible(name, entries, { idleName, skin }) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry.hit !== name || entry.active === true) continue;
+    const idle = entry.idle;
+    const idleOk =
+      !(typeof idle === "string" && idle !== "" && idleName !== idle) &&
+      !(Array.isArray(idle) && !idle.includes(idleName));
+    const skinOk = !(entry.skin && entry.skin !== "" && skin !== entry.skin);
+    return idleOk && skinOk;
+  }
+  return true;
+}
+
+/**
  * 播放门控（游戏 checkActionPlayAble 的 track 0 子集；层叠轨 lastPlayAction 与
  * lockLayer 只约束 layer>0，查看器只有主轨，不涉及）：
  * - 在播拦截（force 由内部收尾链使用，不外放）
@@ -80,6 +101,33 @@ export function canPlayAction(name, state, actionEnable = []) {
       return false;
   }
   return true;
+}
+
+/**
+ * 本地坐标命中区名（游戏 getDragTouchAble 白名单 + updateHitArea 可见性 + Unity UI 射线）：
+ * - 只考虑 dragData.hitArea 名单内的触区（名单缺省 = 无拖拽分发，返回 null）
+ * - 只考虑当前 idle/skin 下可见的触区（zoneVisible 门控）
+ * - 重叠区按后序胜（Unity UI 射线取最上层 = 后挂子物体）；无命中返回 null
+ * 矩形口径与 spineFit.hitAreaFrame 一致：×解析 scale，UGUI y-up 翻 y。
+ */
+export function resolveZoneAt(hitAreas, dragData, { idleName, skin }, x, y) {
+  const whitelist = Array.isArray(dragData?.hitArea) ? dragData.hitArea : null;
+  if (!whitelist) return null;
+  const zones = new Set(whitelist);
+  let zone = null;
+  for (const [name, rect] of Object.entries(hitAreas)) {
+    if (!zones.has(name)) continue;
+    if (!zoneVisible(name, dragData.config, { idleName, skin })) continue;
+    const r = {
+      x: (rect.cx - rect.width / 2) * SKELETON_SCALE,
+      y: (-rect.cy - rect.height / 2) * SKELETON_SCALE,
+      width: rect.width * SKELETON_SCALE,
+      height: rect.height * SKELETON_SCALE,
+    };
+    if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+      zone = name;
+  }
+  return zone;
 }
 
 /**
@@ -108,31 +156,15 @@ export function createSpineInteraction(
   // 默认骨架皮肤：模板 skeleton_default_skin 缺省时游戏按 "1" 皮肤优先（GetDefaultSkeletonSkin）
   const defaultSkinName = model.skeleton.data.findSkin("1") ? "1" : "default";
 
-  /** 命中区矩形 -> pixi 本地坐标（与 spineFit.hitAreaFrame 同口径：×解析 scale，UGUI y-up 翻 y） */
-  function rectOf(rect) {
-    return {
-      x: (rect.cx - rect.width / 2) * SKELETON_SCALE,
-      y: (-rect.cy - rect.height / 2) * SKELETON_SCALE,
-      width: rect.width * SKELETON_SCALE,
-      height: rect.height * SKELETON_SCALE,
-    };
-  }
-
-  /** 本地坐标下的命中区名：同名多矩形与重叠区按后序胜（Unity UI 射线取最上层 =
-   * 后挂子物体）；无命中返回 null。 */
+  /** 本地坐标下的命中区名（白名单 + 可见性 + 射线口径，见 resolveZoneAt）。 */
   function zoneAt(localX, localY) {
-    let zone = null;
-    for (const [name, rect] of Object.entries(meta.hitAreas)) {
-      const r = rectOf(rect);
-      if (
-        localX >= r.x &&
-        localX < r.x + r.width &&
-        localY >= r.y &&
-        localY < r.y + r.height
-      )
-        zone = name;
-    }
-    return zone;
+    return resolveZoneAt(
+      meta.hitAreas,
+      dragData,
+      { idleName: state.idleName, skin: skeletonSkin },
+      localX,
+      localY,
+    );
   }
 
   function setSkeletonSkin(name) {
@@ -247,7 +279,6 @@ export function createSpineInteraction(
       return true;
     }
     for (const entry of dragData.config) {
-      if (!entry.active) continue;
       if (
         !matchDragEntry(entry, {
           hit: zone,

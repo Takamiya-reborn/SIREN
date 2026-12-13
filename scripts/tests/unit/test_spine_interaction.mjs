@@ -6,6 +6,8 @@ import {
   matchDragEntry,
   resolveDragAction,
   canPlayAction,
+  zoneVisible,
+  resolveZoneAt,
 } from "../../../src/spine/interaction.js";
 
 const rngSeeded = (values) => {
@@ -137,5 +139,134 @@ test("播放门控：action_enable 按当前待机态 ignore 名单拦截", () =
   assert.equal(
     canPlayAction("touch_special_2", { ...baseState, idleName: "touch_special_normal" }, enable),
     true,
+  );
+});
+
+// 触区可见性（游戏 updateHitArea：无 active 的 hit 条目逐条 SetActive，后写胜）
+const gatedConfig = [
+  { hit: "skin_1", skin: "1", click: true, skin_change: "2" },
+  { hit: "skin_2", skin: "2", click: true, skin_change: "1" },
+];
+
+test("触区可见性：门控条目按 skin 匹配显示（aluomangshi_2 重叠换肤触区形态）", () => {
+  assert.equal(
+    zoneVisible("skin_1", gatedConfig, { idleName: "normal", skin: "1" }),
+    true,
+  );
+  assert.equal(
+    zoneVisible("skin_1", gatedConfig, { idleName: "normal", skin: "2" }),
+    false,
+  );
+  assert.equal(
+    zoneVisible("skin_2", gatedConfig, { idleName: "normal", skin: "2" }),
+    true,
+  );
+  assert.equal(
+    zoneVisible("skin_2", gatedConfig, { idleName: "normal", skin: "1" }),
+    false,
+  );
+});
+
+test("触区可见性：active=true 条目不参与门控，触区保持默认可见", () => {
+  const config = [{ hit: "drag", idle: "ex", action: "a", active: true }];
+  assert.equal(zoneVisible("drag", config, { idleName: "normal", skin: undefined }), true);
+  assert.equal(zoneVisible("drag", config, { idleName: "ex", skin: undefined }), true);
+});
+
+test("触区可见性：同名触区由最后一条门控条目定（逐条 SetActive 后写胜）", () => {
+  const config = [
+    { hit: "drag", idle: "normal", action: "a" },
+    { hit: "drag", idle: "ex", action: "b" },
+  ];
+  // 后一条 idle=ex 定胜负：normal 隐、ex 显
+  assert.equal(zoneVisible("drag", config, { idleName: "normal", skin: undefined }), false);
+  assert.equal(zoneVisible("drag", config, { idleName: "ex", skin: undefined }), true);
+});
+
+test("触区可见性：无门控条目的触区保持预制体默认可见", () => {
+  assert.equal(zoneVisible("free", [], { idleName: "normal", skin: "1" }), true);
+  assert.equal(
+    zoneVisible("free", [{ hit: "other", action: "x" }], { idleName: "normal", skin: "1" }),
+    true,
+  );
+});
+
+test("触区可见性：idle 字符串与数组门控", () => {
+  const single = [{ hit: "z", idle: "ex", action: "a" }];
+  assert.equal(zoneVisible("z", single, { idleName: "ex", skin: undefined }), true);
+  assert.equal(zoneVisible("z", single, { idleName: "normal", skin: undefined }), false);
+  const multi = [{ hit: "z", idle: ["normal", "ex1"], action: "a" }];
+  assert.equal(zoneVisible("z", multi, { idleName: "ex1", skin: undefined }), true);
+  assert.equal(zoneVisible("z", multi, { idleName: "ex2", skin: undefined }), false);
+});
+
+// 命中区解析（白名单 + 可见性 + Unity 射线口径）。矩形以 UGUI 中心/尺寸给出，
+// resolveZoneAt 内部 ×SKELETON_SCALE(0.01) 翻 y——用 1/scale 尺寸的合成矩形验证。
+const S = 100; // 1/scale：UGUI 尺寸 100 = 本地坐标 1
+const hitAreas = {
+  drag: { cx: 0, cy: 0, width: S, height: S },
+  skin_1: { cx: 0, cy: 0, width: S, height: S }, // 与 drag 完全重叠（aluomangshi 形态）
+  skin_2: { cx: 0, cy: 0, width: S, height: S },
+  stray: { cx: 0, cy: 0, width: S, height: S }, // 有矩形但不在白名单（yunlong_2 "1" 形态）
+};
+
+test("命中解析：白名单外触区不分发（hit_area 名单外成员走语音路径，条目死）", () => {
+  // stray 有条目但不在白名单：命中解析跳过它 → 条目 action 不可达（yunlong_2 "1" 形态）
+  const dragData = { hitArea: ["drag"], config: [{ hit: "stray", action: "x" }] };
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: "1" }, 0, 0),
+    "drag",
+  );
+});
+
+test("命中解析：hit_area 缺省 = 无拖拽分发，返回 null", () => {
+  const dragData = { config: [{ hit: "drag", action: "a" }] };
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: "1" }, 0, 0),
+    null,
+  );
+});
+
+test("命中解析：重叠触区按 skin 门控取可见者（换肤触区互通）", () => {
+  const dragData = {
+    hitArea: ["drag", "skin_1", "skin_2"],
+    config: [
+      { hit: "drag", action: "a", active: true },
+      { hit: "skin_1", skin: "1", click: true, skin_change: "2" },
+      { hit: "skin_2", skin: "2", click: true, skin_change: "1" },
+    ],
+  };
+  // skin=1：skin_2 隐，命中 skin_1（层级序在 drag 之后 = 最上层）
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: "1" }, 0, 0),
+    "skin_1",
+  );
+  // skin=2：skin_1 隐，命中 skin_2
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: "2" }, 0, 0),
+    "skin_2",
+  );
+});
+
+test("命中解析：重叠触区按后序胜（Unity 射线最上层 = 后挂子物体）", () => {
+  const dragData = {
+    hitArea: ["drag", "skin_1"],
+    config: [{ hit: "drag", action: "a" }, { hit: "skin_1", action: "b", active: true }],
+  };
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: undefined }, 0, 0),
+    "skin_1",
+  );
+});
+
+test("命中解析：点在矩形边界内命中、矩形外返回 null", () => {
+  const dragData = { hitArea: ["drag"], config: [{ hit: "drag", action: "a" }] };
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: undefined }, 0.49, -0.49),
+    "drag",
+  );
+  assert.equal(
+    resolveZoneAt(hitAreas, dragData, { idleName: "normal", skin: undefined }, 0.51, 0),
+    null,
   );
 });

@@ -30,7 +30,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import readline from "node:readline/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import process from "node:process";
 
 import {
@@ -53,6 +53,33 @@ const LSL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 function die(msg) {
   console.error(`错误: ${msg}`);
   process.exit(1);
+}
+
+/** 双形态配对展开：catalog 同条目的基底与 altPaintings 互为配套，任一侧被点名即整组拉取
+ * （查看器形态开关要两侧产物都在，缺一侧切形态就得二次拉取）。大小写不敏感（bundle 名全小写）；
+ * 名字不在 catalog（changeskin 覆盖层等）原样保留。返回 { ids, paired }，paired 是展开提示行。 */
+export function expandDualFormIds(skinIds, catalog) {
+  const byPainting = new Map();
+  for (const e of catalog?.entries ?? []) {
+    for (const name of [e.painting, ...(e.altPaintings ?? [])])
+      byPainting.set(String(name).toLowerCase(), e);
+  }
+  const out = [];
+  const paired = [];
+  for (const id of skinIds) {
+    const entry = byPainting.get(String(id).toLowerCase());
+    const group =
+      entry && entry.altPaintings?.length
+        ? [entry.painting, ...entry.altPaintings]
+        : null;
+    if (!group) {
+      out.push(id);
+      continue;
+    }
+    paired.push(`${entry.painting} ↔ ${entry.altPaintings.join(", ")}`);
+    for (const name of group) if (!out.includes(name)) out.push(name);
+  }
+  return { ids: out, paired };
 }
 
 // adb 命令经 Connect 层执行；失败按 CLI 语义直接退出
@@ -261,12 +288,19 @@ async function main() {
         if (answer !== "y") die("已取消");
       }
     } else {
-      const missing = args.skinIds.filter(
-        (n) => !byName.has(n) && !spineNames.has(n),
-      );
+      // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对）
+      let catalog = null;
+      try {
+        catalog = JSON.parse(readFileSync(resolve(ROOT, "public/catalog.json"), "utf8"));
+      } catch {
+        console.warn("警告: catalog.json 读取失败，双形态不展开配对");
+      }
+      const { ids, paired } = expandDualFormIds(args.skinIds, catalog);
+      for (const line of paired) console.log(`双形态配对: ${line}（整组拉取）`);
+      const missing = ids.filter((n) => !byName.has(n) && !spineNames.has(n));
       if (missing.length)
         die(`远端不存在: [${missing.join(", ")}]（用 --list 查看可用皮肤 id）`);
-      targets = args.skinIds;
+      targets = ids;
     }
 
     let ok = 0,
@@ -348,4 +382,5 @@ async function main() {
   }
 }
 
-main();
+// CLI 入口守卫：被单测 import 时不执行 main（dev api.js 经子进程 spawn 不受影响）
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();

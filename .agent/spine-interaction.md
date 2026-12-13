@@ -24,17 +24,36 @@
 
 ## 拖拽配置 ship_drag_datas（spinepaintingconst.lua）
 
-- painting 名键控（46 条：42 个在册 ani 皮肤 + 4 个 `_asmr` 变体）。`drag_data.type`：`drag_type_normal`（拖拽）与 `drag_type_list`（点击按队列播 clickActionList）。
-- config_client 每项字段：门控 `hit`（hitArea 子物体名）/`skin`（当前 skeleton skin）/`idle`（当前待机名）/`favor`（好感度下限）/`click`（区分点击与拖拽）；动作 `action`（可数组随机）→ 结束后 `change_idle`（新待机）+ `skin_change`（切 skeleton skin，同值循环回 default）+ `action_cv`/`finish_cv`（CV，bank 名取 ShipWordHelper.RawGetCVKey，cue 名 `<事件>_<group_index>`）；辅项 `event`（转发 setEventTriggerCallback）、`fold`/`fold_chat`（折叠主界面面板）、`effect_hide`（动作期间隐特效件）、`alpha_data`（插槽 alpha 步进）、`clear_track`（SetEmptyAction 清轨）、`material`/`material_time`（spinematerials bundle 换材质定时还原）、`lit`/`lit_start`（拖动条分档联动）。
+- painting 名键控（56 条：43 个在册 ani 皮肤条目 + `_asmr` 变体等）。`drag_data.type`：`drag_type_normal`（拖拽）与 `drag_type_list`（点击按队列播 clickActionList）。
+- **查表键是游戏权威 painting 串**（`ship_skin_template.painting`，带原大小写如 `I404_2`/`zhuzi_2_DOA`/`yuekechengII_4`）；bundle 名与本地目录名被 Unity 全小写化。烘焙查表须大小写不敏感（表键无冲突，安全放宽）。
+- 顶级字段：`hit_area`（**拖拽分发白名单**）、`multiple_face`（表情层数字动作偏移，见下）、`action_enable`（按待机态 ignore 名单）、`replace_word`（待机名命中时替换台词显示，I404_2/laimuhao_2）、`change_in_hit`（换入后补播拖拽项，仅 `_asmr`）、`hx_idle`（HX 待机变体，查看器非和谐旁路）。
+- config_client 每项字段：门控 `hit`（hitArea 子物体名）/`skin`（当前 skeleton skin）/`idle`（当前待机名）/`favor`（好感度下限）/`click`（区分点击与拖拽）；动作 `action`（可数组随机）→ 结束后 `change_idle`（新待机）+ `skin_change`（切 skeleton skin，同值循环回 default）+ `action_cv`/`finish_cv`（CV，bank 名取 ShipWordHelper.RawGetCVKey，cue 名 `<事件>_<group_index>`）；辅项 `event`（转发 setEventTriggerCallback）、`fold`/`fold_chat`（折叠主界面面板）、`effect_hide`（动作期间隐特效件）、`alpha_data`（插槽 alpha 步进）、`clear_track`（SetEmptyAction 清轨）、`material`/`material_time`（spinematerials bundle 换材质定时还原）、`lit`/`lit_start`（拖动条分档联动）、`active`（触区可见性语义，见下）。
 - 匹配器 `matchDragFlag()` 按序取第一个命中项；`doDragAction()` 组装 action/change_idle/cv 随机取值。
 - 另有 `painting_lit_data`（qisheng_3 专属 lit UI 分档 `part_num = {0, 0.7, 1}`）、`ship_effect_action_able`（jianwu_3 login 动作隐特效）。
 
+### hit_area 白名单与触区可见性门控
+
+- **白名单**：拖拽分发只对 `hit_area` 名单内的 hitArea 子物体挂 EventTriggerListener（`getDragTouchAble()`）；名单缺省/空表 = 该皮肤无拖拽分发（触区走特殊触点/语音路径）。名单提到而预制体 hitArea 下无同名子物体的条目是游戏死条目（运行时打 `hit area <名> is not exist`，yunlong_2 的 touch_1/touch_2/detail 实测如此）。
+- **可见性门控（updateHitArea）**：无 `active` 字段的 hit 条目逐条 `SetActive(触区, idle匹配 && skin匹配)`，同 hit 名后写胜——**UGUI 隐掉的物体不接射线**，故重叠触区的命中优先级由可见性决定。`active = true` 的条目不参与门控（触区恒可见，全表只出现 true）；`matchDragFlag` 本身不看 active。`active` 只在 updateHitArea 出现一次，语义 = 触区可见性门控而非条目开关。
+- **重叠触区实例**：aluomangshi_2 的 skin_1/skin_2 触区完全重叠、按当前 skeleton skin 互补显示（点身体换装）；skin_1/skin_2 条目无 active（受门控），random 区条目 active=true 恒可见。
+- **初始化即门控**：init 的 `setIdleName()` 调 `updateHitArea()`，挂载后（idle=normal）触区即按条目算可见性，不等首次交互。
+
+### 死配置与机制全景（为什么有的 ani 皮肤有交互）
+
+- catalog 224 个 ani 条目中仅 43 个有 ship_drag_datas 配置，**其余 ~180 个游戏里本就无拖拽交互**（查看器不响应 = 对齐）。
+- 死配置实例：makesi 的 `config_client` 与 `hit_area` 均为空表（纯占位）；yunlong_2 的 touch_1/touch_2/detail 条目（名单提到、预制体无子物体）。
+- 三层交互源：① 拖拽交互（上述，43 皮肤）；② 特殊触点（hitArea 子物体名 "1"/"2"/"3" 等命中 AssistantInfo `PaintingTouchParts` → TouchHead/TouchBody/TouchSpecial 语音事件，配合表情层）；③ 表情层语音映射（ship_skin_expression，说话时 track 1 叠表情）。②③ 查看器未还原（一期范围外）。
+
+## multiple_face 定案（表情层数字动作偏移）
+
+`multiple_face = {name: [painting, paintingM...], data: [[idle名, offset]...]}`——只作用于**表情层**（语音触发的 track 1 数字动作），与拖拽无关。`getMultipFaceAction(action)`：动作名可解析为 ≥0 数字且当前待机名命中 data 某行时，返回 `数字 + offset`（如 ex 待机档 offset=5 → 表情 "1" 播 "6"）。`multipleFaceFlag` 按当前分区名（mainSpineAnim.name）是否在 name 名单开启。
+
 ## 输入装配（mainspinepainting.lua）
 
-- 命中不是网格射线：prefab 的 `hitArea/<名>` 子物体挂 EventTriggerListener；`getDragTouchAble()` 按 hit_area 名单路由。
-- PointUp 时位移 <200px 判点击、≥200px 判拖拽；未命中拖拽时落到 `specialClickDic`（AssistantInfo 特殊触点，矩形 bounds 判定，与 L2D 助触同体系）。
+- 命中不是网格射线：prefab 的 `hitArea/<名>` 子物体挂 EventTriggerListener；`getDragTouchAble()` 按 hit_area 白名单路由（白名单语义见上）。
+- PointUp 时位移 <200px 判点击、≥200px 判拖拽；拖拽分发的唯一入口 = 白名单触区回调 → `readyDragAction(hit名, isDrag)`（另受 inAction/_displayWord/dragShipFlag 门控）；未命中拖拽时落到 `specialClickDic`（AssistantInfo 特殊触点，矩形 bounds 判定，与 L2D 助触同体系）。
 - 表情层：`OnDisplayWorld()` 调 `ShipExpressionHelper.GetExpression(painting, word, intimacy, skinId)` → `SetAction(expr, 1)` 在 track 1 叠表情（说话时），结束 `SetEmptyAction(1)`。
-- 双形态 spine 侧转场：`PlayChangeSkinActionIn/Out()` 播 `change_in`/`change_out`，`change_in_hit` 是换入后补播的拖拽项（与 L2D 侧 changeskin 覆盖层对偶，见 changeskin.md）。
+- 双形态 spine 侧转场：`PlayChangeSkinActionIn/Out()` 播 `change_in`/`change_out`，`change_in_hit` 是换入后补播的拖拽项（**绕过 hit_area 白名单直达** `readyDragAction`；与 L2D 侧 changeskin 覆盖层对偶，见 changeskin.md）。
 
 ## 持久化（spinepaintingdrag.lua）
 
@@ -62,29 +81,40 @@
 
 ## 与查看器的差距（还原路线备忘）
 
-查看器已落地的部分：表情覆盖层**识别与默认选择**（src/spine/expressions.js `expressionOverlays()`——纯 attachment 时间轴动画、数字名升序，挂载层常挂首个，单测 test_spine_expressions.mjs）。其余交互全旁路（spineMount.js 不建 runtime/orch）。游戏语义若要还原：
+已还原：拖拽/点击主链（一期还原节）、表情覆盖层**识别与默认选择**（src/spine/expressions.js `expressionOverlays()`——纯 attachment 时间轴动画、数字名升序，挂载层常挂首个，单测 test_spine_expressions.mjs）、双形态 ani↔ani 开关。未还原（按价值排序）：
 
-1. 烘焙 ship_drag_datas → 每皮肤交互配置（等价 L2D interaction.json 路径，extract.js spine 分支可挂）。
-2. SpinePainting 状态机：inAction 门控 + idle 变体链 + drag_type_normal/list 播放器；事件协议（bgm_/effect_/drag_）用 pixi-spine trackEntry listener 对接。
-3. hitArea 命中：prefab 子物体矩形需从预制体 RectTransform 提取（cameraCoverRects 同思路，extract 期烘焙）。
-4. skeleton skin 切换：pixi-spine 原生 setSkin；skin_change/changeSkinLink 均可落。
-5. 表情映射：ship_skin_expression 表按语音类型选表情、经触发面板/动作事件在 track 1 切换（识别层已有，差映射）。
+1. 表情语音映射：ship_skin_expression 表按语音类型选表情、经触发面板/动作事件在 track 1 切换（识别层已有，差映射）；`multiple_face` 数字动作偏移属此层。
+2. 特殊触点语音事件：白名单外触区 → PaintingTouchParts（TouchHead/TouchBody/TouchSpecial）→ TriggerEvent 语音（查看器无音频链，落法可先接表情层）。
+3. CV/BGM 音频、material 换装、alpha_data、qisheng_3 lit 分档、replace_word、状态持久化。
+4. changeSkinLink 联动（L2D 拖拽状态贯通 spine 形态，见双形态联动节）。
 
-## 第一期还原（2026-12-13 落地）
+## 第一期还原（2026-12-13 落地；同日修复三缺陷）
 
 「拖拽/点击 → 动作 → 换待机/换骨架皮肤」主链已还原，以下为落点与 schema。
 
 ### 烘焙产物（spine.json 新增字段）
 
-- `dragData`（scripts/extract/spineDrag.js `bakeSpineDragData()`，源 = spinepaintingconst.lua 的 `ship_drag_datas`）：`{type: "normal"|"list", lockLayer, actionEnable?, config[]}`；config 条目 `hit/skin/click/idle/action/changeIdle/event/skinChange/actionCv/finishCv/fold/effectHide/clearTrack/active/isDefault/favor/lit...`，string|Array 原型保留（游戏 doDragAction 按源类型分流：同表成对随机 / idle 同位取动作 / 补账字符串直用与数组独立随机）。快照缺文件时字段缺省 = 全旁路。
-- `hitAreas`（spineBake.js `resolveHitAreaRects()`）：预制体 hitArea 容器下全部命名子触区矩形 `{[名]: {cx, cy, width, height}}`（UGUI 坐标）；单矩形 `hitArea` 保留取景用。
+- `dragData`（scripts/extract/spineDrag.js `bakeSpineDragData()`，源 = spinepaintingconst.lua 的 `ship_drag_datas`）：`{hitArea: [白名单], type: "normal"|"list", lockLayer, actionEnable?, config[]}`；查表**大小写不敏感**（游戏权威 painting 串带原大小写 vs bundle 名全小写，见拖拽配置节）。config 条目 `hit/skin/click/idle/action/changeIdle/event/skinChange/actionCv/finishCv/fold/effectHide/clearTrack/active/isDefault/favor/lit...`，string|Array 原型保留（游戏 doDragAction 按源类型分流：同表成对随机 / idle 同位取动作 / 补账字符串直用与数组独立随机）；`active` 仅源条目显式给出时透传（缺省 = 无 active = 触区受门控，补 true 会把门控语义整个翻掉）。快照缺文件时字段缺省 = 全旁路。
+- `hitAreas`（spineBake.js `resolveHitAreaRects()`）：预制体 hitArea 容器下全部命名子触区矩形 `{[名]: {cx, cy, width, height}}`（UGUI 坐标，只扫容器直接子节点——已逐棵探针验证与游戏 getDragTouchAble 枚举同口径）；单矩形 `hitArea` 保留取景用。
 - 起播语义：`startPart()` 恒循环（prefab startingLoop 全为 false，照抄会停格，见 traps.md）。
 
 ### 运行时
 
-- 状态机：src/spine/interaction.js `createSpineInteraction()`——`matchDragEntry`（hit/skin/idle/click 门控，favor 视为满足）/ `resolveDragAction` / `canPlayAction`（inAction、dragPass、login 仅 normal、action_enable）；pixi 副作用层做单播收尾链（skinChange → changeIdle → 表情复位）、list 型点击队列、spine 事件协议（drag_on/off 联动、bgm_/effect_ 留痕）。单测 test_spine_interaction.mjs（合成配置）。
-- 接线：spineMount.js 单骨架挂载尾段创建 `ctx.spineInteract`（分层预制体旁路 = 游戏复位语义），换挂与 ctx.runtime 同帧置 null；gestures.js onPointerUp spine 分支——指针 → 模型本地系 → hitAreas 矩形命中（与 spineFit.hitAreaFrame 同口径）→ tap/drag 分派。
+- 状态机：src/spine/interaction.js `createSpineInteraction()`——`matchDragEntry`（hit/skin/idle/click 门控，favor 视为满足，不看 active）/ `resolveDragAction` / `canPlayAction`（inAction、dragPass、login 仅 normal、action_enable）；`zoneVisible`（updateHitArea 可见性：无 active 的同 hit 条目后写胜，idle/skin 匹配决定显示）；`resolveZoneAt`（**白名单 ∩ 可见触区 ∩ 后序胜**三重过滤，Unity 射线口径）；pixi 副作用层做单播收尾链（skinChange → changeIdle → 表情复位）、list 型点击队列、spine 事件协议（drag_on/off 联动、bgm_/effect_ 留痕）。单测 test_spine_interaction.mjs + test_spine_drag.mjs（合成配置）。
+- 接线：spineMount.js 单骨架挂载尾段创建 `ctx.spineInteract`（分层预制体旁路 = 游戏复位语义），换挂与 ctx.runtime 同帧置 null；gestures.js onPointerUp spine 分支——指针 → 模型本地系 → resolveZoneAt → tap/drag 分派。
 - 一期不做：CV/BGM 音频、material 换装、alpha_data、multiple_face、changeSkinLink 联动、表情语音映射、状态持久化。
+
+### 2026-12-13 修复的三缺陷（深测前审计发现）
+
+1. **查表大小写敏感**：i404_2 + 7 个 DOA 皮肤（`I404_2`/`*_DOA` 权威串）dragData 静默丢失——烘焙查表放宽为大小写不敏感。
+2. **触区分发无门控**：`zoneAt` 旧实现"最后命中者赢、无穿透、无可见性"——aluomangshi_2 的重叠换肤触区（skin_1/skin_2 互补显示）点身体必落 skin_2 → 条目匹配失败 → 换肤必死。改为 resolveZoneAt 三重过滤（对齐 updateHitArea + UGUI 射线）。
+3. **白名单缺失**：烘焙产物未存 `hit_area` 名单，任意子触区都分发条目——yunlong_2 的 `"1"` 区会误播 touch_special（游戏走语音路径，条目死）。`dragData.hitArea` 白名单落产物并在 resolveZoneAt 过滤。
+
+注意：旧烘焙产物（active 全条目补 true、无 hitArea 字段）与新运行时不兼容——改语义后须对在用皮肤全部重跑 extract.js 重烘。
+
+### 拉取链配对
+
+双形态条目（catalog `altPaintings` 非空）任一侧被点名即整组拉取：UI 任务链 `pullPaintings()`（scripts/dev/api.js，拉全 + 逐条烘焙）；CLI `expandDualFormIds()`（scripts/pull_bundles.js，大小写不敏感、非 catalog 名字保留、catalog 缺失降级告警）。extract.js CLI 仍单皮肤粒度。单测 test_pull_pairs.mjs。
 
 ### 双形态（ani↔ani）
 
