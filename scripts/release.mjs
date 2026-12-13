@@ -82,6 +82,15 @@ fs.mkdirSync(outDir, { recursive: true });
 const target = path.join(outDir, `SIREN-v${version}.apk`);
 fs.rmSync(target, { force: true });
 fs.renameSync(built, target);
+
+// 6) 清理旧版本包：release/ 只保留本次产物（历史回溯走 git tag apk-v*，不留 APK 文件）
+for (const name of fs.readdirSync(outDir)) {
+  if (/^SIREN-v\d+\.\d+\.\d+\.apk$/.test(name) && name !== path.basename(target)) {
+    fs.rmSync(path.join(outDir, name), { force: true });
+    console.log(`[release] 清理旧包: ${name}`);
+  }
+}
+
 const mb = (fs.statSync(target).size / 1024 / 1024).toFixed(1);
 console.log(
   `[release] 完成: release/SIREN-v${version}.apk（versionCode ${versionCode}，debug 包，${mb}MB）\n` +
