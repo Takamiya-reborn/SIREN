@@ -21,7 +21,11 @@ import {
 import { animatorRouting, animatorFades } from "./animator.js";
 import { moc3ParamTables } from "./moc3.js";
 import { injectPhysicsNormalization } from "./physics.js";
-import { bakeL2dFromSources, readTemplateByPainting } from "./lua.js";
+import {
+  bakeL2dFromSources,
+  bakeProfileFromSources,
+  readTemplateByPainting,
+} from "./lua.js";
 import {
   isAstcFormat,
   decodeAstcRgba,
@@ -96,7 +100,7 @@ function spineDisplayName(templateText, modelId) {
  *   mainBundleBytes   主 bundle 字节（精确大小 Uint8Array）
  *   resBundleBytes    spine 皮肤的 <id>_res 字节；无则按 changeskin 判定分支或抛缺资源对
  *   textureMode       "png"（默认，CLI，ASTC 解码成 PNG）| "astc"（移动端，原始块直通）
- *   lua               { shipL2d, shipSkinTemplate, mainuiShift, spineDragConst } 文本；null 跳过 l2d.json（基础模型不受影响）
+ *   lua               { shipL2d, shipSkinTemplate, mainuiShift, spineDragConst, characterVoice, skinWords, skinWordsExtra } 文本；null 跳过 l2d.json/profile.json（基础模型不受影响）
  *   skinRef           l2d.json 烘焙的皮肤引用（id 或 painting 名，缺省用 id）
  *   includeInventory  是否产出 <id>.inventory.json（逆向参考，移动端传 false）
  *   bundlePath        inventory.json 的 bundle 标注（来源路径记录，CLI 传相对路径）
@@ -130,8 +134,14 @@ export async function extractSkin(opts) {
   if (isSpineBundle(bundle)) {
     // changeskin 换装转场 prefab（ship_skin_template 的 change_skin.action 指名，如 jianwu3c）：
     // 骨架/图集/贴图全部内嵌主 bundle，无 _res 依赖对。烘到全局共享目录 changeskin/<action>/
+    // 主包自包含判定：内嵌 .skel TextAsset = 骨架/图集/贴图全部并入主包（changeskin
+    // 转场与 9.8 重导出后的 spine 皮肤同为此结构）。此时主包是骨架权威——本地残留的
+    // 旧结构 _res（设备索引已无此文件）不得再喂进解析链，否则旧格式毒化烘焙。
+    const embeddedSkel = bundle
+      .byClass("TextAsset")
+      .some((t) => t.name.endsWith(".skel"));
     if (!resBundleBytes) {
-      if (!bundle.byClass("TextAsset").some((t) => t.name.endsWith(".skel"))) {
+      if (!embeddedSkel) {
         throw new Error(`缺少 ${id}_res（spine 骨架资源对）`);
       }
       const dir = `changeskin/${id}`;
@@ -145,6 +155,27 @@ export async function extractSkin(opts) {
         `换装转场烘焙完成: ${id}（${meta.variants.length} 个骨架变体）-> ${dir}`,
       );
       return { type: "changeskin", dir, meta };
+    }
+    if (embeddedSkel) {
+      // spine 皮肤新结构（9.8）：主包自包含，本地残留 _res 忽略（拉取链已按设备索引清理）
+      const dir = `${charName(id)}/${id}`;
+      const meta = await bakeSpine(
+        id,
+        bundle,
+        bundle,
+        spineDisplayName(lua?.shipSkinTemplate, id),
+        {
+          sink: (rel, bytes) => sink(dir, rel, bytes),
+          emitImage,
+          onProgress,
+          dragConst: lua?.spineDragConst ?? null,
+        },
+      );
+      onProgress(100, "完成");
+      info(
+        `spine 皮肤烘焙完成: ${meta.name}（${meta.variants.length} 个骨架变体）-> ${dir}`,
+      );
+      return { type: "spine", dir, meta };
     }
     const dir = `${charName(id)}/${id}`;
     const resBundle = await loadBundleFromBytes(resBundleBytes);
@@ -489,6 +520,22 @@ export async function extractSkin(opts) {
       );
     } catch (e) {
       warn(`l2d.json 烘焙失败，基础模型已完成: ${e.message}`);
+    }
+
+    // --- profile.json（档案页词条按钮；character_voice/ship_skin_words 快照缺失时跳过）
+    if (lua.characterVoice && lua.skinWords) {
+      try {
+        const profileProduct = bakeProfileFromSources(lua, skinRef, {
+          info,
+          warn,
+        });
+        emit(`${id}.profile.json`, jsonBytes(profileProduct, null, 2));
+        info(
+          `  profile: ${dir}/${id}.profile.json（${profileProduct.entries.length} 词条按钮）`,
+        );
+      } catch (e) {
+        warn(`profile.json 烘焙失败，已跳过: ${e.message}`);
+      }
     }
   }
   onProgress(100, "完成");

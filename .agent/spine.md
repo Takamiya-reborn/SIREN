@@ -4,11 +4,17 @@
 
 **2026-12-10 起（CN 9.8 客户端大更新）全链切 spine 4.3**：设备侧全部 ani bundle（含老皮肤）重导出为 spine 4.3.23；提取链 4.3 → 4.1 JSON，运行时 @pixi-spine/all-4.1。旧 3.8 链（spineSkel.js / all-3.8 / test_spine_skel.mjs）已整体删除；models/ 里的 3.8 时代存量产物不再可加载，需要时用新客户端 bundle 重提取。
 
+**9.8 重导出后 bundle 双结构并存**（实测 aluomangshi_2 / jianwu_3）：
+
+- 新结构：骨架/图集/贴图**内嵌主包**（`<painting>.skel/.atlas` + Texture2D 全在主 bundle，与 changeskin 转场 bundle 同构），设备索引不再有 `<painting>_res` 条目；旧结构：主包仍是 UI 预制体壳 + 伴生 `_res`。
+- 判据与分流（api.js spine 分支 `embeddedSkel`）：主包 TextAsset 内嵌 `.skel` = 自包含铁证，bakeSpine 以主包同时充当骨架源；无内嵌 `.skel` 且 `_res` 缺失才报「缺资源对」。本地残留旧 `_res`（设备索引已无条目）不得喂进解析链——9.8 前拉取的旧包会以 3.8 格式毒化 parseSkel。
+- 残留清理：pull_bundles.js 派 `_res` 拉取 job 前对账设备索引，索引无条目而本地存在即删除并告警；dev 侧 bundlesReady 同判据把「主包新 + `_res` 残留」判为不就绪（走拉取链清理）。大版本更新批量失效场景用 scripts/clear.js 一把清（见 extract.md）。
+
 ## 资源对与判据
 
-- 设备侧类别目录 `files/AssetBundles/spinepainting/`：主 bundle `spinepainting/<painting>` 只含 SkeletonGraphic UI 预制体（几 KB 壳），骨架/图集/贴图在伴生 `<painting>_res` bundle（SkeletonDataAsset / SpineAtlasAsset / .skel / .atlas / Texture2D）。
+- 设备侧类别目录 `files/AssetBundles/spinepainting/`：旧结构主 bundle `spinepainting/<painting>` 只含 SkeletonGraphic UI 预制体（几 KB 壳），骨架/图集/贴图在伴生 `<painting>_res` bundle（SkeletonDataAsset / SpineAtlasAsset / .skel / .atlas / Texture2D）；9.8 重导出后新结构见上节。
 - 判据：主 bundle 的 MonoScript 表含 `SkeletonGraphic` 即 spine 皮肤（spineBake.js `isSpineBundle()`）。
-- 拉取：pull_bundles.js `readSpineIndex()` 解析 hashes.csv（全类别总索引）的 spinepainting/ 条目，按名拉取连带 `_res`；`syncIndex()` 已前移到拉取之前，首个 ani 皮肤拉取前需先跑过一次 `--index`。changeskin/ 类别（换装转场覆盖层）不在 pull_bundles 支持内，用 adb 直拉到 `.tmp/bundles/`。
+- 拉取：pull_bundles.js `readSpineIndex()` 解析 hashes.csv（全类别总索引）的 spinepainting/ 条目，按名拉取连带 `_res`（仅设备索引有该条目时派 job，索引无条目按残留清理，见上节）；`syncIndex()` 已前移到拉取之前，首个 ani 皮肤拉取前需先跑过一次 `--index`。changeskin/ 类别（换装转场覆盖层）不在 pull_bundles 支持内，用 adb 直拉到 `.tmp/bundles/`。
 
 ## .skel 二进制语法（spineSkel.js `parseSkel()`）
 

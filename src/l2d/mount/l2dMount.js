@@ -111,6 +111,15 @@ export async function mountL2dModel(ctx, url) {
     return;
   }
   ctx.runtime = new InteractionRuntime(model, interaction);
+  // 档案页词条按钮清单（<id>.profile.json，extract.js 从 character_voice/ship_skin_words
+  // 烘焙的游戏档案页滤网产物）：状态触发面板的主清单来源；缺失（旧产物/快照没拉全）时
+  // 面板回退动作组清单
+  const profile = await fetchJson(metaSibling(url, "profile.json"));
+  if (stale()) {
+    model.destroy();
+    return;
+  }
+  ctx.profile = profile?.entries ?? null;
   // 誓约戒指覆盖层：afterMotionUpdate 逐帧写开关值（见 l2d/fx/ring.js）
   ctx.oathRing?.attach(model);
   // 动作边界预热：节点跟随每支动作实际驱动的状态/摆位参数（表外回零边补账）
@@ -250,7 +259,11 @@ export async function mountL2dModel(ctx, url) {
   // （model.on('hit') 仅作后备：常规路径在 onPointerUp 里用 meshHitTest 精确命中后直呼 handleHitAreas，绕开 model.tap 内部的包围盒 hitTest）
   model.on("hit", ctx.actions.handleHitAreas);
 
-  // 上报动作组清单，供状态触发面板展示
-  ctx.emit("motions", Object.keys(model.internalModel.settings?.motions ?? {}));
+  // 上报动作组清单与档案页词条，供状态触发面板展示（词条存在时面板以词条为准）
+  ctx.emit(
+    "motions",
+    Object.keys(model.internalModel.settings?.motions ?? {}),
+    ctx.profile,
+  );
   ctx.hintsCtl.rebuild(model);
 }

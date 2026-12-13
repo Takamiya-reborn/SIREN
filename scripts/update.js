@@ -7,7 +7,7 @@
 //     --proxy [http://proxy:port] 传给 pull_lua.js（缺省时自动探测本机常见代理端口，均不通则直连）
 //
 // 步骤:
-//     1. pull_lua.js --force        重拉 CN Lua 快照（模板/代换表/阵营表，走 GitHub）
+//     1. pull_lua.js --force        重拉 CN Lua 快照（模板/代换表/阵营表/档案页词条表，走 GitHub）
 //     2. pull_bundles.js --index    从设备刷新 hashes-live2d.csv / version-live2d.txt（需 adb 设备在线）
 //     3. gen_catalog.js             重排 public/catalog.json
 //     4. 与旧目录 diff，打印版本变化与新增/移除的皮肤

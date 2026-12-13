@@ -1,6 +1,6 @@
 # Live2D 提取、解析与还原
 
-本文说明资源从手机端进入本项目后，如何被提取、解析、转换，并最终还原为浏览器可加载的 Cubism 模型和交互。游戏皮肤存在 Cubism 4 与 Cubism 5 两代 SDK，moc3 版本字节分别为 4 和 5，提取流程对两者通用。游戏端目录、厂商技术与文件职责见 [azurlane.md](azurlane.md)。
+本文说明资源从手机端进入本项目后，如何被提取、解析、转换，并最终还原为浏览器可加载的 Cubism 模型和交互。游戏皮肤存在 Cubism 3/4/5 多代 SDK，moc3 版本字节为 1/2/4/5（参数表节偏移布局同构，defaults.json 全版本可提取），提取流程通用。游戏端目录、厂商技术与文件职责见 [azurlane.md](azurlane.md)。
 
 ## 1. 获取输入文件
 
@@ -12,7 +12,7 @@
 node scripts/pull_bundles.js <skin_id> --host [host:port]
 ```
 
-脚本从设备的 `files/AssetBundles/live2d/` 获取 bundle，索引和临时文件放在 `.tmp/`，bundle 默认落在 `.tmp/bundles/`。也可以手动提供 bundle 路径给提取脚本。ani 动态皮肤在 `files/AssetBundles/spinepainting/` 类别下，按名拉取会连带 `<painting>_res` 骨架资源对（解析 spine 目录与远端大小依赖全类别总索引 `hashes.csv`，同步索引在拉取之前执行；首次拉 ani 皮肤前需先跑过一次 `--index`）。
+脚本从设备的 `files/AssetBundles/live2d/` 获取 bundle，索引和临时文件放在 `.tmp/`，bundle 默认落在 `.tmp/bundles/`。也可以手动提供 bundle 路径给提取脚本。ani 动态皮肤在 `files/AssetBundles/spinepainting/` 类别下，按名拉取连带 `<painting>_res` 骨架资源对（仅设备索引有该条目时派拉取；索引无条目而本地存在旧残留时自动删除，见 3.4 节；解析 spine 目录与远端大小依赖全类别总索引 `hashes.csv`，同步索引在拉取之前执行，首次拉 ani 皮肤前需先跑过一次 `--index`）。游戏大版本更新后本地缓存整体过期，先 `npm run clear` 清空再重拉。
 
 ### 1.2 获取 Lua 配置
 
@@ -23,7 +23,7 @@ node scripts/pull_lua.js                   # 默认 CN
 node scripts/pull_lua.js --server JP
 ```
 
-快照固定放在 `.tmp/lua/<服务器>/`。没有 Lua 快照时仍能提取模型和基础点击/视线拖拽，但不会生成完整的 `l2d.json`，查看器会旁路参数机层。
+快照固定放在 `.tmp/lua/<服务器>/`。没有 Lua 快照时仍能提取模型和基础点击/视线拖拽，但不会生成完整的 `l2d.json`，查看器会旁路参数机层；档案页词条表（`character_voice` / `ship_skin_words` / `ship_skin_words_extra`）同样随清单拉取，缺失时只跳过 `profile.json`，不影响其余产物。
 
 ### 1.3 可选的 C# 语义参考
 
@@ -57,12 +57,12 @@ node scripts/extract.js <bundle_path> <out_dir>
 
 ### 3.1 模型和物理
 
-- 从 `CubismMoc._bytes` 取出 moc3，校验 `MOC3` 魔数后原样写出，两代版本（v4/v5）不做转换；
+- 从 `CubismMoc._bytes` 取出 moc3，校验 `MOC3` 魔数后原样写出，全部存量版本（v1/2/4/5）不做转换；
 - 读取 Cubism 参数、部件、drawable、纹理和命中区域，建立 model3 的参数和 HitAreas 引用；
 - 将 ASTC Texture2D 解码为 PNG；
 - 将 physics3 TextAsset 的 JSON 原文写出；
 - 从 `Live2dChar` 过滤游戏内部字段，生成查看器使用的 `char.json`；
-- 从 moc3 的参数表读取 min、max、default，生成 `defaults.json`。
+- 从 moc3 的参数表读取 min、max、default，生成 `defaults.json`（版本字节 1/2/4/5 的节偏移布局同构，全版本可读；版本 3 无样本未验证）。
 
 ### 3.2 动画曲线
 
@@ -84,14 +84,16 @@ Unity AnimationClip 的绑定使用 CRC32 哈希，脚本会枚举 Transform 路
 
 随后脚本读取 `.tmp/lua/` 中与皮肤匹配的 `ship_l2d` 条目，将分区、参数、拖拽范围、触发器、联动和 idle 映射原样整理到 `l2d.json`。这样 bundle 内的模型数据与 bundle 外的游戏控制配置就能在同一个模型目录中配套使用。
 
+档案页词条按钮则从全局词条表 `character_voice` 出发，按该皮肤的台词数据（`ship_skin_words` / `ship_skin_words_extra`）筛选出按钮清单写入 `profile.json`：词条排序沿游戏 `profile_index`，主界面词条按台词段数截断，好感度解锁的追加段与差分词分别生成 `主界面NEx` 与差分 Ex 按钮。滤网规则与游戏的对应关系见 §5。
+
 AnyState 转移自带过渡时长（`m_TransitionDuration`，`m_HasFixedDuration=True` 时为绝对秒），这是游戏内各动作过渡快慢不一的出处。提取脚本按 clip 名把它整理为 `fades.json`（实测分布：系统/触摸老条目 0.5s，新条目与 `_ex` 变体 0.25s，`login`/`home`/`change_in`/`change_out` 0s 硬切），播放端逐动作设置交叉渐变时长。
 
 ### 3.4 Ani（spine）皮肤
 
-ani 动态皮肤使用 spine 骨架动画而非 Cubism。资源成对出现：主 bundle `spinepainting/<painting>` 只含 SkeletonGraphic UI 预制体，骨架数据在伴生 `<painting>_res` bundle 中（SkeletonDataAsset、SpineAtlasAsset、.skel 二进制、.atlas 文本与 ASTC 贴图）。
+ani 动态皮肤使用 spine 骨架动画而非 Cubism。资源两种结构并存（CN 9.8 重导出起）：旧结构主 bundle `spinepainting/<painting>` 只含 SkeletonGraphic UI 预制体，骨架数据在伴生 `<painting>_res` bundle 中（SkeletonDataAsset、SpineAtlasAsset、.skel 二进制、.atlas 文本与 ASTC 贴图）；新结构骨架/图集/贴图**内嵌主 bundle**（与 changeskin 转场同构），设备索引不再有 `_res` 条目。本地残留旧结构 `_res`（9.8 前拉取）会以旧格式毒化解析——拉取链按设备索引自动清理，提取按主包内嵌 `.skel` 判自包含并忽略残留。
 
 - `.skel` 是 spine 4.3 系二进制（CN 9.8 客户端起全量 4.3.23，含老皮肤重导出），语法以官方 spine 4.3 运行时 SkeletonBinary 为准（实测无游戏魔改）；`spineSkel.js` 的 `parseSkel()` 解析、`toSpine41Json()` 转换为官方 spine 4.1 JSON 方言，由 @pixi-spine/runtime-4.1 加载。解析完强制校验读满全部字节，语法分歧宁可爆错不静默；
-- `spineBake.js` 的 `bakeSpine()` 消费主 bundle 与 `_res` 两个 bundle：变体表取 res 内全部 SkeletonDataAsset；分层预制体（根 GameObject 子层级按序挂多个 SkeletonGraphic，共享坐标系）落 `parts` 有序分区表，单骨架走默认变体；
+- `spineBake.js` 的 `bakeSpine()` 消费主 bundle 与骨架源两个 bundle：变体表取骨架源内全部 SkeletonDataAsset；分层预制体（根 GameObject 子层级按序挂多个 SkeletonGraphic，共享坐标系）落 `parts` 有序分区表，单骨架走默认变体。骨架源按主包自包含判定分流：主包内嵌 `.skel` TextAsset 用主包自身，否则读 `_res` 伴生包；
 - 贴图统一翻转口径为标准 top-down PNG（`decodeAstcTexture()` flip 默认 true），pixi-spine 无 spine-unity 的内部 UV 转换；
 - 贴图 alpha 语义：4.x 导出为直通 alpha（半透明像素 RGB > A 逐像素实测），而 4.x 编辑器会按导出设置把 `pma: true` 写进 `.atlas`（spine-unity 的真实 PMA 开关在材质 shader 上不读该行，属假声明）——pixi-spine 却信该行，落盘时剥离 `pma:` 行按直通加载（与 3.8 时代相反：当时是真预乘需注入）；atlas 文本为 4.x 格式（区域键 `bounds:x,y,w,h` + `rotate:90`），pixi-spine 的 AtlasReader 两代键都认；
 - .skel/.atlas 的 TextAsset 必须经 `info.object.data` 取原始字节——typetree 的 m_Script 经 UTF-8 解码已毁二进制段。
@@ -102,7 +104,7 @@ ani 皮肤产物与 L2D 皮肤同目录约定（见第 4 节）。
 
 部分皮肤存在双形态（L2D 与 ani 两个 bundle 并存），形态切换动画来自独立的 `changeskin/` bundle 类别：`ship_skin_template.change_skin` 配置指名转场 prefab（`action`），`index` 与转场骨架内动画名 `change_N` 同源、区分切换方向。此类 prefab 与 spinepainting 结构不同——骨架 `.skel`/`.atlas` 与贴图**内嵌主 bundle**，无 `_res` 依赖对。
 
-- 识别判据：isSpineBundle 命中且缺 `_res` 伴生、且主 bundle 内含 `.skel` TextAsset → 走 changeskin 分支（scripts/extract.js）；
+- 识别判据：isSpineBundle 命中且缺 `_res` 伴生、且主 bundle 内含 `.skel` TextAsset → 走 changeskin 分支（scripts/extract.js）。注意 9.8 起 spinepainting 皮肤主包同样可能内嵌 `.skel`（自包含新结构），此时带 `_res` 伴生则走皮肤分支且以主包为骨架源，仅缺 `_res` 的 changeskin 归转场目录；
 - 产物烘到 `models/changeskin/<action>/`（跨皮肤共享的顶级目录，dev 侧栏排除），元数据与皮肤 spine.json 同构，另含 `covers`；
 - `covers`（spineBake.js `cameraCoverRects()`）：转场骨架的镜头骨（如 jianwu3c 的 jingtou）被动画推拉，主画面四边形经镜头链全程变换的**时间交集矩形**按动画名归档（挂载本地 px，y-down）——查看器以 contain 语义贴合该矩形并附加 10% 安全余量，保证整段动画主画面恒覆盖视口（房间贴图边缘为羽化笔触，精确贴合会透底）；
 - 游戏端控制层为事件驱动：骨架事件 `action` = 换挂时机、`finish` = 换入动画时机（change_in 缺失回落 login）、finish 后延迟收覆盖层。查看器按此还原，但该链路整体处于探查阶段，实机对照与行为学挖掘未完成（详见仓库 `.agent/changeskin.md`，未定案）。
@@ -117,6 +119,7 @@ ani 皮肤产物与 L2D 皮肤同目录约定（见第 4 节）。
 ├── <id>.char.json         # Live2dChar 基础交互参数
 ├── <id>.interaction.json  # Animator 路由、事件和参数状态
 ├── <id>.l2d.json          # ship_l2d 参数机与联动配置
+├── <id>.profile.json      # 档案页词条按钮清单（character_voice 滤网产物）
 ├── <id>.fades.json        # Animator 转场时长表（逐 clip 交叉渐变秒数）
 ├── <id>.defaults.json     # 参数默认值、最小值和最大值
 ├── <id>.inventory.json    # bundle 全量解析参考
@@ -161,6 +164,7 @@ ani（spine）皮肤的产物布局：
 | `ship_l2d` 参数机              | 参数拖拽、档位吸附、回弹和触发器         |
 | `listener_data`                | 机器间参数联动与 idle 换挡               |
 | `effect` AnimationClip         | 常驻氛围参数叠加                         |
+| `character_voice` 词条 × 台词数据 | 状态触发面板词条按钮（profile.json：游戏档案页同款滤网，主界面词数截断、好感度追加段与差分 Ex 按钮；解锁类门控全部放开，仅 `-1` 词条保留隐藏；Ex 动作缺失回落基础动作） |
 | SkeletonDataAsset / .skel / .atlas | ani 皮肤骨架动画（spine 4.3 → 4.1 JSON，pixi-spine all-4.1 加载；initialSkin 语义回落 skins[1]，变体切换重挂） |
 | `change_skin` 配置 + changeskin 转场骨架 | 双形态形态开关的全屏转场覆盖层（骨架事件 `action`/`finish` 驱动换挂与换入；探查阶段，见 3.5 节） |
 

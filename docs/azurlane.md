@@ -28,7 +28,7 @@
 ```text
 files/
 ├── AssetBundles/live2d/       # 每套 L2D 皮肤一个 UnityFS bundle
-├── AssetBundles/spinepainting/ # ani 动态皮肤：主 bundle + <painting>_res 骨架资源对
+├── AssetBundles/spinepainting/ # ani 动态皮肤：主 bundle（9.8 重导出起骨架内嵌主包，旧结构另有 <painting>_res 骨架资源对）
 ├── AssetBundles/changeskin/   # 双形态换装转场专用 prefab（见下文）
 ├── hashes.csv                 # 全类别 bundle 索引和哈希
 ├── hashes-live2d.csv          # live2d 类别索引和哈希
@@ -38,9 +38,9 @@ files/
 
 皮肤标识通常是 `<舰娘拼音>_<皮肤序号>`。索引中另存在 `_hx` 后缀的 bundle，是 CN 审核用的和谐变体（客户端在和谐模式下经 HXSet 自动改拉），本仓库不收录：拉取器与皮肤目录均默认跳过，一律使用非和谐版本。`hashes-live2d.csv` 只负责定位和校验，模型、Animator、AnimationClip、纹理和自定义 MonoBehaviour 都位于对应 bundle。
 
-ani 类动态皮肤不是 Cubism 而是 spine 骨架动画（spine 4.3，CN 9.8 客户端起；浏览器端经官方 4.1 JSON 方言由 pixi-spine all-4.1 加载）：`spinepainting/<painting>` 主 bundle 只含 SkeletonGraphic UI 预制体，骨架与贴图在伴生 `<painting>_res` bundle（SkeletonDataAsset、SpineAtlasAsset、.skel、.atlas、Texture2D）。预制体有两种组装：单 SkeletonGraphic，或根 GameObject 子层级按序挂多个 SkeletonGraphic 共享坐标系（分层合成，如人物多层分别出骨）。皮肤语义同 spine-unity 的 initialSkinName——空串不设皮肤，人物部件普遍存放在非 default 的命名皮肤里（如常规/誓约两套着装）。贴图 alpha 语义经逐像素实测为直通 alpha（4.x 导出；atlas 文本里的 pma 行是编辑器假声明，见 unpack.md 3.4 节的剥离处理）。这类皮肤无 Animator 交互层，纯观看；提取与浏览器还原见 [unpack.md](unpack.md) 3.4 节。
+ani 类动态皮肤不是 Cubism 而是 spine 骨架动画（spine 4.3，CN 9.8 客户端起；浏览器端经官方 4.1 JSON 方言由 pixi-spine all-4.1 加载）：`spinepainting/<painting>` 资源两种结构并存——9.8 重导出后主 bundle 自包含（`.skel`/`.atlas` 与贴图内嵌主包），旧结构主 bundle 只含 SkeletonGraphic UI 预制体、骨架与贴图在伴生 `<painting>_res` bundle（SkeletonDataAsset、SpineAtlasAsset、.skel、.atlas、Texture2D）。预制体有两种组装：单 SkeletonGraphic，或根 GameObject 子层级按序挂多个 SkeletonGraphic 共享坐标系（分层合成，如人物多层分别出骨）。皮肤语义同 spine-unity 的 initialSkinName——空串不设皮肤，人物部件普遍存放在非 default 的命名皮肤里（如常规/誓约两套着装）。贴图 alpha 语义经逐像素实测为直通 alpha（4.x 导出；atlas 文本里的 pma 行是编辑器假声明，见 unpack.md 3.4 节的剥离处理）。这类皮肤无 Animator 交互层，纯观看；提取与浏览器还原见 [unpack.md](unpack.md) 3.4 节。
 
-部分皮肤存在双形态：同一显示名下 L2D 与 ani 两个 bundle 并存（游戏数据里是两条独立模板，如 jianwu_2/jianwu_3），玩家可在两种形态间切换。切换动画由 `ship_skin_template.change_skin = {group, action, next, state, index, ...}` 数据驱动：`action` 指名 `changeskin/` 类别下的专用转场 prefab（内嵌 spine 骨架 `.skel`/`.atlas` 与贴图，无 `_res` 依赖对，与 spinepainting 的主/伴生结构不同），`index` 与转场骨架内的动画名 `change_N` 同源，区分切换方向。游戏端控制层（ChangeSkinMgr）按骨架事件驱动换挂与换入动画的时机；该系统的查看器还原处于探查阶段，实现细节与已知限制见仓库 `.agent/changeskin.md`（未定案）。此类 bundle 同样不在 pull_bundles.js 按名拉取范围内，需按 bundle 名手动 adb pull。
+部分皮肤存在双形态：同一显示名下 L2D 与 ani 两个 bundle 并存（游戏数据里是两条独立模板，如 jianwu_2/jianwu_3），玩家可在两种形态间切换。切换动画由 `ship_skin_template.change_skin = {group, action, next, state, index, ...}` 数据驱动：`action` 指名 `changeskin/` 类别下的专用转场 prefab（内嵌 spine 骨架 `.skel`/`.atlas` 与贴图的自包含结构，9.8 起 spinepainting 皮肤主包亦为此结构，以设备索引有无 `_res` 条目区分），`index` 与转场骨架内的动画名 `change_N` 同源，区分切换方向。游戏端控制层（ChangeSkinMgr）按骨架事件驱动换挂与换入动画的时机；该系统的查看器还原处于探查阶段，实现细节与已知限制见仓库 `.agent/changeskin.md`（未定案）。此类 bundle 同样不在 pull_bundles.js 按名拉取范围内，需按 bundle 名手动 adb pull。
 
 一个皮肤在逻辑上由三组数据组成：
 
@@ -50,7 +50,7 @@ ani 类动态皮肤不是 Cubism 而是 spine 骨架动画（spine 4.3，CN 9.8 
 
 ## 2. Unity 与 Cubism 对象
 
-游戏使用 Unity 和 Cubism SDK for Unity，且两代 SDK 并存：旧皮肤由 Cubism 4 SDK 序列化，新皮肤由 Cubism 5 SDK 序列化。两代的 Unity 对象名和字段完全一致，下表对两者通用；差异在 moc3 二进制的版本字节（4 或 5），提取时原样保留，不做转换。Unity prefab 中没有 Web 端的 `.model3.json`，而是直接序列化 Cubism 运行时对象：
+游戏使用 Unity 和 Cubism SDK for Unity，且多代 SDK 并存：存量最老的皮肤由 Cubism 3 SDK 序列化（moc3 版本字节 1/2），较老皮肤由 Cubism 4 SDK 序列化（版本字节 4），新皮肤由 Cubism 5 SDK 序列化（版本字节 5）。各代的 Unity 对象名和字段完全一致，下表通用；差异在 moc3 二进制的版本字节，提取时原样保留，不做转换（参数 min/max/defaults 三表的节偏移布局 1/2/4/5 同构，defaults.json 全版本可提取）。Unity prefab 中没有 Web 端的 `.model3.json`，而是直接序列化 Cubism 运行时对象：
 
 | Unity/Cubism 对象         | 运行时职责                                        |
 | ------------------------- | ------------------------------------------------- |
@@ -352,7 +352,7 @@ idle 是循环动作，起播时立即把自己的状态和摆位末值落到账
 ```text
 <skin>/
 ├── <id>.model3.json       # Cubism 模型入口、参数、部件、drawable、HitAreas
-├── <id>.moc3              # Cubism 模型二进制，v4 或 v5
+├── <id>.moc3              # Cubism 模型二进制，版本字节 1/2/4/5（Cubism 3~5 均有存量）
 ├── <id>.physics3.json     # 物理输入、输出和重力配置
 ├── <id>.char.json         # Live2dChar 的视线、阻尼和基础开关
 ├── <id>.interaction.json  # 动作 state/carry、事件和状态节点数据

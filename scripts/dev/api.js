@@ -56,6 +56,37 @@ export function isAniPainting(catalog, painting) {
   return entry ? entry.painting !== painting || entry.l2d === false : false;
 }
 
+/** 待烘焙清单的 bundle 是否全部就绪（可跳过设备直接烘焙）。除存在性外还要与索引的
+ * 远端大小一致——判据与 pull_bundles 的"大小一致即跳过"同源，否则设备侧重导过
+ * （如 9.8 全量重导出）时本地旧包会以"在盘"名义混过烘焙（实测 aluomangshi_2 混版本，
+ * parseSkel 头部即炸）。索引查不到远端大小时保守视为不就绪。
+ * ani 特殊：9.8 重导出后骨架并入主包（单主包结构），_res 是旧结构依赖对——本地 _res
+ * 必须与设备索引对账，索引无此条目而本地存在 = 设备侧已删除的过期残留（会毒化烘焙，
+ * extract 优先读 _res），判不就绪交给拉取链清理。bundlesDir / remoteSizeOf 可注入（单测）。 */
+export function bundlesReady(
+  catalog,
+  paintings,
+  bundlesDir = BUNDLES_DIR,
+  remoteSizeOf = bundleRemoteSize,
+) {
+  return paintings.every((painting) => {
+    const local = join(bundlesDir, painting);
+    const remoteMain = remoteSizeOf(painting, false);
+    if (
+      remoteMain == null ||
+      !existsSync(local) ||
+      statSync(local).size !== remoteMain
+    )
+      return false;
+    if (!isAniPainting(catalog, painting)) return true;
+    const remoteRes = remoteSizeOf(painting, true);
+    const localRes = join(bundlesDir, `${painting}_res`);
+    if (remoteRes != null)
+      return existsSync(localRes) && statSync(localRes).size === remoteRes;
+    return !existsSync(localRes);
+  });
+}
+
 function readCatalog() {
   return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
 }
@@ -170,14 +201,19 @@ function startJob(paintings, catalog, serial = null) {
     if (job.log.length > LOG_LIMIT)
       job.log.splice(0, job.log.length - LOG_LIMIT);
   };
+  // bundle 全部在盘时无需设备：跳过 pull 阶段直接烘焙（pull_bundles 无设备会 die，
+  // 不能靠它内部的"已存在跳过"兜底）
+  const ready = bundlesReady(catalog, paintings);
   job = {
     paintings,
-    phase: "pull",
+    phase: ready ? "extract" : "pull",
     status: "running",
     log: [],
     error: null,
     startedAt: Date.now(),
-    progress: { percent: 2, label: "准备拉取" },
+    progress: ready
+      ? { percent: 40, label: "解包烘焙" }
+      : { percent: 2, label: "准备拉取" },
   };
   // pull 阶段进度：按本地 bundle 文件增长对比索引里的远端大小轮询（多 painting 求和）；
   // 任一大小查不到则不定态。Ani 皮肤盯 _res 依赖对（骨架数据所在的大文件，主 bundle 只有几 KB 的 UI 预制体）
@@ -212,7 +248,49 @@ function startJob(paintings, catalog, serial = null) {
   const stopPoll = () => clearInterval(poll);
   // pull_bundles 支持多 skin_id 一趟拉全（本地已存在且大小一致即跳过），烘焙逐条跑；
   // 指定设备时透传 --serial（多设备下拉菜单的选中项）；
-  // 进度按 painting 均分切片，拉取占各切片前 40%、解包占 40-95%
+  // 逐条烘焙：进度按 painting 均分切片，解包占 40-95%（pull 分支的拉取占前 40%）
+  const extractAll = () =>
+    paintings.reduce(
+      (chain, painting, i) =>
+        chain.then(() => {
+          job.progress = {
+            percent: 40 + Math.round((55 * i) / paintings.length),
+            label: `解包烘焙 ${painting}`,
+          };
+          return runStep(
+            ["scripts/extract.js", painting],
+            EXTRACT_TIMEOUT,
+            push,
+            (line) => {
+              const m = line.match(/^\[progress\] (\d+) (.+)$/);
+              if (m)
+                job.progress = {
+                  percent: 40 + Math.round(
+                    (55 * (i + Number(m[1]) / 100)) / paintings.length,
+                  ),
+                  label: m[2],
+                };
+            },
+          );
+        }),
+      Promise.resolve(),
+    );
+
+  // bundle 已全在盘：不跑 pull_bundles（无设备会 die），直接进烘焙
+  if (ready) {
+    push("bundle 全部在盘，跳过设备拉取");
+    return extractAll()
+      .then(() => {
+        job.phase = "done";
+        job.status = "done";
+        job.progress = { percent: 100, label: "完成" };
+      })
+      .catch((err) => {
+        job.status = "error";
+        job.error = err.message;
+      });
+  }
+
   runStep(
     [
       "scripts/pull_bundles.js",
@@ -225,31 +303,7 @@ function startJob(paintings, catalog, serial = null) {
     .then(() => {
       stopPoll();
       job.phase = "extract";
-      return paintings.reduce(
-        (chain, painting, i) =>
-          chain.then(() => {
-            job.progress = {
-              percent: 40 + Math.round((55 * i) / paintings.length),
-              label: `解包烘焙 ${painting}`,
-            };
-            return runStep(
-              ["scripts/extract.js", painting],
-              EXTRACT_TIMEOUT,
-              push,
-              (line) => {
-                const m = line.match(/^\[progress\] (\d+) (.+)$/);
-                if (m)
-                  job.progress = {
-                    percent: 40 + Math.round(
-                      (55 * (i + Number(m[1]) / 100)) / paintings.length,
-                    ),
-                    label: m[2],
-                  };
-              },
-            );
-          }),
-        Promise.resolve(),
-      );
+      return extractAll();
     })
     .then(() => {
       stopPoll();
@@ -285,7 +339,20 @@ export function catalogApi() {
           return json(res, 200, { version: catalog.version, entries });
         }
         if (route === "/device" && req.method === "GET") {
-          return json(res, 200, { devices: queryDevices() });
+          // painting 查询参数：顺带判定该皮肤的 bundle 是否全在盘——全在盘时烘焙无需
+          // 设备，前端弹层据此放行确认按钮（needPull 缺省 true 保持要求设备的保守语义）
+          const query = new URLSearchParams(req.url.split("?")[1] ?? "");
+          const painting = query.get("painting");
+          let needPull = true;
+          if (painting) {
+            if (!catalog) catalog = readCatalog();
+            const entry = resolveCatalogEntry(catalog, painting);
+            if (entry) {
+              const bakedIds = new Set(scanModels(MODELS_DIR).map((m) => m.id));
+              needPull = !bundlesReady(catalog, pullPaintings(entry, bakedIds));
+            }
+          }
+          return json(res, 200, { devices: queryDevices(), needPull });
         }
         if (route === "/job" && req.method === "GET") {
           return json(res, 200, job ?? { status: "idle" });

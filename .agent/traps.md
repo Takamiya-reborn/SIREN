@@ -5,6 +5,7 @@
 - bundle 解析出 undefined → 小文件走 8KB Buffer 池，Buffer 的 `.buffer` 带池内偏移；loadBundle() 已包 Uint8Array 拷出精确 ArrayBuffer（scripts/extract/bundle.js `loadBundle()`）。
 - 提取日志 `While parsing type <X>: Range error` 空警报 → unityfs-js 读取入口先触摸强类型类（旧 Unity 字段序硬编码）失败被其内部 catch，随即走 typetree 通用解析成功——新旧 bundle 皆然，数据无损，无需处理。
 - .skel/.atlas 解析出坏二进制 → TextAsset 走了 typetree m_Script（UTF-8 解码毁二进制段），必须经 `info.object.data` 取原始字节（spineBake.js）。
+- defaults.json 缺失、提取日志报「moc3 参数表解析失败」→ moc3 版本字节曾被检查限制为 4/5，v1/v2（Cubism 3 老皮肤）被拒；实际 1/2/4/5 节表同构，已放行（extract/moc3.js `moc3ParamTables()`，对账 test_moc3_params.mjs）。版本 3 无样本仍未开放。
 
 ## 输出「趴平」/ 全 0 类
 
@@ -24,6 +25,7 @@
 
 ## 交互 / 触点类
 
+- 状态触发面板只有动作组清单、没有游戏词条按钮 → 皮肤缺 `<id>.profile.json`（Lua 快照缺 PROFILE 组三张表或旧产物），面板回退动作组清单；重拉 `pull_lua.js` 后重烘焙即恢复词条清单（滤网语义见 profile.md）。
 - 触点全灭 → 两条已知根因：canPlay 前置是 moc 默认不可满足的姿态顺带值；或节点因 motionStart 竞态滞留默认值（补账点 mount/l2dMount.js 末尾）。
 - 「框无点」→ 分区路由缓存键须含姿态维度（interaction/hints.js `resolveRoute()`）。
 - 巨大判定框（数千像素）→ 背景板网格分区本体，非 bug（interaction/hitTest.js `meshHitTest()` 对整块网格照常命中，如 wuzang_3 touch_drag4）。
@@ -37,6 +39,7 @@
 
 ## Ani / spine 类
 
+- spine 皮肤烘焙炸 parseSkel（头部即错位）→ 本地 `_res` 是旧客户端包：9.8 重导出后 spine 主包自包含（骨架内嵌），设备索引已无 `_res` 条目，本地残留是 9.8 前旧包；处理链 = pull_bundles 按设备索引清理残留 + extract 主包自包含分流（api.js `embeddedSkel`，双结构并存见 spine.md 9.8 节）。
 - 同名 atlas 二次 add 抛 "already exists" → pixi-spine ESM import 已自动注册 Loader 插件，手动再挂即重复（mount/spineMount.js `mountSpineModel()`）。
 - spine 皮肤取景错位/翻转 → spine.json 画布头是导出估算值，与真实网格存在 Y 镜像/偏移，不可作取景依据；须走 fitSpine() 渲染包围盒（src/spine/mount/spineMount.js）。
 - spine 皮肤身体不可见 → 骨架多套皮肤且 initialSkin 为空，人物部件普遍不在 default 皮肤，挂载层须回落 skins[1]（mount/spineMount.js `applySkin()`）。

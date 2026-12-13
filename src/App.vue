@@ -151,11 +151,14 @@ const tabs = computed(() =>
 const stageRef = ref(null)
 /** 当前模型的可触发动作组（由舞台加载后上报）与最近一次触发项 */
 const triggers = ref([])
+/** 档案页词条按钮清单（<id>.profile.json 上报）：存在时面板以词条为准 */
+const profileEntries = ref(null)
 const activeTrigger = ref('')
 /** 舞台加载完成上报：刷新触发面板。换入动画（change_in/login）不再走挂载后补播——
  * 由挂载链消费 setEntryGroup 登记的换入组，揭幕瞬间起播 */
-function onStageMotions(ids) {
+function onStageMotions(ids, entries) {
   triggers.value = ids
+  profileEntries.value = entries ?? null
   // 双形态皮肤预热换装转场覆盖层：首切零停顿（无预热时覆盖层加载有数百毫秒空窗）。
   // 预热目标 = 切换方向的目标形态（反方向侧）的转场配置。形态切换进行中不预热——
   // 挂载完成恰逢转场播放中，此刻重新解析骨架会把转场卡出可见顿帧
@@ -165,26 +168,38 @@ function onStageMotions(ids) {
   if (cs && !switching.value) stageRef.value?.warmChangeSkin(cs.action)
 }
 /**
- * 状态触发面板展示全量动作组：idle/touch_idle/touch_drag 等常驻与手势组也出
- * 按钮（触发开关不只驱动动作、还驱动语音）；模型里没有可播动作的组点击即
- * no-op。effect 例外——它是 ambient.js 采样叠加的常驻氛围层，既非事件也无
- * 台词，不进面板。按 TRIGGER_ORDER 排列，未收录的排末尾。
+ * 状态触发面板清单。烘焙了 profile.json 的皮肤（extract.js 的档案页滤网产物）：
+ * 词条按钮为准（游戏档案页同款滤网，profile_index 序；模型没有对应动作组的词条
+ * 点击 no-op，与游戏 TrustConfig 的行为一致），非词条动作组（touch_idle/touch_drag/
+ * idle/change_* 等游戏档案页没有的）不出现。未烘焙的皮肤回退全量动作组清单：
+ * effect 例外——它是 ambient.js 采样叠加的常驻氛围层，既非事件也无台词，不进面板。
+ * 按 TRIGGER_ORDER 排列，未收录的排末尾。
  */
 const AMBIENT_GROUPS = new Set(['effect'])
 const triggerItems = computed(() => {
+  if (profileEntries.value) {
+    return profileEntries.value.map((e) => {
+      // Ex 差分动作组缺失时回落基础动作（游戏 checkActionExist 同语义）
+      const playable =
+        e.ex && e.fallback && !triggers.value.includes(e.action)
+          ? e.fallback
+          : e.action
+      return { id: playable, raw: e.action, label: e.label, diff: e.diff }
+    })
+  }
   const rank = (id) => {
     const i = TRIGGER_ORDER.indexOf(id)
     return i === -1 ? TRIGGER_ORDER.length : i
   }
   return triggers.value
     .filter((id) => !AMBIENT_GROUPS.has(id))
-    .map((id) => ({ id, label: TRIGGER_LABELS[id] ?? id }))
+    .map((id) => ({ id, raw: id, label: TRIGGER_LABELS[id] ?? id, diff: false }))
     .sort((a, b) => rank(a.id) - rank(b.id)) // Array.sort 稳定，同级保持声明顺序
 })
 
-function playTrigger(id) {
-  activeTrigger.value = id
-  stageRef.value?.play(id)
+function playTrigger(item) {
+  activeTrigger.value = item.id
+  stageRef.value?.play(item.id)
 }
 </script>
 

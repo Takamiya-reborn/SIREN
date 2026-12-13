@@ -63,6 +63,14 @@ const SPINE = [
   "sharecfg/ship_skin_expression.lua",
   "sharecfg/ship_skin_expression_ex.lua",
 ];
+// 档案页词条链（profile.json 烘焙数据源）：character_voice 是按钮权威定义，
+// ship_skin_words 是台词文本（sharecfgdata 存全量条目，sharecfg 侧是流式存根），
+// ship_skin_words_extra 是差分/好感度追加词（Ex 按钮）
+const PROFILE = [
+  "sharecfg/character_voice.lua",
+  "sharecfgdata/ship_skin_words.lua",
+  "sharecfg/ship_skin_words_extra.lua",
+];
 
 function die(msg) {
   console.error(`错误: ${msg}`);
@@ -206,7 +214,7 @@ async function main() {
   const proxy =
     args.proxy ?? process.env.HTTPS_PROXY ?? process.env.https_proxy;
 
-  const files = [...REQUIRED, ...REFERENCE, ...SPINE];
+  const files = [...REQUIRED, ...REFERENCE, ...SPINE, ...PROFILE];
   let ok = 0;
   for (const srv of servers) {
     console.log(`目标: ${resolve(DEST, srv)}（${files.length} 个文件）\n`);

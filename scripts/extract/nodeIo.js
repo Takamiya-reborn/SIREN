@@ -12,7 +12,8 @@ export async function loadBundle(path) {
   return new Bundle(manager);
 }
 
-// 读本地 Lua 快照文本（l2d.json / spine 拖拽配置烘焙数据源）。快照缺失返回 null（调用方走降级）。
+// 读本地 Lua 快照文本（l2d.json / profile.json / spine 拖拽配置烘焙数据源）。
+// 快照缺失返回 null（调用方走降级）；档案页三张表可选缺失（profile.json 单独跳过）。
 export function loadLuaSources(root, server) {
   const luaRoot = resolve(root, ".tmp", "lua", server);
   const luaPath = join(luaRoot, "sharecfg", "ship_l2d.lua");
@@ -26,6 +27,25 @@ export function loadLuaSources(root, server) {
     mainuiShift: existsSync(shiftPath) ? readFileSync(shiftPath, "utf8") : null,
     spineDragConst: existsSync(spineDragPath)
       ? readFileSync(spineDragPath, "utf8")
+      : null,
+    characterVoice: existsSync(join(luaRoot, "sharecfg", "character_voice.lua"))
+      ? readFileSync(join(luaRoot, "sharecfg", "character_voice.lua"), "utf8")
+      : null,
+    skinWords: existsSync(
+      join(luaRoot, "sharecfgdata", "ship_skin_words.lua"),
+    )
+      ? readFileSync(
+          join(luaRoot, "sharecfgdata", "ship_skin_words.lua"),
+          "utf8",
+        )
+      : null,
+    skinWordsExtra: existsSync(
+      join(luaRoot, "sharecfg", "ship_skin_words_extra.lua"),
+    )
+      ? readFileSync(
+          join(luaRoot, "sharecfg", "ship_skin_words_extra.lua"),
+          "utf8",
+        )
       : null,
   };
 }
