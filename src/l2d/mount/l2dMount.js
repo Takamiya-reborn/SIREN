@@ -4,14 +4,14 @@ import { fetchJson, metaSibling } from "../../platform/assets.js";
 import { installColorPatch } from "../fx/colorPatches";
 import { installPalette } from "../fx/palette";
 import { loadAmbient } from "../fx/ambient";
-import { DragOrchestrator, loadL2dConfig } from "../../dragmachine";
-import { InteractionRuntime, loadInteraction } from "../../interaction";
+import { DragOrchestrator, loadL2dConfig } from "../dragmachine";
+import { InteractionRuntime, loadInteraction, meshHitTest } from "../interaction";
 import { snapshotAfterMotion } from "../motion/diff";
-import { waitRevealGate, scheduleReveal } from "./reveal.js";
+import { waitRevealGate, scheduleReveal } from "../../stage/reveal.js";
 import { maybeAnchorSweep, installFrameProbe } from "./diagnostics.js";
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）：要求 ctx.camera（camera.js）、
+ * @param ctx 舞台上下文（见 stage/Stage.vue）：要求 ctx.camera（camera.js）、
  *   ctx.actions（actions.js）、ctx.hintsCtl（hints 提示层控制器）已就位
  * @param {string} url 模型 model3.json 地址
  */
@@ -41,6 +41,8 @@ export async function mountL2dModel(ctx, url) {
   // 新模型先按"无状态机"处理（interaction.json 就绪后运行时才接管；首支动作起播若早于数据就绪，模型本来就是干净的默认参数，无需复位）
   ctx.runtime = null;
   ctx.orch = null;
+  // mesh 命中是 L2D 链能力：登记给共享手势层（gestures.js 不 import 类型目录），spine 链不登记
+  ctx.meshHitTest = meshHitTest;
   ctx.l2dOffset = null;
   // 形态切换可从 spine 链原地换挂过来：清掉 spine 侧宿主钩子，play()/取景/过渡不再被旧皮肤分流
   // （旧 spine 模型销毁后 spineData/state 已置 null，残留钩子一碰即抛）

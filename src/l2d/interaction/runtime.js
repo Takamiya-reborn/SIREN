@@ -1,6 +1,6 @@
 /** 交互状态机运行时（InteractionRuntime）：把 interaction.json 实现成显式有向图——节点 = 状态参数的值向量，动作 = 边。协议背景与字段语义见同目录 index.js 头注释。 */
 import { MotionPriority } from "pixi-live2d-display/cubism4";
-import { fetchJson, metaSibling, modelDir } from "../platform/assets.js";
+import { fetchJson, metaSibling, modelDir } from "../../platform/assets.js";
 
 /** 加载与模型同目录的交互状态机数据；缺失（旧产物/无交互的模型）返回 null */
 export async function loadInteraction(modelUrl) {
@@ -67,7 +67,7 @@ export class InteractionRuntime {
     // 挂起的动作是否 idle 组:等待态判定用(见 canPlay)。idle 循环算等待态,其他动作播放中不算
     this.idleGroup = model.internalModel.motionManager?.groups?.idle ?? "idle";
     this.pendingIdle = false;
-    // 白名单钩子：拖拽参数机编排器（L2dStage 挂载后注入）——游戏 Lua 层的 checkEnablePlay 对一切动作播放生效（enable/ignore 名单存 clip 名），这里前置到 canPlay，供命中路径与 playHitMotion 的组内选支共用
+    // 白名单钩子：拖拽参数机编排器（Stage 挂载后注入）——游戏 Lua 层的 checkEnablePlay 对一切动作播放生效（enable/ignore 名单存 clip 名），这里前置到 canPlay，供命中路径与 playHitMotion 的组内选支共用
     this.checkEnable = null;
     if (interaction) {
       const manager = model.internalModel.motionManager;

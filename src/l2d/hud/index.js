@@ -143,7 +143,7 @@ function paramListReadout(ctx) {
 }
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）
+ * @param ctx 舞台上下文（见 stage/Stage.vue）
  * @returns {(deltaMS: number) => void} 挂到 pixi ticker 的回调
  */
 export function createTickerCallback(ctx) {

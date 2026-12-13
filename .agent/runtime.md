@@ -18,12 +18,12 @@
 
 ## 视线与呼吸
 
-- 视线按住才跟随、松手回正：gestures.js `followGaze()` / `resetGaze()`；张臂姿态只在按住拖拽期间成立，不要改回不回零。
+- 视线按住才跟随、松手回正：stage/gestures.js `followGaze()` / `resetGaze()`；张臂姿态只在按住拖拽期间成立，不要改回不回零。
 - 库默认的 CubismBreath 是引擎私货，游戏 C# 无 Breath 层，mount/l2dMount.js `mountL2dModel()` 已整层移除，勿加回。
 
 ## 取景（主页 L2D 三层链）
 
-- 游戏取景 = Live2DPainting（live2d_offset[1..3] 位移、[4] 根缩放默认 52）+ 主页容器两级位移 + CanvasScaler 按宽适配；camera.js `fitModel()` 游戏路径实现全链，无 l2d.json 的皮肤退回 ROI 拟合。
+- 游戏取景 = Live2DPainting（live2d_offset[1..3] 位移、[4] 根缩放默认 52）+ 主页容器两级位移 + CanvasScaler 按宽适配；stage/camera.js `fitModel()` 游戏路径实现全链，无 l2d.json 的皮肤退回 ROI 拟合。
 - 容器位移（mellow 主题，NewMainScene 默认，mainpaintingview.lua `AdjustPosition` 两级叠加）：painting 根 _tf 按 meshImageShift、l2dContainer 按 l2dShift。三层合计：ship_skin_newmainui_shift 表皮肤 = l2d_shift − (145, 10)；表外 = (0, −10)。l2d_shift[4] 的容器缩放游戏 AdjustPosition 未消费，不实现。
 - 半身像名单皮肤（biaoqiang/z23/lafei/lingbo/mingshi/xuefeng，MainPaintingShift.IsLimitYPos）：容器 y 被半身公式覆盖，合计 y = −10 − 屏幕pt高/2 + 325，屏幕pt高 = 1334·视口高/宽（随宽高比变，游戏 AddScreenChangeTimer 轮询重算同语义）。
 - 屏幕适配 = CanvasScaler 按宽：可见画布宽恒 1334pt、高随视口宽高比伸缩；16:9 与按高模式重合，故 16:9 下校准过的取景不受影响。证据：半身像皮肤按屏幕尺寸重算 rect.height（按高适配下 rect.height 恒定无需重算）。
@@ -41,8 +41,8 @@
 
 真引擎与裸曲线有四处合法分歧：物理输出、结尾淡出、混合期、一帧延迟。自建测试引擎须带 fades 表（fades 表来源 scripts/extract/animator.js `animatorFades()`），否则结论不可信。
 
-- pixi v6 事件管线失效，涉及原生事件的监听均经替代通道实现（gestures.js / clickEffect.js 自持 pointer 监听）。
+- pixi v6 事件管线失效，涉及原生事件的监听均经替代通道实现（stage/gestures.js / stage/clickEffect.js 自持 pointer 监听）。
 - HUD 差分面板中，物理输出口与 effect 组的差分行是合法噪声，非缺陷信号（l2d/hud/index.js `motionDiffReadout()`）。
-- HUD 取景三轴（zoom/offX/offY）：l2d/hud/index.js `view` 组 set(patch) 写 ctx.userView 并触发 camera.js `fitModel()` 重适配，L2D 与 spine 通用（spine 经 `ctx._spineFit` 转发）；zoom 乘适配系数、offX/offY 按视口宽高比例平移。
+- HUD 取景三轴（zoom/offX/offY）：l2d/hud/index.js `view` 组 set(patch) 写 ctx.userView 并触发 stage/camera.js `fitModel()` 重适配，L2D 与 spine 通用（spine 经 `ctx._spineFit` 转发）；zoom 乘适配系数、offX/offY 按视口宽高比例平移。
 - HUD 差分采样钩子挂在 Live2D internalModel 上，spine 皮肤整段跳过（l2d/hud/index.js）。
-- gestures.js 对 spine 的旁路：followGaze/resetGaze 走可选链，onPointerUp 命中段无 internalModel 直接 return——Ani 类无网格命中层，松手交互到此为止。
+- stage/gestures.js 对 spine 的旁路：followGaze/resetGaze 走可选链，onPointerUp 命中段无 internalModel 直接 return——Ani 类无网格命中层，松手交互到此为止。

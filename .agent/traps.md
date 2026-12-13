@@ -38,13 +38,13 @@
 ## Ani / spine 类
 
 - 同名 atlas 二次 add 抛 "already exists" → pixi-spine ESM import 已自动注册 Loader 插件，手动再挂即重复（mount/spineMount.js `mountSpineModel()`）。
-- spine 皮肤取景错位/翻转 → spine.json 画布头是导出估算值，与真实网格存在 Y 镜像/偏移，不可作取景依据；须走 fitSpine() 渲染包围盒（src/l2d/mount/spineMount.js）。
+- spine 皮肤取景错位/翻转 → spine.json 画布头是导出估算值，与真实网格存在 Y 镜像/偏移，不可作取景依据；须走 fitSpine() 渲染包围盒（src/spine/mount/spineMount.js）。
 - spine 皮肤身体不可见 → 骨架多套皮肤且 initialSkin 为空，人物部件普遍不在 default 皮肤，挂载层须回落 skins[1]（mount/spineMount.js `applySkin()`）。
 - 4.1 JSON 加载抛错而游戏正常 → 美术迭代改附件名留下悬挂引用（槽位 setup 名与动画 attachment/deform 引用脱节）：游戏读取器静默跳过、官方 JSON 读取器严格解析不跳；4.3 解析链未做旧名修补（3.8 时代有 repairName，已随旧链删除），遇到此类先核对 bundle 内附件名与动画引用。
 - 会话中途页面报 deps 文件不存在 → @pixi-spine/all-4.1 是 CJS 且 import 有模块级副作用，冷发现式预构建中途重跑使旧 ？v= 哈希失效；optimizeDeps.include 随启动预构建规避（vite.config.js）。
 - twoColor 时间轴逐帧 `null.set` 崩 → 槽位 JSON 缺 `dark` 键（pixi-spine 的 Slot.darkColor 可空，spine-unity C# 非空结构体无此分歧）；转换器侧修复见 spine.md 转换方言。
 - spine 事件监听永远不触发、静默退化兜底无报错 → pixi-spine 的 AnimationStateListener `event` 回调是 `(entry, event)` 双参（runtime `entry.listener.event(entry, event_3)`），单参实现会把 TrackEntry 当事件对象取不得名；complete/end 是单参无此坑。
-- 换挂/卸载后整帧渲染崩死（卡帧循环）→ SpineBase.destroy 走到最后才把自己摘离父节点，销毁中途抛错会把半销毁对象滞留渲染树被 ticker 逐帧渲染（`transform` 已置 null）；且 `app.destroy(true)` 内部 `stage.destroy` 还会再清一遍子树。纪律：所有销毁点**先摘离再 destroy + try 包裹**，卸载钩子保证 `app.destroy` 恒被执行（stage/L2dStage.vue `onBeforeUnmount`、mount/spineMount.js 换挂段、mount/reveal.js `reveal()`）。
+- 换挂/卸载后整帧渲染崩死（卡帧循环）→ SpineBase.destroy 走到最后才把自己摘离父节点，销毁中途抛错会把半销毁对象滞留渲染树被 ticker 逐帧渲染（`transform` 已置 null）；且 `app.destroy(true)` 内部 `stage.destroy` 还会再清一遍子树。纪律：所有销毁点**先摘离再 destroy + try 包裹**，卸载钩子保证 `app.destroy` 恒被执行（components/stage/Stage.vue `onBeforeUnmount`、spine/mount/spineMount.js 换挂段、stage/reveal.js `reveal()`）。
 - 转场/atlas 加载抛 "frame does not fit inside the base Texture" → atlas 文本声明尺寸与实际贴图尺寸不一致（美术 2x 导出）；spine-unity 归一化 UV 无碍、pixi-spine 像素框裁剪即崩，烘焙缩写修复见 spine.md 烘焙（`scaleAtlasPages()`）。
 - 加载全绿但渲染期每帧崩 `skeletonBones[bones[v]].matrix` 越界 → 加权顶点按 3 float（x,y,w）直灌了 JSON 的 4 元组字段（[boneIdx,x,y,w]），骨骼索引整体错位；加载期不报错、探针验不到，只有实机渲染才暴露（spineSkel.js `weightedJson()`）。
 - 整体过亮 + 半透明区域白色锯齿块 → atlas 的 `pma: true` 是编辑器假声明（spine-unity 真实 PMA 开关在材质上），4.x 贴图实测直通 alpha 却被 pixi-spine 按预乘混合；烘焙剥离 pma 行（判定法：预乘则 RGB ≤ A 恒成立，RGB > A 即直通铁证）。

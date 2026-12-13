@@ -1,10 +1,10 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { installMotionPatches } from '../../l2d/motion/patches'
-import { createCamera } from '../../l2d/camera'
+import { createCamera } from '../../stage/camera'
 import { createActions } from '../../l2d/motion/actions'
-import { createGestures } from '../../l2d/gestures'
-import { mountModel } from '../../l2d/mount/index.js'
+import { createGestures } from '../../stage/gestures'
+import { mountModel } from '../../stage/mount.js'
 import HudPanel from '../hud/HudPanel.vue'
 import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
@@ -23,7 +23,7 @@ const status = ref('正在初始化舞台…')
 const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
-// 触点涟漪（游戏"触点特效"的复刻，l2d/fx/clickEffect.js）开关；
+// 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
 // 誓约戒指（游戏 ship.propose 的外置开关，l2d/fx/ring.js 逐帧写 Paramring）开关，localStorage 持久化
@@ -96,10 +96,10 @@ defineExpose({
    * 返回 {swap, finished, destroy}；未烘焙返回 null，调用方退化直切链。
    * 动态 import 与 spineMount 同策略：pixi-spine 不进舞台主包 */
   playChangeSkin: (action, index) =>
-    import('../../l2d/spine/changeskin.js').then((m) => m.playChangeOverlay(ctx, action, index)),
+    import('../../spine/changeskin.js').then((m) => m.playChangeOverlay(ctx, action, index)),
   /** 预热转场覆盖层（后台加载进缓存，不播） */
   warmChangeSkin: (action) =>
-    import('../../l2d/spine/changeskin.js').then((m) => m.warmChangeOverlay(action)),
+    import('../../spine/changeskin.js').then((m) => m.warmChangeOverlay(action)),
   /** 换入动画（finish 事件时机由 App 编排）：游戏两级 fallback——change_in 存在放
    * change_in，缺失回落 login（mainlive2dpainting/mainspinepainting 同语义） */
   playChangeIn: (group) => {
@@ -126,7 +126,7 @@ defineExpose({
     ctx._revealHold = false
   },
   /** 形态切换黑幕（缺换出动画方向的黑屏补偿）：置幕后挂载链收旧换新在黑幕后进行，
-   * 挂载总入口在收场时撤幕（mount/index.js settle）。返回 void，节奏由调用方控制 */
+   * 挂载总入口在收场时撤幕（stage/mount.js settle）。返回 void，节奏由调用方控制 */
   curtain: (on) => (curtainOn.value = on),
 })
 </script>

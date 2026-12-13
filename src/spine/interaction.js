@@ -8,7 +8,7 @@
  * 单测直接驱动纯函数；查看器无好感数据（favor 视为满足）、无音频链路（CV/BGM 事件
  * 只留 debug 痕迹）、无特效挂件（effect_* 事件只切内部标记）。
  */
-import { SKELETON_SCALE } from "../mount/spineFit.js";
+import { SKELETON_SCALE } from "./mount/spineFit.js";
 
 /**
  * 条目门控（游戏 matchDragFlag，favor 分支查看器视为满足）：

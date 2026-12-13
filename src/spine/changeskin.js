@@ -6,7 +6,7 @@
  */
 import { Loader } from "pixi.js";
 import { Spine } from "@pixi-spine/all-4.1";
-import { changeskinUrl, fetchJson } from "../../platform/assets.js";
+import { changeskinUrl, fetchJson } from "../platform/assets.js";
 
 /** 游戏 SkeletonDataAsset 的解析 scale（0.01），与 spineMount 同源 */
 const SKELETON_SCALE = 0.01;

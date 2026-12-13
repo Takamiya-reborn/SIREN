@@ -62,7 +62,7 @@
 
 ## 与查看器的差距（还原路线备忘）
 
-查看器已落地的部分：表情覆盖层**识别与默认选择**（src/l2d/spine/expressions.js `expressionOverlays()`——纯 attachment 时间轴动画、数字名升序，挂载层常挂首个，单测 test_spine_expressions.mjs）。其余交互全旁路（spineMount.js 不建 runtime/orch）。游戏语义若要还原：
+查看器已落地的部分：表情覆盖层**识别与默认选择**（src/spine/expressions.js `expressionOverlays()`——纯 attachment 时间轴动画、数字名升序，挂载层常挂首个，单测 test_spine_expressions.mjs）。其余交互全旁路（spineMount.js 不建 runtime/orch）。游戏语义若要还原：
 
 1. 烘焙 ship_drag_datas → 每皮肤交互配置（等价 L2D interaction.json 路径，extract.js spine 分支可挂）。
 2. SpinePainting 状态机：inAction 门控 + idle 变体链 + drag_type_normal/list 播放器；事件协议（bgm_/effect_/drag_）用 pixi-spine trackEntry listener 对接。
@@ -82,7 +82,7 @@
 
 ### 运行时
 
-- 状态机：src/l2d/spine/interaction.js `createSpineInteraction()`——`matchDragEntry`（hit/skin/idle/click 门控，favor 视为满足）/ `resolveDragAction` / `canPlayAction`（inAction、dragPass、login 仅 normal、action_enable）；pixi 副作用层做单播收尾链（skinChange → changeIdle → 表情复位）、list 型点击队列、spine 事件协议（drag_on/off 联动、bgm_/effect_ 留痕）。单测 test_spine_interaction.mjs（合成配置）。
+- 状态机：src/spine/interaction.js `createSpineInteraction()`——`matchDragEntry`（hit/skin/idle/click 门控，favor 视为满足）/ `resolveDragAction` / `canPlayAction`（inAction、dragPass、login 仅 normal、action_enable）；pixi 副作用层做单播收尾链（skinChange → changeIdle → 表情复位）、list 型点击队列、spine 事件协议（drag_on/off 联动、bgm_/effect_ 留痕）。单测 test_spine_interaction.mjs（合成配置）。
 - 接线：spineMount.js 单骨架挂载尾段创建 `ctx.spineInteract`（分层预制体旁路 = 游戏复位语义），换挂与 ctx.runtime 同帧置 null；gestures.js onPointerUp spine 分支——指针 → 模型本地系 → hitAreas 矩形命中（与 spineFit.hitAreaFrame 同口径）→ tap/drag 分派。
 - 一期不做：CV/BGM 音频、material 换装、alpha_data、multiple_face、changeSkinLink 联动、表情语音映射、状态持久化。
 
@@ -90,7 +90,7 @@
 
 - `isDual` 放宽为 `entry.ani && entry.altPaintings`（原要求 l2d:true，漏掉 ani↔ani）：yunlong_2/3、tianjinfeng_2/3、i404_2/3、weikesibao_2/3 四对。
 - FormToggle 文案按基底类型取 L2D/ANI 或双 ANI（spine↔spine 两段都是动态皮肤）；换入组 ani↔ani 走 change_in（进侧缺失回落 login，yunlong_3 实测只有 change_out）。
-- 缺换出动画方向的黑幕补偿（对齐游戏黑屏再亮起）：App.vue setForm 回退分支 playAndWait 失败 → `stage.curtain(true)` 黑入 → 闸门放行换挂 → mount/index.js `settle()` 撤幕；15s 兜底。
+- 缺换出动画方向的黑幕补偿（对齐游戏黑屏再亮起）：App.vue setForm 回退分支 playAndWait 失败 → `stage.curtain(true)` 黑入 → 闸门放行换挂 → stage/mount.js `settle()` 撤幕；15s 兜底。
 
 ### 全面差分审计（转换链的验收标准）
 

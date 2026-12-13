@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import FormToggle from './components/FormToggle.vue'
-import L2dStage from './components/stage/L2dStage.vue'
+import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
@@ -191,7 +191,7 @@ function playTrigger(id) {
 <template>
   <div class="layout">
     <!-- 舞台永远占满容器，两侧栏作为蒙板浮在上面。key 用基底 id：形态切换只换 url 走原地重挂，不重建舞台 -->
-    <L2dStage v-if="activeModel" ref="stageRef" class="stage" :key="activeId" :model-url="activeModel.url"
+    <Stage v-if="activeModel" ref="stageRef" class="stage" :key="activeId" :model-url="activeModel.url"
       @motions="onStageMotions" />
     <FormToggle v-if="isDual && activeModel" :form="activeForm" :labels="formLabels" :switching="switching"
       @change="setForm" />

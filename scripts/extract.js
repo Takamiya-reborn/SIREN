@@ -35,7 +35,7 @@ import process from "node:process";
 
 import { extractSkin } from "./extract/api.js";
 import { encodePng } from "./extract/png.js";
-import { loadLuaSources } from "./extract/node-io.js";
+import { loadLuaSources } from "./extract/nodeIo.js";
 import { toU8 } from "./extract/bytes.js";
 
 // 固定路径约定：bundle 由 pull_bundles.js 拉到 .tmp/bundles/<skin_id>，产物按 models/<角色>/<skin_id>/ 归档（scan_models.mjs 按此路径生成清单）

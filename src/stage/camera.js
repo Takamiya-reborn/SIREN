@@ -28,7 +28,7 @@ const DRAG_REF_WIDTH =
   Number(localStorage.getItem("l2d_dragRefHeight")) || 1920;
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）
+ * @param ctx 舞台上下文（见 stage/Stage.vue）
  * @returns {{ fitModel(): void }} fitModel 按当前视口重新适配，同时更新 ctx.dragScale（拖拽坐标换算系数）
  */
 export function createCamera(ctx) {

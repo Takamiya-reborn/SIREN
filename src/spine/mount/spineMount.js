@@ -11,11 +11,11 @@
 import { Container, Loader } from "pixi.js";
 import { Spine, SpineParser } from "@pixi-spine/all-4.1";
 import { fetchJsonStrict, modelDir } from "../../platform/assets.js";
-import { expressionOverlays } from "../spine/expressions.js";
-import { createSpineInteraction } from "../spine/interaction.js";
+import { expressionOverlays } from "../expressions.js";
+import { createSpineInteraction } from "../interaction.js";
 import { installSpineFreezeWatchdog } from "./diagnostics.js";
 import { fitSpine, SKELETON_SCALE } from "./spineFit.js";
-import { waitRevealGate } from "./reveal.js";
+import { waitRevealGate } from "../../stage/reveal.js";
 
 export async function mountSpineModel(ctx, url, variantOverride) {
   ctx._mounting = true;

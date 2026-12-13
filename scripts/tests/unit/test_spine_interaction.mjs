@@ -6,7 +6,7 @@ import {
   matchDragEntry,
   resolveDragAction,
   canPlayAction,
-} from "../../../src/l2d/spine/interaction.js";
+} from "../../../src/spine/interaction.js";
 
 const rngSeeded = (values) => {
   let i = 0;

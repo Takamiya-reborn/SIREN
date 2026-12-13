@@ -1,4 +1,4 @@
-/** pixi-live2d-display 动作库补丁（安装一次，幂等）：动作交叉渐变恢复、尊重 Meta.Loop、idle 确定性选支。补丁运行时读 activeCtx.fades / activeCtx.orch / activeCtx.runtime——每次舞台挂载调用 installMotionPatches(ctx) 更新 activeCtx（L2dStage 被 App.vue 按 :key 逐皮肤整体重挂，补丁单例必须跟随当前活动舞台，见 activeCtx 注释）。 */
+/** pixi-live2d-display 动作库补丁（安装一次，幂等）：动作交叉渐变恢复、尊重 Meta.Loop、idle 确定性选支。补丁运行时读 activeCtx.fades / activeCtx.orch / activeCtx.runtime——每次舞台挂载调用 installMotionPatches(ctx) 更新 activeCtx（Stage 被 App.vue 按 :key 逐皮肤整体重挂，补丁单例必须跟随当前活动舞台，见 activeCtx 注释）。 */
 import { Ticker } from "pixi.js";
 import {
   Cubism4InternalModel,
@@ -38,11 +38,11 @@ export function normalizeCurveTargetOrder(data) {
   }
   return data;
 }
-// 当前活动舞台上下文：App.vue 对 L2dStage 用 :key 逐皮肤整体重挂（每次切皮肤都是全新挂载），每次重挂都是**新 ctx**——而本模块的补丁是原型级单例（installed 幂等，只装一次），闭包里不能捕获首个 ctx，必须经 activeCtx 跟随当前活动舞台，否则皮肤切换后回落读的是死挂载的 ctx.orch（idleIndex 停在旧会话）
+// 当前活动舞台上下文：App.vue 对 Stage 用 :key 逐皮肤整体重挂（每次切皮肤都是全新挂载），每次重挂都是**新 ctx**——而本模块的补丁是原型级单例（installed 幂等，只装一次），闭包里不能捕获首个 ctx，必须经 activeCtx 跟随当前活动舞台，否则皮肤切换后回落读的是死挂载的 ctx.orch（idleIndex 停在旧会话）
 let activeCtx = null;
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）：orch/runtime 在模型挂载时回填。
+ * @param ctx 舞台上下文（见 stage/Stage.vue）：orch/runtime 在模型挂载时回填。
  *            每次舞台挂载调用一次：首次安装补丁，其后仅更新 activeCtx
  */
 export function installMotionPatches(ctx) {

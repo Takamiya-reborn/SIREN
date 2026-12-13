@@ -44,7 +44,7 @@ scripts/tests/
 
 ### unit/test_dragmachine.mjs — 拖拽参数机控制层
 
-**场景**：改 [src/dragmachine/](../src/dragmachine/)（machine.js / orchestrator.js / triggers.js 及 machine*/playRoute/xiaqi/layers/readouts 分件）后回归。合成 ship_l2d 条目分三段覆盖：
+**场景**：改 [src/l2d/dragmachine/](../src/l2d/dragmachine/)（machine.js / orchestrator.js / triggers.js 及 machine*/playRoute/chess/layers/readouts 分件）后回归。合成 ship_l2d 条目分三段覆盖：
 
 - **状态机**：type 1（按压邻域累计）/ 2（常规点击，含 down 配置）/ 3（长按播表 + slot11 回绕松开）/ 6（连点列表）/ 8（充能档位）/ 9（点参触发）/ 12（扩展动作规则过滤门；不主动触发，故 interactable 仍为 null）、relation 101（跟随拖动量）/ 103（开关下标对齐）、冷却塌缩（含 idle 起播）、interactable 红绿判定、ableFlag 开窗监听、pressLock 门控矩阵（谁按下上锁/谁不上锁/锁不影响 onMove/幂等 + reason 留痕）、additive 两阶段还原、localStorage 持久化、同值 changeIdleIndex 不复位、`idle` 摆位机的先切变体后播放、被顶掉动作的播放状态清理、resetAll 契约一揽子（平滑状态/下标/冷却/extendActionFlag 跨域残留全归位）。
 - **联动层**：kind 1 相对增量 / kind 2 绝对赋值、range 钳制、联动命中复位连点下标、apply 区间换挡 + idle_enable/idle_ignore 按变体取名单、type 3 变体号匹配、同值 changeIdleIndex 也广播（CT:1206-1224）、PLAY 通知经 onActionApply 发射、真实点击链路的 PLAY 发射。DRAG_CLICK(2) 为真路径：click_cd 名单命中自封冷却、type 2 监听机按被点分区赋值（校验名 = draw_able_name）、重复 idle 豁免的点击不发通知。
@@ -54,7 +54,7 @@ scripts/tests/
 
 ### unit/test_interaction.mjs — 交互状态机
 
-**场景**：改 [src/interaction/](../src/interaction/)（runtime.js / hitTest.js / hints/）后回归。fixture 复刻两条游戏内实况链路："touch_idle1 摊开菜单 → touch_idle2 分支（起播 caidan=1）→ touch_idle3 收尾带回 0"与"touch_head 持有道具 glove（默认即满足）→ touch_head2 消耗 → touch_head3 产出"，覆盖：statePids/carryPids/gatedPids 派生（moc 默认给不出的前置不门控）、节点跟踪（pending 结算、被顶掉先行结算、idle 起播立即落账）、canPlay 门控（查节点不查实时参数）、firstVisibleHit 手势路由与透明度过滤、resetParameters/resetState、playHitMotion 精确命中与组内选支。提示层（hints/index.js）的分区路由缓存随姿态失效：键除 idle 变体/在播动作外带姿态签名（画布内顶点数与质心位置），摆位参数搬动标记网格后旧路由不滞留。需要 Cubism Core 在位（仅 import），缺文件时整支跳过。动作被顶掉、idle 起播立即结算以及参数复位窗口的行为也应与运行时保持一致。
+**场景**：改 [src/l2d/interaction/](../src/l2d/interaction/)（runtime.js / hitTest.js / hints/）后回归。fixture 复刻两条游戏内实况链路："touch_idle1 摊开菜单 → touch_idle2 分支（起播 caidan=1）→ touch_idle3 收尾带回 0"与"touch_head 持有道具 glove（默认即满足）→ touch_head2 消耗 → touch_head3 产出"，覆盖：statePids/carryPids/gatedPids 派生（moc 默认给不出的前置不门控）、节点跟踪（pending 结算、被顶掉先行结算、idle 起播立即落账）、canPlay 门控（查节点不查实时参数）、firstVisibleHit 手势路由与透明度过滤、resetParameters/resetState、playHitMotion 精确命中与组内选支。提示层（hints/index.js）的分区路由缓存随姿态失效：键除 idle 变体/在播动作外带姿态签名（画布内顶点数与质心位置），摆位参数搬动标记网格后旧路由不滞留。需要 Cubism Core 在位（仅 import），缺文件时整支跳过。动作被顶掉、idle 起播立即结算以及参数复位窗口的行为也应与运行时保持一致。
 
 ### unit/test_render.mjs — 渲染参数层
 
@@ -171,7 +171,7 @@ node scripts/tests/probe/diff.mjs <皮肤目录> pose \
 ### engine_motion_chain.mjs / pixi_events.mjs（独立保留）
 
 - `engine_motion_chain.mjs`：pixi-live2d-display 真 CubismMotion 引擎链（Framework 侧求值，非 sim 自写求值器），核对"浏览器真引擎路径"与仿真求值器的差异；稳态一致性已钉死为常驻回归 asset/test_engine_motion.mjs。
-- `pixi_events.mjs`：pixi 事件管线探针（归档），`npm run dev` 后把打印的代码粘进浏览器控制台执行。历史结论（pixi v6 + pixi-live2d-display 组合）是 pixi 事件管线不触发，指针交互以 canvas 原生 DOM 事件为准（src/l2d/gestures.js）；升级 pixi 依赖想迁回 pixi 事件时先重跑本探针。
+- `pixi_events.mjs`：pixi 事件管线探针（归档），`npm run dev` 后把打印的代码粘进浏览器控制台执行。历史结论（pixi v6 + pixi-live2d-display 组合）是 pixi 事件管线不触发，指针交互以 canvas 原生 DOM 事件为准（src/stage/gestures.js）；升级 pixi 依赖想迁回 pixi 事件时先重跑本探针。
 
 ## 加新测试
 
@@ -199,7 +199,7 @@ finish(); // 打印汇总（含失败名单）与 SUMMARY 行，按失败数设�
 约定：
 
 - 一支文件只挂一个 `suite()`（finish 会 process.exit），文件内分主题用 `section()`。
-- 不引入测试框架，不写无头浏览器测试——浏览器侧的诊断走 HUD 读数（见 src/interaction/hints/index.js 的 createInteractionHints），node 只测纯逻辑。
+- 不引入测试框架，不写无头浏览器测试——浏览器侧的诊断走 HUD 读数（见 src/l2d/interaction/hints/index.js 的 createInteractionHints），node 只测纯逻辑。
 - 依赖真实资产的测试放 asset/ 且缺资产时跳过；依赖 Cubism Core 全局的（test_interaction）import 前先 `loadCubismCore()`。
 - 机器步进用假时钟（自己累加 `1/60` 逐帧调 `step`），不 sleep 真实时间。
 - **机器一律按条目 id 取**（machinesById/machineById）：orch.machines 的顺序 = entries 数组顺序而非 id 序，entries 中部插条目后位置解构会整体错位（trigger_types 段曾因此 6 项假失败）。

@@ -1,12 +1,12 @@
 /** 舞台生命周期：pixi Application 创建/销毁、DPR 监听、原生指针监听挂摘、ticker 装配
  * （提示层/涟漪/誓约戒指/HUD 每帧回调/FPS 采样）、ResizeObserver 重取景。
- * 消费方 L2dStage.vue（onMounted 调 mount、onBeforeUnmount 调 unmount）。 */
+ * 消费方 Stage.vue（onMounted 调 mount、onBeforeUnmount 调 unmount）。 */
 import { Application, Ticker } from 'pixi.js'
-import { createInteractionHints } from '../../interaction'
-import { createClickEffect } from '../../l2d/fx/clickEffect'
+import { createInteractionHints } from '../../l2d/interaction'
+import { createClickEffect } from '../../stage/clickEffect'
 import { createOathRing } from '../../l2d/fx/ring'
 import { createTickerCallback } from '../../l2d/hud/index.js'
-import { mountModel } from '../../l2d/mount/index.js'
+import { mountModel } from '../../stage/mount.js'
 
 /**
  * @param deps ctx 舞台上下文、canvasHost 模板 ref、gestures 手势处理器（createGestures 产物）、

@@ -7,7 +7,7 @@
 import {
   DragMachine,
   DragOrchestrator,
-} from "../../../src/dragmachine/index.js";
+} from "../../../src/l2d/dragmachine/index.js";
 import { machinesById, machineById } from "../helpers/machines.mjs";
 import {
   stubLocalStorage,

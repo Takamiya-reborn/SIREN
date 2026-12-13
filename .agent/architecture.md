@@ -1,31 +1,46 @@
 # 架构与任务→文件映射
 
-碧蓝航线 Live2D 皮肤查看器：从游戏客户端提取资源，重组为标准 Cubism 模型（moc3 v4/v5），在浏览器中还原动画与交互；ani 类动态皮肤（spine 骨架，见 spine.md）走独立提取与挂载链。技术栈 Vue 3 + Vite + PixiJS 6 + pixi-live2d-display + @pixi-spine/all-3.8，工具链纯 Node（见 extract.md）。
+碧蓝航线 Live2D 皮肤查看器：从游戏客户端提取资源，重组为标准 Cubism 模型（moc3 v4/v5），在浏览器中还原动画与交互；ani 类动态皮肤（spine 骨架，见 spine.md）走独立提取与挂载链。技术栈 Vue 3 + Vite + PixiJS 6 + pixi-live2d-display + @pixi-spine/all-4.1，工具链纯 Node（见 extract.md）。
 
 锚点格式为「文件 + 函数符号」，grep 函数名即达实现；改代码时同步更新本文锚点。
 
-## 查看器运行时（src/l2d/）
+## 查看器运行时（src/stage/ + src/l2d/ + src/spine/）
+
+src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目录；src/l2d/ 与 src/spine/ 是两条平行的皮肤链（mesh 命中由 l2d 挂载链经 ctx.meshHitTest 注入给手势层，spine 走 ctx.spineInteract 分支）。
+
+**舞台共享层（src/stage/）**
 
 | 逻辑 | 位置 |
 |---|---|
-| 挂载总入口（url 以 .spine.json 结尾分流 spine 链，两条链均动态 import） | mount/index.js `mountModel()` |
-| L2D 挂载链（时序令牌、复位缓动登记、Breath 移除、trackMotionStart 补账、编排器装配、入口 idle） | mount/l2dMount.js `mountL2dModel()` |
-| 揭幕时序（形态切换闸门等待循环 + 两帧后揭幕序列，两链共用） | mount/reveal.js `waitRevealGate()` / `scheduleReveal()` |
-| 挂载内嵌诊断（锚点元凶自动取证、60 帧探针） | mount/diagnostics.js `maybeAnchorSweep()` / `installFrameProbe()` |
-| Ani（spine）皮肤挂载链（皮肤激活、分层预制体、宿主钩子） | mount/spineMount.js `mountSpineModel()` / `applySkin()` / `startPart()` |
-| spine 取景几何（hitArea 优先 → 内容分位数框 → 全包围盒） | mount/spineFit.js `fitSpine()` / `attachmentBoxes()` |
-| 动作播放、动作变体切换、就地复位 | motion/actions.js `createActions()` → `playMotion()` / `resetInteraction()` / `handleHitAreas()` |
-| 拖拽视线跟随与手势分发 | gestures.js `createGestures()` → `followGaze()` / `resetGaze()` / `machineZonesAt()` |
+| 挂载总入口（url 以 .spine.json 结尾分流 spine 链，两条链均动态 import） | mount.js `mountModel()` |
+| 揭幕时序（形态切换闸门等待循环 + 两帧后揭幕序列，两链共用） | reveal.js `waitRevealGate()` / `scheduleReveal()` |
+| 拖拽视线跟随与手势分发（mesh 命中消费 ctx.meshHitTest 注入） | gestures.js `createGestures()` → `followGaze()` / `resetGaze()` / `machineZonesAt()` |
 | 相机取景与锚点（游戏三层取景链 + 按宽适配 + userView 三轴、spine 分支转发，语义见 runtime.md 取景节） | camera.js `createCamera()` → `fitModel()` / `measureScene()` / `pickAnchorX()` |
+| 触点涟漪（游戏 ui/clickeffect 同构，类型无关） | clickEffect.js `createClickEffect()` → `spawn()` / `updateParticle()` |
+
+**L2D 皮肤链（src/l2d/）**
+
+| 逻辑 | 位置 |
+|---|---|
+| L2D 挂载链（时序令牌、复位缓动登记、Breath 移除、trackMotionStart 补账、编排器装配、入口 idle、ctx.meshHitTest 登记） | mount/l2dMount.js `mountL2dModel()` |
+| 挂载内嵌诊断（锚点元凶自动取证、60 帧探针） | mount/diagnostics.js `maybeAnchorSweep()` / `installFrameProbe()` |
+| 动作播放、动作变体切换、就地复位 | motion/actions.js `createActions()` → `playMotion()` / `resetInteraction()` / `handleHitAreas()` |
 | 誓约戒指（Paramring 逐帧写） | fx/ring.js `RING_PARAM` / `createOathRing()` |
 | 调色板 keyform 颜色动画 | fx/palette.js `installPalette()`；渲染补丁 fx/colorPatches.js `installColorPatch()` |
 | effect 组常驻氛围层（贝塞尔曲线采样叠加） | fx/ambient.js `loadAmbient()` / `sampleCurve()` |
-| 触点涟漪（游戏 ui/clickeffect 同构） | fx/clickEffect.js `createClickEffect()` → `spawn()` / `updateParticle()` |
 | 曲线目标序归一化（混排修复的运行时侧） | motion/patches.js `normalizeCurveTargetOrder()` / `installMotionPatches()` |
 | 参数覆写层 | hud/paramOverride.js `createParamOverride()` |
 | HUD 数据侧（含取景三轴注入 view 组） | hud/index.js `createTickerCallback()` → `motionDiffReadout()` / `overrideReadout()` / `paramListReadout()` / `view`；差分采样 motion/diff.js `diffMotion()` |
 
-## 交互层（src/dragmachine/ + src/interaction/）
+**spine 皮肤链（src/spine/）**
+
+| 逻辑 | 位置 |
+|---|---|
+| Ani（spine）皮肤挂载链（皮肤激活、分层预制体、宿主钩子） | mount/spineMount.js `mountSpineModel()` / `applySkin()` / `startPart()` |
+| spine 取景几何（hitArea 优先 → 内容分位数框 → 全包围盒） | mount/spineFit.js `fitSpine()` / `attachmentBoxes()` |
+| 挂载内嵌诊断（停格取证看门狗） | mount/diagnostics.js `installSpineFreezeWatchdog()` |
+
+## 交互层（src/l2d/dragmachine/ + src/l2d/interaction/）
 
 | 逻辑 | 位置 |
 |---|---|
@@ -36,7 +51,7 @@
 | 数学件与阈值（SmoothDamp、fixRange） | dragmachine/math.js `smoothDamp()` / `fixRange()` |
 | 编排器壳（路由面、指针分发、按压锁、白名单检查、复位） | dragmachine/orchestrator.js `DragOrchestrator` / `loadL2dConfig()` |
 | 播放路由（activeData 应用、idle 变体切换、播放状态回报） | dragmachine/playRoute.js `onActionApply()` / `applyActiveData()` / `noteMotionStart()` |
-| 下棋小游戏（type 15/16 棋局） | dragmachine/xiaqi.js `xiaqiClick()` / `xiaqiCheckFinish()` |
+| 下棋小游戏（type 15/16 棋局） | dragmachine/chess.js `xiaqiClick()` / `xiaqiCheckFinish()` |
 | 机器参数图层（Override/Additive/Multiply 两阶段叠加） | dragmachine/layers.js `layerEntries()` / `restoreLayer()` / `applyLayer()` |
 | HUD 读数聚合 | dragmachine/readouts.js `gateInfo()` / `hudInfo()` |
 | 触发处理器分发 | dragmachine/triggers.js `TRIGGER_HANDLERS` |
@@ -50,7 +65,7 @@
 
 ## 前端界面
 
-- App.vue 总入口；components/stage/（L2dStage.vue 舞台壳 + stageContext.js ctx 工厂 + stageLifecycle.js pixi 装配/销毁 + usePersistedFlag.js 持久化开关）；components/hud/（HudPanel.vue 面板壳 + Toolbar.vue 工具排 + GroupSection.vue 折叠组壳 + groups/ 六面板组 + panelGroups.js 分组开合持久化 + panel.css 共享样式）；components/sidebar/（SkinTab.vue 皮肤页 + useSkinFilters.js 筛选状态 + StateTab.vue 状态页 + ScrollBar.vue）；components/PullDialog.vue 拉取浮层。
+- App.vue 总入口；components/stage/（Stage.vue 双类型通用舞台壳 + stageContext.js ctx 工厂 + stageLifecycle.js pixi 装配/销毁 + usePersistedFlag.js 持久化开关）；components/hud/（HudPanel.vue 面板壳 + Toolbar.vue 工具排 + GroupSection.vue 折叠组壳 + groups/ 六面板组 + panelGroups.js 分组开合持久化 + panel.css 共享样式）；components/sidebar/（SkinTab.vue 皮肤页 + useSkinFilters.js 筛选状态 + StateTab.vue 状态页 + ScrollBar.vue）；components/PullDialog.vue 拉取浮层。
 
 ## 提取与工具链（scripts/）
 

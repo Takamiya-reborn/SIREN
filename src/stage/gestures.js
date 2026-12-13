@@ -1,5 +1,4 @@
-/** 指针手势状态机（原生 DOM 事件，模拟 Unity 端控制器）：视线目标是当前指针位置，按住才跟随、松手回正（focusController 内部缓动过渡）；松手时位移小于阈值算点击、否则算拖拽（触发 touch_drag 分区而非 touch_idle 分区）。按下先尝试机器分区分流（拖拽参数机接管），未消费再走 meshHitTest 精确命中 -> 状态机播放路径。spine 皮肤（无 internalModel）走 ctx.spineInteract 的预制体触区矩形（交互状态机，spine/interaction.js）。读 ctx.app / ctx.model / ctx.orch / ctx.spineInteract / ctx.dragScale / ctx.actions.handleHitAreas，写 ctx.lastGesture。 */
-import { meshHitTest } from "../interaction";;
+/** 指针手势状态机（原生 DOM 事件，模拟 Unity 端控制器）：视线目标是当前指针位置，按住才跟随、松手回正（focusController 内部缓动过渡）；松手时位移小于阈值算点击、否则算拖拽（触发 touch_drag 分区而非 touch_idle 分区）。按下先尝试机器分区分流（拖拽参数机接管），未消费再走 mesh 命中精确命中 -> 状态机播放路径。spine 皮肤（无 internalModel）走 ctx.spineInteract 的预制体触区矩形（交互状态机，spine/interaction.js）。mesh 命中函数由 L2D 挂载链经 ctx.meshHitTest 注入（本层不 import 类型目录，spine 链不登记）。读 ctx.app / ctx.model / ctx.orch / ctx.spineInteract / ctx.meshHitTest / ctx.dragScale / ctx.actions.handleHitAreas，写 ctx.lastGesture。 */
 
 // 游戏内：松手时位移小于阈值算点击、否则算拖拽
 const DRAG_THRESHOLD = 10;
@@ -7,7 +6,7 @@ const DRAG_THRESHOLD = 10;
 const GAZE_START_THRESHOLD = 3;
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）
+ * @param ctx 舞台上下文（见 stage/Stage.vue）
  * @returns {{ onPointerDown, onPointerMove, onPointerUp, onPointerCancel }} 绑定到 canvas 的四个原生指针监听器
  */
 export function createGestures(ctx) {
@@ -39,8 +38,8 @@ export function createGestures(ctx) {
     const model = ctx.model;
     const orch = ctx.orch;
     // 换模型窗口期 ctx.model 已指向未揭幕的新模型，不可交互
-    if (!orch || !model || !model.visible) return [];
-    const hits = meshHitTest(model, x, y);
+    if (!orch || !model || !model.visible || !ctx.meshHitTest) return [];
+    const hits = ctx.meshHitTest(model, x, y);
     const areas = model.internalModel.hitAreas ?? {};
     const zones = [];
     for (const name of hits) {
@@ -143,7 +142,7 @@ export function createGestures(ctx) {
     }
     if (!ctx.model?.internalModel) return;
     // 松手点做网格级精确命中（游戏 CubismRaycaster 语义；model.tap 内部是包围盒 hitTest，这里直接算好命中名单直呼 handleHitAreas 绕开它）：点击走 idle/head/body 分区，拖拽走 touch_drag 分区
-    const hits = meshHitTest(ctx.model, x, y); // 纯查询,无副作用
+    const hits = ctx.meshHitTest(ctx.model, x, y); // 纯查询,无副作用
     // 落点诊断：留痕目的是区分"点了没反应"时到底命中了什么——handleHitAreas 路径不写触发链，这里把实际命中的分区名单交代进触发链，路由问题可排查
     // "未达机器分区"是常态不是异常：摸头/摸身体/touch_special 等本就没有机器（ship_l2d 无此分区），点击本就该由 C# 反应路径（handleHitAreas）接手播放
     if (hits.length) {

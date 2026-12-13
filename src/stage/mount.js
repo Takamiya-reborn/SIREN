@@ -5,7 +5,7 @@
  */
 
 /**
- * @param ctx 舞台上下文（见 stage/L2dStage.vue）：要求 ctx.camera（camera.js）、
+ * @param ctx 舞台上下文（见 stage/Stage.vue）：要求 ctx.camera（camera.js）、
  *   ctx.actions（actions.js）、ctx.hintsCtl（hints 提示层控制器）已就位
  * @param {string} url 模型 model3.json 地址
  */
@@ -17,10 +17,10 @@ export async function mountModel(ctx, url) {
   // 使 pixi-spine 不进舞台主包
   try {
     if (url.endsWith(".spine.json")) {
-      const { mountSpineModel } = await import("./spineMount.js");
+      const { mountSpineModel } = await import("../spine/mount/spineMount.js");
       return await mountSpineModel(ctx, url);
     }
-    const { mountL2dModel } = await import("./l2dMount.js");
+    const { mountL2dModel } = await import("../l2d/mount/l2dMount.js");
     ctx._mounting = true;
     try {
       await mountL2dModel(ctx, url);

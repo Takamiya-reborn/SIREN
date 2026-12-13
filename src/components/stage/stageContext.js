@@ -25,9 +25,11 @@ export function createStageContext({ status, currentMotion, hud, fill, emit }) {
     // offX/offY 是视口宽/高比例的平移量；camera.fitModel 消费，set 后重适配
     userView: { zoom: 1, offX: 0, offY: 0 },
     dragScale: 1,
+    // mesh 命中函数（L2D 挂载链登记，gestures 消费；spine 链不登记，手势走 spineInteract 分支）
+    meshHitTest: null,
     lastGesture: 'tap',
-    // 形态切换黑幕桥：L2dStage 注入 (on: boolean) => void，App 经 stage.curtain 置位、
-    // 挂载总入口收场时撤下（mount/index.js settle）
+    // 形态切换黑幕桥：Stage 注入 (on: boolean) => void，App 经 stage.curtain 置位、
+    // 挂载总入口收场时撤下（stage/mount.js settle）
     _curtain: null,
     status,
     currentMotion,

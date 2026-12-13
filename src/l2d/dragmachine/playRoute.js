@@ -39,7 +39,7 @@ export async function onActionApply(o, machine, action, activeData) {
     // playAction 返回引擎的真实播放结果（async）：拒播时 activeData 不入账，否则 idle 变体号/白名单会记到一次没播出去的动作上
     // 先切路径的变体号是唯一例外——游戏侧该路径无失败形态（见上），变体先行落账与播出强绑定
     const played = await o.playAction(action);
-    // debug 读数：触发链关键步，debugHook 接线见 l2d/mount/index.js
+    // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
     o.debug?.(
       `${machine.parameterName} 触发 ${action}` +
         // type 10 的触发由 step 里归一化进度自动判定（DRAG_ANIMATION_PLAY），非点击路径
@@ -141,7 +141,7 @@ export function idleClipFor(o, index) {
   return o.idleIndexMap[index] ?? o.idleIndexMap[0] ?? "idle";
 }
 
-// ---- 播放状态回报（L2dStage 挂到 motionManager 事件上）----
+// ---- 播放状态回报（Stage 挂到 motionManager 事件上）----
 
 /** @param clipName 起播的 clip 名
  * @param idle 是否 idle 组（idle 是循环氛围动作，库内循环动作永不 isFinished、不产生 motionFinish，不能占用"反应动作播放中"状态——否则 isPlaying 永久滞留 true，点击触发恒被拦）
