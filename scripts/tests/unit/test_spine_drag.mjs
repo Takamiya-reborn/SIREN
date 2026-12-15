@@ -82,3 +82,16 @@ test("parseShipDragDatas 全表提取", () => {
   const table = parseShipDragDatas(CONST_TEXT);
   assert.deepEqual(Object.keys(table), ["I404_2", "zhuzi_2_DOA", "gated"]);
 });
+
+test("multiple_face 非空时落产物（数字动作偏移表），空表不落", () => {
+  const withMf = bakeSpineDragData(
+    CONST_TEXT.replace("multiple_face = {},", `multiple_face = {name = {"I404_2"}, data = {{"normal", 0}, {"ex", 5}}},`),
+    "I404_2",
+  );
+  assert.deepEqual(withMf.multipleFace, {
+    names: ["I404_2"],
+    data: [["normal", 0], ["ex", 5]],
+  });
+  const withoutMf = bakeSpineDragData(CONST_TEXT, "I404_2");
+  assert.equal(withoutMf.multipleFace, undefined);
+});

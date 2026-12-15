@@ -15,8 +15,9 @@ const SLOT0_CONSTS = { drag_type_normal: "normal", drag_type_list: "list" };
 
 /** 从 src 的 at 位置起解析一个 Lua 值（表/字符串/数字/布尔/slot0 引用），返回 [value, nextIndex]。
  * 只覆盖配置数据的语法面：花括号表、裸标识符键与 ["名"] 键、双引号字符串（含 \" 转义）、
- * 十进制数、true/false、slot0.<名>。注释与长括号字符串不在数据文件中出现，不处理。 */
-function parseLuaValue(src, at) {
+ * 十进制数、true/false、slot0.<名>。注释与长括号字符串不在数据文件中出现，不处理。
+ * 导出给同语法的配置表解析方（ship_skin_expression 等烘焙模块）共用。 */
+export function parseLuaValue(src, at) {
   let i = at;
   const ws = () => {
     while (i < src.length && /\s/.test(src[i])) i++;
@@ -173,6 +174,20 @@ export function bakeSpineDragData(constText, painting) {
       name: a.name,
       ignore: Array.isArray(a.ignore) ? a.ignore : [],
     }));
+  }
+  // 表情层数字动作偏移（游戏 getMultipFaceAction）：{name: 分区名名单, data: [[待机名, offset]...]}。
+  // SetAction（任意轨）时动作名可解析为 ≥0 数字且当前待机名命中 data 行 → 数字 + offset；
+  // multipleFaceFlag 按当前分区名（单骨架 = 变体名）是否在 name 名单开启。空表不落字段。
+  if (
+    raw.multiple_face &&
+    Array.isArray(raw.multiple_face.name) &&
+    Array.isArray(raw.multiple_face.data) &&
+    raw.multiple_face.data.length
+  ) {
+    out.multipleFace = {
+      names: raw.multiple_face.name,
+      data: raw.multiple_face.data,
+    };
   }
   return out;
 }

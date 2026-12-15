@@ -33,6 +33,10 @@ import {
   packAstcTexture,
 } from "./texture.js";
 import { isSpineBundle, bakeSpine } from "./spineBake.js";
+import {
+  bakeSpineExpression,
+  bakeSpineProfile,
+} from "./spineExpression.js";
 import { toU8, crc32 } from "./bytes.js";
 
 // 模型 id -> 角色目录名：fulici_2 -> fulici，shengluyisi_2 -> shengluyisi
@@ -100,7 +104,7 @@ function spineDisplayName(templateText, modelId) {
  *   mainBundleBytes   主 bundle 字节（精确大小 Uint8Array）
  *   resBundleBytes    spine 皮肤的 <id>_res 字节；无则按 changeskin 判定分支或抛缺资源对
  *   textureMode       "png"（默认，CLI，ASTC 解码成 PNG）| "astc"（移动端，原始块直通）
- *   lua               { shipL2d, shipSkinTemplate, mainuiShift, spineDragConst, characterVoice, skinWords, skinWordsExtra } 文本；null 跳过 l2d.json/profile.json（基础模型不受影响）
+ *   lua               { shipL2d, shipSkinTemplate, mainuiShift, spineDragConst, spineExpression, spineExpressionEx, characterVoice, skinWords, skinWordsExtra } 文本；null 跳过 l2d.json/profile.json/expression（基础模型不受影响）
  *   skinRef           l2d.json 烘焙的皮肤引用（id 或 painting 名，缺省用 id）
  *   includeInventory  是否产出 <id>.inventory.json（逆向参考，移动端传 false）
  *   bundlePath        inventory.json 的 bundle 标注（来源路径记录，CLI 传相对路径）
@@ -129,6 +133,27 @@ export async function extractSkin(opts) {
 
   const bundle = await loadBundleFromBytes(mainBundleBytes);
   const emitImage = makeEmitImage(textureMode, pngEncode);
+  // spine 档案页词条清单（<id>.profile.json，游戏 voice_name 标签）：character_voice
+  // 快照缺失/模板无该 painting/词条全被滤掉时跳过（面板回退内置类别清单）
+  const emitSpineProfile = async (dir) => {
+    if (!lua?.characterVoice) return;
+    try {
+      const profile = bakeSpineProfile({
+        characterVoiceText: lua.characterVoice,
+        templateText: lua.shipSkinTemplate,
+        wordsText: lua.skinWords,
+        wordsExtraText: lua.skinWordsExtra,
+        painting: id,
+      });
+      if (!profile?.entries?.length) return;
+      sink(dir, `${id}.profile.json`, jsonBytes(profile, null, 2));
+      info(
+        `  profile: ${dir}/${id}.profile.json（${profile.entries.length} 词条按钮）`,
+      );
+    } catch (e) {
+      warn(`spine profile.json 烘焙失败，已跳过: ${e.message}`);
+    }
+  };
 
   // --- Ani（spine）皮肤分支：主 bundle 只有 SkeletonGraphic 预制体，骨架数据在 <painting>_res
   if (isSpineBundle(bundle)) {
@@ -169,8 +194,17 @@ export async function extractSkin(opts) {
           emitImage,
           onProgress,
           dragConst: lua?.spineDragConst ?? null,
+          expression: bakeSpineExpression({
+            baseText: lua?.spineExpression ?? null,
+            exText: lua?.spineExpressionEx ?? null,
+            templateText: lua?.shipSkinTemplate ?? null,
+            wordsText: lua?.skinWords ?? null,
+            wordsExtraText: lua?.skinWordsExtra ?? null,
+            painting: id,
+          }),
         },
       );
+      await emitSpineProfile(dir);
       onProgress(100, "完成");
       info(
         `spine 皮肤烘焙完成: ${meta.name}（${meta.variants.length} 个骨架变体）-> ${dir}`,
@@ -190,8 +224,18 @@ export async function extractSkin(opts) {
         onProgress,
         // spinepaintingconst.lua 文本（拖拽交互配置源）；缺快照传 null，产物无 dragData 字段
         dragConst: lua?.spineDragConst ?? null,
+        // ship_skin_expression(+_ex) 烘焙产物（表情差分映射）；缺快照传 null，无表情层
+        expression: bakeSpineExpression({
+          baseText: lua?.spineExpression ?? null,
+          exText: lua?.spineExpressionEx ?? null,
+          templateText: lua?.shipSkinTemplate ?? null,
+          wordsText: lua?.skinWords ?? null,
+          wordsExtraText: lua?.skinWordsExtra ?? null,
+          painting: id,
+        }),
       },
     );
+    await emitSpineProfile(dir);
     onProgress(100, "完成");
     info(
       `spine 皮肤烘焙完成: ${meta.name}（${meta.variants.length} 个骨架变体）-> ${dir}`,

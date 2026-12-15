@@ -274,8 +274,9 @@ function readTableById(text, re, id) {
   return null;
 }
 
-// character_voice 全量词条，按 profile_index 排序（游戏 UpdateCvList 同序）
-function readCharacterVoice(text) {
+// character_voice 全量词条，按 profile_index 排序（游戏 UpdateCvList 同序）。
+// 导出给 spine 档案页词条烘焙（bakeSpineProfile）共用。
+export function readCharacterVoice(text) {
   const matches = [...text.matchAll(LUA_VOICE_RE)];
   return matches
     .map((match, index) => ({
@@ -286,8 +287,8 @@ function readCharacterVoice(text) {
 }
 
 // 同舰组的默认皮肤（SKIN_TYPE_DEFAULT = -1，取最低 id）：台词数据缺皮肤条目时游戏
-// ShipWordHelper 回退默认皮肤，这里用同一语义
-function findDefaultSkinId(templateText, shipGroup) {
+// ShipWordHelper 回退默认皮肤，这里用同一语义。导出给 spine 档案页词条烘焙共用。
+export function findDefaultSkinId(templateText, shipGroup) {
   const matches = [...templateText.matchAll(LUA_TEMPLATE_RE)];
   let found = null;
   for (let index = 0; index < matches.length; index++) {

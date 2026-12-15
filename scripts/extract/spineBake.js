@@ -162,21 +162,22 @@ function resolveHitAreaRects(mainBundle) {
   const hitArea = resolveHitAreaContainer(mainBundle);
   if (!hitArea) return null;
   const containerRect = rectFromRt(hitArea.rt);
-  const rects = {};
+  const rects = [];
   for (const child of hitArea.rt.m_Children ?? []) {
     const go = hitArea.goByTransform.get(String(child.m_PathID));
     const name = hitArea.nameByGo.get(go);
     const rt = hitArea.rtByGo.get(go);
     if (!name || !rt) continue;
     const rect = rectFromRt(rt);
-    rects[name] = {
+    rects.push({
+      name,
       cx: containerRect.cx + rect.cx,
       cy: containerRect.cy + rect.cy,
       width: rect.width,
       height: rect.height,
-    };
+    });
   }
-  return Object.keys(rects).length ? rects : null;
+  return rects.length ? rects : null;
 }
 
 /**
@@ -197,6 +198,7 @@ export async function bakeSpine(
     onProgress = () => {},
     warn = console.warn,
     dragConst = null,
+    expression = null,
   },
 ) {
   const res = resBundle;
@@ -362,6 +364,8 @@ export async function bakeSpine(
   if (hitAreaRects) meta.hitAreas = hitAreaRects;
   const dragData = bakeSpineDragData(dragConst, modelId);
   if (dragData) meta.dragData = dragData;
+  // 表情差分映射（ship_skin_expression(+_ex) 烘焙产物）：语音词条类别 → track 1 表情动画名
+  if (expression) meta.expression = expression;
   if (composition) {
     // 有序分区表：挂载层按此序同时挂全部分区叠出完整人形（分层预制体语义）
     meta.parts = variants
