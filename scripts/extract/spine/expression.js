@@ -10,18 +10,18 @@
 //   按追加词序号展开成 ex.main_<wordsMain+k> 分档，运行时只剩统一的分档扫描。
 // 查表大小写不敏感：表键带原大小写（I404_2/*_DOA），本地目录名全小写；表键无冲突，放宽安全。
 
-import { parseLuaValue } from "./spineDrag.js";
+import { parseLuaValue } from "./obfLua.js";
 import {
+  LUA_WORDS_EXTRA_RE,
+  LUA_WORDS_RE,
   findDefaultSkinId,
   readCharacterVoice,
   readTemplateByPainting,
-} from "./lua.js";
+  tierText,
+} from "../core/lua.js";
 
-// 词表条目锚点（_G.pg.base.ship_skin_words[id] = {，与 lua.js 的 profile 烘焙同源）
-const LUA_WORDS_RE = /^_G\.pg\.base\.ship_skin_words\[(\d+)\] = \{$/gm;
-const LUA_WORDS_EXTRA_RE =
-  /^\tpg\.base\.ship_skin_words_extra\[(\d+)\] = \{$/gm;
-
+// 词表条目读取（_G.pg.base.ship_skin_words[id] = {）：条目值走混淆 Lua 值解析器，
+// 字符串转义语义（\n/\t）与 parseLuaValue 一致，与 core/lua.js 的 LuaParser 路径有意分开
 function readTableById(text, re, id) {
   const matches = [...text.matchAll(re)];
   for (let index = 0; index < matches.length; index++) {
@@ -32,13 +32,6 @@ function readTableById(text, re, id) {
     }
   }
   return null;
-}
-
-// 差分词段的 tier 取值：{ [阈值, "a|b|c"] } 单档数组（查看器全解锁语义取唯一档），
-// 兼容直接落字符串的旧格式
-function tierText(value) {
-  if (Array.isArray(value) && value.length) return String(value[0][1] ?? "");
-  return typeof value === "string" ? value : "";
 }
 
 // 主界面词槽位数：{ base: 词表 main 槽数, extra: words_extra.main_extra 追加段槽数 }。

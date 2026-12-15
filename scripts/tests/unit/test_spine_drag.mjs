@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   parseShipDragDatas,
   bakeSpineDragData,
-} from "../../../scripts/extract/spineDrag.js";
+} from "../../../scripts/extract/spine/drag.js";
 
 const CONST_TEXT = `slot0 = class("SpinePaintingConst")
 slot0.drag_type_normal = 1

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   bakeSpineExpression,
   countMainWords,
-} from "../../../scripts/extract/spineExpression.js";
+} from "../../../scripts/extract/spine/expression.js";
 
 const BASE_TEXT = `(function ()
 \tpg.base.ship_skin_expression.yunlong_2 = {
