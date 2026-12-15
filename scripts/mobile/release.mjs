@@ -19,7 +19,7 @@ import path from "path";
 import { spawnSync } from "child_process";
 import { fileURLToPath } from "url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const die = (msg) => {
   console.error(`[release] ${msg}`);
   process.exit(1);
@@ -65,7 +65,7 @@ if (pkg.version !== version) {
 }
 
 // 4) 复用 build_apk.mjs 全量构建（vite build -> cap sync -> gradle assembleDebug）
-const buildScript = path.join(root, "scripts", "build_apk.mjs");
+const buildScript = path.join(root, "scripts", "mobile", "build_apk.mjs");
 console.log("[release] 开始构建（debug 包）...");
 const r = spawnSync(process.execPath, [buildScript], {
   stdio: "inherit",

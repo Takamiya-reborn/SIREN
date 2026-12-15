@@ -5,9 +5,10 @@
 分支铁律（merge 单向下行、共享文件归属回 main、lockfile 冲突解法等）见 [conventions.md](conventions.md)「分支工作流」节；本分支职责：吸收 main 更新保证功能同步，只叠移动端壳代码。
 
 ## 构建链路
-- `npm run apk`（scripts/build_apk.mjs）= vite build → cap sync → gradle → 产物提升 android/SIREN.apk；`--skip-web` 只跑 gradle。环境要点（JDK 21 自动探测 / sdk.dir 正斜杠 / GRADLE_USER_HOME=.tmp/gradle-home）见脚本头注。
-- `npm run release <版本号>`（scripts/release.mjs）= 写回版本号 → 复用 build_apk.mjs 全量 debug 构建 → 产物改名归档 release/SIREN-v<版本>.apk（仓库根 gitignore 目录，与 android/SIREN.apk 开发产物分开）。版本号唯一来源是 android/app/build.gradle（versionCode = major*10000 + minor*100 + patch 推导，versionName 直写），package.json version 只跟随；产出 debug 签名包可直接分发。
-- lua 随包基线 public/lua/（gitignore）由构建期供给（本地 .tmp/lua/CN 快照优先，curl 社区仓库兜底）；lua.js 三层取数（随包 → IndexedDB → 社区双源）。
+- `npm run apk`（scripts/mobile/build_apk.mjs）= vite build → cap sync → gradle → 产物提升 android/SIREN.apk；`--skip-web` 只跑 gradle。环境要点（JDK 21 自动探测 / sdk.dir 正斜杠 / GRADLE_USER_HOME=.tmp/gradle-home）见脚本头注。
+- `npm run release <版本号>`（scripts/mobile/release.mjs）= 写回版本号 → 复用 build_apk.mjs 全量 debug 构建 → 产物改名归档 release/SIREN-v<版本>.apk（仓库根 gitignore 目录，与 android/SIREN.apk 开发产物分开）。版本号唯一来源是 android/app/build.gradle（versionCode = major*10000 + minor*100 + patch 推导，versionName 直写），package.json version 只跟随；产出 debug 签名包可直接分发。
+- lua 随包基线 public/lua/（gitignore）由构建期供给（本地 .tmp/lua/CN 快照优先，curl 社区仓库兜底）；lua.js 三层取数（随包 → IndexedDB → 社区双源），清单含表情差分两张表（ship_skin_expression / _ex，spine 表情层烘焙源）。社区仓库已按 `<服务器>/` 前缀分目录（CN/…），无前缀旧路径 404——lua.js 与 build_apk 兜底均已改 CN/ 前缀。
+- 启动图标由 scripts/mobile/gen_launcher_icons.mjs 从 public/logo.png 生成全部密度 mipmap（自适应前景保留透明由背景层垫色，legacy/round 黑底合成）；logo 更新后重跑该脚本，垫色在 res/values/ic_launcher_background.xml。
 
 ## ASTC 直通（P2a）
 - 注入点是 `Texture.fromURL`（astcTexture.js + blob URL 注册表），非 Loader parse 插件——pixi-live2d-display 0.4 贴图不走 Loader；v6 CompressedTextureResource 对 ASTC 不可用，自写 AstcResource。

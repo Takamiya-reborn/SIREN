@@ -1,7 +1,7 @@
 // APK 一键构建：vite build -> cap sync -> gradle assembleDebug -> 产物复制到 android/SIREN.apk。
 //
 // 用法:
-//     node scripts/build_apk.mjs [--release] [--skip-web]
+//     node scripts/mobile/build_apk.mjs [--release] [--skip-web]
 //
 // 选项:
 //     --release    构建未签名 release 包（默认 debug，可直接 adb install）
@@ -22,7 +22,7 @@ import path from "path";
 import { spawnSync } from "child_process";
 import { fileURLToPath } from "url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const androidDir = path.join(root, "android");
 const args = process.argv.slice(2);
 const release = args.includes("--release");
@@ -95,11 +95,14 @@ const LUA_FILES = [
   ["sharecfg/ship_l2d.lua", "ship_l2d.lua"],
   ["sharecfgdata/ship_skin_template.lua", "ship_skin_template.lua"],
   ["sharecfg/ship_skin_newmainui_shift.lua", "ship_skin_newmainui_shift.lua"],
-  // spine 拖拽交互配置与档案页三张表（spine dragData / profile.json 烘焙源，可选）
+  // spine 拖拽交互配置、档案页三张表与表情差分两张表（spine dragData / profile.json /
+  // expression 烘焙源，可选）
   ["view/ship/spinepaintingconst.lua", "spinepaintingconst.lua"],
   ["sharecfg/character_voice.lua", "character_voice.lua"],
   ["sharecfgdata/ship_skin_words.lua", "ship_skin_words.lua"],
   ["sharecfg/ship_skin_words_extra.lua", "ship_skin_words_extra.lua"],
+  ["sharecfg/ship_skin_expression.lua", "ship_skin_expression.lua"],
+  ["sharecfg/ship_skin_expression_ex.lua", "ship_skin_expression_ex.lua"],
 ];
 const provisionLua = () => {
   const outDir = path.join(root, "public", "lua");
@@ -108,12 +111,15 @@ const provisionLua = () => {
     path.join(root, ".tmp", "lua", "CN"),
     "D:/Github/SIREN/.tmp/lua/CN", // 主分支检出（mobile 工作树常无 .tmp/lua）
   ];
+  // 社区仓库按 <服务器>/ 前缀分目录，随包基线固定取 CN
   const repoUrl = (rel) =>
-    `https://cdn.jsdelivr.net/gh/AzurLaneTools/AzurLaneLuaScripts@main/${rel}`;
+    `https://cdn.jsdelivr.net/gh/AzurLaneTools/AzurLaneLuaScripts@main/CN/${rel}`;
   for (const [rel, name] of LUA_FILES) {
     const dest = path.join(outDir, name);
     if (fs.existsSync(dest)) continue;
-    const localHit = snapshotRoots.map((r) => path.join(r, rel)).find((p) => fs.existsSync(p));
+    const localHit = snapshotRoots
+      .map((r) => path.join(r, rel))
+      .find((p) => fs.existsSync(p));
     if (localHit) {
       fs.copyFileSync(localHit, dest);
       console.log(`[apk] lua 随包: ${name} <- ${localHit}`);
@@ -124,7 +130,9 @@ const provisionLua = () => {
       });
       if (r.status !== 0 || !fs.existsSync(dest)) {
         fs.rmSync(dest, { force: true });
-        console.warn(`[apk] lua 随包失败: ${name}（本地快照与社区仓库均不可达，运行时降级）`);
+        console.warn(
+          `[apk] lua 随包失败: ${name}（本地快照与社区仓库均不可达，运行时降级）`,
+        );
       } else {
         console.log(`[apk] lua 随包: ${name} <- AzurLaneLuaScripts`);
       }

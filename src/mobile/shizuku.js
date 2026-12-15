@@ -3,7 +3,7 @@
 // 桌面 dev 环境无 Capacitor 宿主，本模块只在 App 内可用。
 
 import { registerPlugin, Capacitor } from "@capacitor/core";
-import { crc32 } from "../../scripts/extract/bytes.js";
+import { crc32 } from "../../scripts/extract/core/bytes.js";
 
 // 原生代理单例：platform.js 的 console 镜像也复用它（重复 registerPlugin 会告警）
 export const shizukuNative = registerPlugin("ShizukuFile");
@@ -61,7 +61,10 @@ export async function readText(path) {
  * bundle 分块拉取。onChunk(bytes, progress) 逐块回调（M4 提取 sink 直连，
  * 不攒整文件）；progress = { offset, total, pct }。返回 { size }。
  */
-export async function readBundle(path, { onChunk, chunkSize = READ_CHUNK } = {}) {
+export async function readBundle(
+  path,
+  { onChunk, chunkSize = READ_CHUNK } = {},
+) {
   const total = Number((await native.sizeOf({ path })).size);
   let offset = 0;
   for (;;) {
@@ -72,7 +75,11 @@ export async function readBundle(path, { onChunk, chunkSize = READ_CHUNK } = {})
     });
     const bytes = b64ToU8(base64);
     offset += bytesRead;
-    onChunk?.(bytes, { offset, total, pct: total ? Math.round((100 * offset) / total) : 100 });
+    onChunk?.(bytes, {
+      offset,
+      total,
+      pct: total ? Math.round((100 * offset) / total) : 100,
+    });
     if (bytesRead < chunkSize) break;
   }
   return { size: total };
