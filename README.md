@@ -169,7 +169,7 @@ npm run update      # 重拉 Lua 快照 + 刷新设备索引 + 重排目录
 
 ### Android 应用（mobile 分支）
 
-`mobile` 分支在主分支之上叠加 Capacitor Android 壳，把查看器打包为独立 Android 应用：整条"拉取 → 解包烘焙 → 上屏"链路在手机本地闭环，无需电脑、模拟器或 adb 数据线。详见该分支的 README。
+`mobile` 分支在主分支之上叠加 Capacitor Android 壳，把查看器打包为独立 Android 应用：整条"拉取 → 解包烘焙 → 上屏"链路在手机本地闭环，无需电脑、模拟器或 adb 数据线。游戏更新后皮肤目录自动重排适配（启动时对账设备资源版本，重排期间蒙版阻断提示），只有软件级功能改动才需要发新 APK。详见该分支的 README。
 
 ## 测试
 

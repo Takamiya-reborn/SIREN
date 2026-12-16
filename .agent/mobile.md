@@ -10,6 +10,17 @@
 - lua 随包基线 public/lua/（gitignore）由构建期供给（本地 .tmp/lua/CN 快照优先，curl 社区仓库兜底）；lua.js 三层取数（随包 → IndexedDB → 社区双源），清单含表情差分两张表（ship_skin_expression / _ex，spine 表情层烘焙源）。社区仓库已按 `<服务器>/` 前缀分目录（CN/…），无前缀旧路径 404——lua.js 与 build_apk 兜底均已改 CN/ 前缀。
 - 启动图标由 scripts/mobile/gen_launcher_icons.mjs 从 public/logo.png 生成全部密度 mipmap（自适应前景保留透明由背景层垫色，legacy/round 黑底合成）；logo 更新后重跑该脚本，垫色在 res/values/ic_launcher_background.xml。
 
+## 目录自动重排（游戏更新适配）
+
+- 启动对账（src/mobile/manifest.js）：`readGameIndex` 一次读全设备 hashes.csv（text + crc32 + spine 名单），以 **CRC32 + version-live2d.txt 版本串**对账 IndexedDB（siren-lua 库 files store，键 `catalogJson`/`catalogMeta`，src/mobile/catalog.js `resolveCatalog`）。一致零开销零重排；不一致或无产物且随包版本不匹配 → `regenCatalog`。
+- **L2D 名单源 = hashes-live2d.csv**（桌面 pull_bundles --index 同款类别索引，shizuku.js `readIndexText` 分块读）；设备 hashes.csv 总索引**不含 live2d/ 段**（0.0.1620 实测 0 行），总索引 live2d 段只作兜底。spine 名单 = 总索引 spinepainting/ 段（parseSpinePaintings 剔 _res/_asmr）。
+- 重排 = 居中蒙版阻断（App.vue `catalog-mask`，发起于挂载前故首帧即盖，重排期间禁止操作）：网络优先拉 Lua 三表（lua.js `loadCatalogLua`：网络 → IDB → 随包三层回退）→ `scripts/catalog_core.js` `buildCatalog`（纯函数，gen_catalog.js 同源下沉、无 node:*，compareSkinNames 也迁此，dev/models.js re-export 兼容）→ 产物进 IDB。成功展示 1.5s 放行；失败蒙版出「仍要继续」出口（防离线锁死），元数据不写、下次启动自愈重试。
+- 随包基线升格：新 APK 的 catalog.json 版本串与设备一致时直接升格为 IDB 产物免重排；无产物且基线版本一致时登记元数据免重排（新装/换机首启）。
+- 边界定案：重排重灌 `applyCatalog(resetReady=false)` 保 MODELS 就绪条目（重排期间拉取的皮肤不得被清，清了已挂载皮肤会从侧栏消失）；重排单飞（唯一入口 initManifest）；catalogJson/meta 分两条写，被杀缺 meta 下次自动重排。
+- build_apk.mjs LUA_FILES 补 name_code.lua / ship_data_statistics.lua（离线重排的显示名/阵营兜底）。
+- 实机定案（Redmi K60，游戏 0.0.1620 < 基线 0.0.1714，即「用户没更新游戏」场景）：重排 452 条 = 239 L2D + 213 纯 spine + 11 双形态、449 带阵营；二次启动对账命中零重排。
+- 排障：CDP（webview_devtools_remote_<pid> 端口转发 + Runtime.evaluate）直查 IDB；删 `catalogMeta`/`catalogJson` 键可强制触发重排。
+
 ## ASTC 直通（P2a）
 - 注入点是 `Texture.fromURL`（astcTexture.js + blob URL 注册表），非 Loader parse 插件——pixi-live2d-display 0.4 贴图不走 Loader；v6 CompressedTextureResource 对 ASTC 不可用，自写 AstcResource。
 - 容器 packAstcTexture/astcBin.js：头 20 字节对齐布局，单测 test_astcbin.mjs；能力探测不支持时回退 png，缓存可挂载性按 hasAstcTextures 校验。

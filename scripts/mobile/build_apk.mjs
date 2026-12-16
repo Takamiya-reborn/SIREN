@@ -95,6 +95,9 @@ const LUA_FILES = [
   ["sharecfg/ship_l2d.lua", "ship_l2d.lua"],
   ["sharecfgdata/ship_skin_template.lua", "ship_skin_template.lua"],
   ["sharecfg/ship_skin_newmainui_shift.lua", "ship_skin_newmainui_shift.lua"],
+  // 目录重排三表的两张补充（模板已在上）：显示名代换表与阵营表，离线兜底
+  ["sharecfg/name_code.lua", "name_code.lua"],
+  ["sharecfgdata/ship_data_statistics.lua", "ship_data_statistics.lua"],
   // spine 拖拽交互配置、档案页三张表与表情差分两张表（spine dragData / profile.json /
   // expression 烘焙源，可选）
   ["view/ship/spinepaintingconst.lua", "spinepaintingconst.lua"],

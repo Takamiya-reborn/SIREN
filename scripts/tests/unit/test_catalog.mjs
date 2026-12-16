@@ -1,7 +1,11 @@
 // 皮肤目录纯逻辑单测：Lua 模板轻量解析、目录构建（交集/派生/撞名/排序）、状态分类。
 // 全部合成配置，不依赖真实资产与设备。
 import { suite } from "../helpers/suite.mjs";
-import { buildCatalog, parseSpinePaintings } from "../../gen_catalog.js";
+import {
+  buildCatalog,
+  parseLive2dNames,
+  parseSpinePaintings,
+} from "../../catalog_core.js";
 import {
   bundlesReady,
   classifyState,
@@ -218,6 +222,17 @@ check(
     (ch, i) => i === 0 || classOf(ch) >= classOf(firstChars[i - 1]),
   ),
 );
+
+// App 内目录重排的名单段解析（src/mobile/catalog.js）：全类别 hashes.csv 只取 live2d/ 前缀
+section("parseLive2dNames");
+eq(
+  "只收 live2d/ 前缀行",
+  parseLive2dNames(
+    "live2d/aersasi_3,2385312,ab\nspinepainting/ph_ship,40374,ab\npainting/xxx,1,ab\nlive2d/basis_1,10,ab\n\n",
+  ).join(","),
+  "aersasi_3,basis_1",
+);
+eq("无 live2d 段返回空名单", parseLive2dNames("spinepainting/x,1,ab").length, 0);
 
 section("classifyState");
 const baked = new Set(["baked_p"]);

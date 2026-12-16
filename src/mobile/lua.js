@@ -83,6 +83,9 @@ function withStore(mode, fn) {
 const idbGet = (key) => withStore("readonly", (s) => s.get(key));
 const idbPut = (key, value) => withStore("readwrite", (s) => s.put(value, key));
 
+// IDB 微封装导出：目录同步层（src/mobile/catalog.js）在同一库存取目录产物
+export { idbGet, idbPut };
+
 // ---------------------------------------------------------------- 拉取
 
 async function fetchFile(relPath) {
@@ -150,4 +153,49 @@ function maybeRefresh(key, cached, relPath) {
       idbPut(key, { text, fetchedAt: Date.now() }).catch(() => {}),
     )
     .catch(() => {}); // 静默：离线/网络差时继续用旧缓存
+}
+
+// 目录重排三表（src/mobile/catalog.js 消费）：显示名模板 + {namecode:N} 代换表 +
+// 阵营表。模板与烘焙链共用 shipSkinTemplate 键（IDB 缓存互通）。
+const CATALOG_FILES = [
+  [
+    "shipSkinTemplate",
+    "lua/ship_skin_template.lua",
+    "CN/sharecfgdata/ship_skin_template.lua",
+  ],
+  ["nameCode", "lua/name_code.lua", "CN/sharecfg/name_code.lua"],
+  [
+    "shipDataStatistics",
+    "lua/ship_data_statistics.lua",
+    "CN/sharecfgdata/ship_data_statistics.lua",
+  ],
+];
+
+/**
+ * 目录重排取数：重排即游戏刚更新，缓存可能是旧版，网络优先拿最新表；失败回退
+ * IDB 缓存与随包基线（离线时目录仍可重排，代价是显示名/阵营可能滞后一版）。
+ * 返回 { shipSkinTemplate, nameCode?, shipDataStatistics? }；模板缺失由调用方整体放弃。
+ */
+export async function loadCatalogLua() {
+  const entries = await Promise.all(
+    CATALOG_FILES.map(async ([key, bundledPath, relPath]) => {
+      let text = null;
+      try {
+        text = await fetchFile(relPath);
+      } catch {
+        text = (await idbGet(key).catch(() => null))?.text ?? null;
+        if (text == null) {
+          try {
+            text = await fetchBundled(bundledPath);
+          } catch {
+            // 三层全失败：对应输入按缺失处理（代换/阵营走空表降级）
+          }
+        }
+      }
+      if (text != null)
+        idbPut(key, { text, fetchedAt: Date.now() }).catch(() => {});
+      return [key, text];
+    }),
+  );
+  return Object.fromEntries(entries);
 }

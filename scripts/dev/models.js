@@ -11,6 +11,11 @@ import {
 } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 
+import { compareSkinNames } from "../catalog_core.js";
+
+// 皮肤名排序的权威实现在 catalog_core.js（App 内也用），此处 re-export 保持旧引用可达
+export { compareSkinNames };
+
 export const ROOT = resolve(import.meta.dirname, "..", "..");
 
 export const MIME = {
@@ -24,36 +29,6 @@ export const MIME = {
   ".js": "text/javascript",
   ".mjs": "text/javascript",
 };
-
-/** 皮肤名首字符归类：0 特殊符号、1 数字、2 字母、3 汉字（含假名）。 */
-const nameClass = (ch) => {
-  const c = ch.codePointAt(0);
-  if (!c) return 0;
-  if (c >= 0x30 && c <= 0x39) return 1;
-  if ((c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) return 2;
-  // 仅表意文字（含扩展区）与假名归汉字组；其余如全角标点归符号
-  if (
-    (c >= 0x3400 && c <= 0x9fff) ||
-    (c >= 0x3040 && c <= 0x30ff) ||
-    c >= 0x20000
-  )
-    return 3;
-  return 0;
-};
-
-/**
- * 皮肤名排序：按首字符类别分组，特殊符号 → 数字 → 字母 → 汉字；
- * 同组内符号/数字/字母按字典序（忽略大小写），汉字按 zh 拼音序。
- */
-export function compareSkinNames(a, b) {
-  const da = nameClass(a[0]);
-  const db = nameClass(b[0]);
-  if (da !== db) return da - db;
-  if (da === 3) return a.localeCompare(b, "zh");
-  const la = a.toLowerCase();
-  const lb = b.toLowerCase();
-  return la < lb ? -1 : la > lb ? 1 : 0;
-}
 
 /**
  * 扫描 models/<角色>/<皮肤>/，生成皮肤清单。两类皮肤：

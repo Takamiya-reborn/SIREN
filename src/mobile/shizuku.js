@@ -96,15 +96,39 @@ function parseSpineIndex(csv) {
   return out;
 }
 
-/** 读设备侧 hashes.csv 解析 spine 名单（_hx 和谐变体沿用管线约定在清单层剔除）。
- * 文件数 MB 级，binder 事务有 ~1MB 缓冲上限，必须走分块 readChunk 拼装，不能用 readText。 */
-export async function readSpineIndex(gameRoot) {
+// hashes.csv 数 MB 级，binder 事务有 ~1MB 缓冲上限，必须走分块 readChunk 拼装，不能用 readText
+async function readFileBytes(path) {
   const chunks = [];
-  await readBundle(`${gameRoot}/hashes.csv`, {
-    onChunk: (bytes) => chunks.push(bytes),
-  });
-  const parts = chunks.map((c) => new TextDecoder().decode(c));
-  return parseSpineIndex(parts.join(""));
+  await readBundle(path, { onChunk: (bytes) => chunks.push(bytes) });
+  const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) {
+    whole.set(c, at);
+    at += c.length;
+  }
+  return whole;
+}
+
+/** 分块读大文本索引（hashes 系列等 MB 级文件，readText 有 binder 上限） */
+export async function readIndexText(path) {
+  return new TextDecoder().decode(await readFileBytes(path));
+}
+
+/**
+ * 读设备侧 hashes.csv 全文：text 供各前缀段解析（live2d/spinepainting 名单），
+ * crc32 是目录重排的更新对账信号（bundle 名单增删必变）。spineIndex 沿用
+ * readSpineIndex 的匹配语义（含 _hx/_res/_asmr，清单层自行剔除）。
+ */
+export async function readGameIndex(gameRoot) {
+  const bytes = await readFileBytes(`${gameRoot}/hashes.csv`);
+  const text = new TextDecoder().decode(bytes);
+  return { text, crc32: crc32(bytes), spineIndex: parseSpineIndex(text) };
+}
+
+/** 读设备侧 hashes.csv 解析 spine 名单（_hx 和谐变体沿用管线约定在清单层剔除）。 */
+export async function readSpineIndex(gameRoot) {
+  const { text } = await readGameIndex(gameRoot);
+  return parseSpineIndex(text);
 }
 
 // ---------------------------------------------------------------- M3 验收探针

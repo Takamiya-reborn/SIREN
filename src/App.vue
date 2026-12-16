@@ -9,6 +9,7 @@ import StateTab from './components/sidebar/StateTab.vue'
 import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadModels } from './catalog'
 import './mobile/platform.js'
 import { ensureSkin } from './mobile/extractor.js'
+import { catalogStatus } from './mobile/catalog.js'
 import { getDeviceContext, markReady } from './mobile/manifest.js'
 
 const isMobile = Capacitor.isNativePlatform()
@@ -261,6 +262,17 @@ function playTrigger(item) {
     <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
     <PullDialog :target="pullTarget" @close="pullTarget = null" @baked="onBaked" />
     <div v-if="extracting" class="extract-chip">{{ extractMsg }}</div>
+    <!-- 目录重排阻断蒙版（游戏更新后的启动对账，mobile/catalog.js）：重排期间禁止
+         操作，保证目录重灌发生在无交互窗口；失败态给出「仍要继续」出口 -->
+    <div v-if="catalogStatus.active" class="catalog-mask">
+      <div class="catalog-card">
+        <div v-if="!catalogStatus.failed" class="catalog-spinner"></div>
+        <p class="catalog-msg">{{ catalogStatus.msg }}</p>
+        <button v-if="catalogStatus.failed" class="catalog-btn" @click="catalogStatus.active = false">
+          仍要继续
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -292,5 +304,59 @@ function playTrigger(item) {
   color: #dfe5ee;
   font-size: 12px;
   pointer-events: none;
+}
+
+/* 目录重排阻断蒙版：盖住全部侧栏与舞台吃掉所有指针事件，卡片居中提示进展 */
+.catalog-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 14, 0.72);
+}
+
+.catalog-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 78%;
+  padding: 22px 30px;
+  border-radius: 14px;
+  background: rgba(20, 24, 32, 0.94);
+  color: #dfe5ee;
+  text-align: center;
+}
+
+.catalog-msg {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.catalog-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 3px solid rgba(223, 229, 238, 0.25);
+  border-top-color: #dfe5ee;
+  animation: catalog-spin 0.9s linear infinite;
+}
+
+@keyframes catalog-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.catalog-btn {
+  padding: 8px 22px;
+  border: 1px solid rgba(223, 229, 238, 0.4);
+  border-radius: 999px;
+  background: transparent;
+  color: #dfe5ee;
+  font-size: 13px;
 }
 </style>
