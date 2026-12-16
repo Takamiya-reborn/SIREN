@@ -14,11 +14,13 @@ _SIREN Is Redressing the Entire Navy_
 
 </div>
 
-_SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。还在因为电脑上需要安装模拟器来游玩的烦恼吗？感觉玩皮肤的时候关卡等功能都很多余？使用本项目即可无需这些繁琐的步骤，只需要连接你的手机(使用数据线或者远程调试都可以)，开启adb调试之后，就可以Enjoy这个外置的Dressing系统！想在手机上直接跑、连电脑都省掉？`mobile` 分支还提供了独立的 Android 应用版（见 [使用](#使用) 的「Android 应用」一节）。
+_SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane）皮肤查看工具，只需游戏下载所有资源文件即可。
 
-- [azurlane.md](docs/azurlane.md) — 游戏资源格式与交互状态机原理
-- [unpack.md](docs/unpack.md) — 提取脚本 `extract.js` 的用法、产物与转换细节
-- `scripts/` 下各脚本的命令行用法以文件头部说明为准
+还在因为电脑上需要安装模拟器来游玩的烦恼吗？感觉玩皮肤的时候关卡等功能都很多余？没有角色还想玩皮肤？
+
+使用本项目即可解决这些问题，只需要连接你的手机(使用数据线或者远程调试都可以)，开启adb调试之后，就可以Enjoy这个外置的Dressing系统！
+
+想在手机上直接跑、连电脑都省掉？`mobile` 分支还提供了独立的 Android 应用版（见 [使用](#使用) 的「Android 应用」一节）。
 
 ## 目录
 
