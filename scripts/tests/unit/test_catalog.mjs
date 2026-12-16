@@ -1,7 +1,12 @@
-// 皮肤目录纯逻辑单测：Lua 模板轻量解析、目录构建（交集/派生/撞名/排序）、状态分类。
+// 皮肤目录纯逻辑单测：Lua 模板轻量解析、设备直解转换、目录构建（交集/派生/撞名/排序）、状态分类。
 // 全部合成配置，不依赖真实资产与设备。
 import { suite } from "../helpers/suite.mjs";
-import { buildCatalog, parseSpinePaintings } from "../../gen_catalog.js";
+import {
+  buildCatalog,
+  campsFromSharecfg,
+  parseSpinePaintings,
+  templatesFromSharecfg,
+} from "../../gen_catalog.js";
 import {
   bundlesReady,
   classifyState,
@@ -92,6 +97,30 @@ eq("name 字段", templates[0].name, "圣宵之鬼的微醺");
 check("含转义引号条目正常解析不崩", templates[0].painting === "aersasi_3");
 eq("空 painting 保留待过滤", templates[6].painting, "");
 
+section("templatesFromSharecfg / campsFromSharecfg");
+// 合成解码 Map（decodeSharecfg 产物形态：id -> 表对象，插入序 = 文件序）
+const sharecfgMap = new Map([
+  [201113, { name: "圣宵之鬼的微醺", painting: "aersasi_3", ship_group: 80503, skin_type: 4, change_skin: "" }],
+  [300001, { name: "首条", painting: "shared_p", ship_group: 30000, change_skin: { action: "changeBlack", index: 1, group: 30000 } }],
+  [300002, { name: "次条", painting: "shared_p", ship_group: 30000 }],
+  [400001, { name: "无绘画皮肤", painting: "" }],
+  [805031, { name: "阵营船A", nationality: 1 }],
+  [800001, { name: "阵营船B", nationality: 3 }],
+  [800002, { name: "阵营船C", nationality: 5 }],
+]);
+const binTemplates = templatesFromSharecfg(sharecfgMap);
+eq("条目数与文件序", binTemplates.map((t) => t.id).join(","), "201113,300001,300002,400001,805031,800001,800002");
+eq("change_skin 对象归一", binTemplates[1].change_skin, { action: "changeBlack", index: 1 });
+eq("change_skin 空串归 null", binTemplates[0].change_skin, null);
+eq("缺字段条目 change_skin 归 null", binTemplates[3].change_skin, null);
+const binCamps = campsFromSharecfg(sharecfgMap);
+eq("阵营按 group 归并取首见", [...binCamps].join(","), "80503,80000");
+eq("首见 nationality 生效", binCamps.get(80000), 3);
+check(
+  "转换产物与 Lua 路径同构可直接喂 buildCatalog",
+  buildCatalog(binTemplates, ["aersasi_3"], undefined, new Map(), binCamps).entries[0].camp === 1,
+);
+
 section("buildCatalog");
 const bundles = [
   "aersasi_3",
@@ -111,7 +140,7 @@ const camps = new Map([
   [70000, 8],
 ]);
 const catalog = buildCatalog(
-  TEMPLATE_TEXT,
+  templates,
   bundles,
   "0.0.1605",
   nameCodes,
@@ -135,7 +164,7 @@ check(
 );
 check(
   "_hx bundle 过滤不收录",
-  buildCatalog(TEMPLATE_TEXT, ["basis_hx", "aersasi_3"], undefined).entries
+  buildCatalog(templates, ["basis_hx", "aersasi_3"], undefined).entries
     .length === 1,
 );
 check(
@@ -170,16 +199,16 @@ check(
 );
 check(
   "缺代换表保留占位符",
-  buildCatalog(TEMPLATE_TEXT, ["ph_ship"], undefined).entries[0].name ===
+  buildCatalog(templates, ["ph_ship"], undefined).entries[0].name ===
     "{namecode:6}",
 );
 check(
   "无版本号时省略 version 字段",
-  !("version" in buildCatalog(TEMPLATE_TEXT, bundles, undefined)),
+  !("version" in buildCatalog(templates, bundles, undefined)),
 );
 // spinepainting 名单与 live2d 索引可能重合（两栖皮肤）：单条目兼落 ani，l2d 形态来自 live2d 收录
 const spineCatalog = buildCatalog(
-  TEMPLATE_TEXT,
+  templates,
   ["aersasi_3", "dup_1"],
   undefined,
   new Map(),
