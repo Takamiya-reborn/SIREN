@@ -1,7 +1,7 @@
 // ASTCBIN 容器纯逻辑单测：packAstcTexture 产出 -> parseAstcBin 解析 round-trip、
 // 魔数嗅探、截断/非法输入拒绝。全合成数据，不依赖真实资产。
 import { suite } from "../helpers/suite.mjs";
-import { packAstcTexture, readAstcRaw } from "../../extract/texture.js";
+import { packAstcTexture, readAstcRaw } from "../../extract/core/texture.js";
 import {
   ASTCBIN_HEADER_SIZE,
   isAstcBin,

@@ -37,7 +37,7 @@ const {
 
 <template>
   <aside class="side-tabs" :class="{ collapsed }">
-    <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索/筛选固定，滚动条只管列表区 -->
+    <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索固定，筛选与列表同区滚动（下滑后靠悬浮 top 按钮回顶） -->
     <div class="panel">
       <h2 v-if="title" class="title">{{ title }}</h2>
       <div class="search-row">
@@ -53,40 +53,40 @@ const {
           <ListFilter :size="15" />
         </button>
       </div>
-      <div class="filters-wrap" :class="{ open: showFilters }">
-        <div class="filters-inner">
-          <div class="filter-group">
-            <span class="group-label">类型</span>
-            <div class="chips">
-              <button v-for="f in typeChips" :key="f.key ?? 'all-types'" class="chip"
-                :class="{ on: typeFilter === f.key }" type="button" @click="typeFilter = f.key">
-                {{ f.label }} <span class="count">{{ f.count }}</span>
-              </button>
+      <ScrollBar :inset="24" top-button>
+        <div class="filters-wrap" :class="{ open: showFilters }">
+          <div class="filters-inner">
+            <div class="filter-group">
+              <span class="group-label">类型</span>
+              <div class="chips">
+                <button v-for="f in typeChips" :key="f.key ?? 'all-types'" class="chip"
+                  :class="{ on: typeFilter === f.key }" type="button" @click="typeFilter = f.key">
+                  {{ f.label }} <span class="count">{{ f.count }}</span>
+                </button>
+              </div>
             </div>
-          </div>
-          <div class="filter-group">
-            <span class="group-label">状态</span>
-            <div class="chips">
-              <button v-for="f in STATE_FILTERS" v-show="f.key === 'all' || counts[f.key]" :key="f.key" class="chip"
-                :class="{ on: stateFilter === f.key }" type="button" @click="stateFilter = f.key">
-                <i v-if="f.key !== 'all'" class="dot" :class="f.key" />{{ f.label }}
-                <span class="count">{{ counts[f.key] }}</span>
-              </button>
+            <div class="filter-group">
+              <span class="group-label">状态</span>
+              <div class="chips">
+                <button v-for="f in STATE_FILTERS" v-show="f.key === 'all' || counts[f.key]" :key="f.key" class="chip"
+                  :class="{ on: stateFilter === f.key }" type="button" @click="stateFilter = f.key">
+                  <i v-if="f.key !== 'all'" class="dot" :class="f.key" />{{ f.label }}
+                  <span class="count">{{ counts[f.key] }}</span>
+                </button>
+              </div>
             </div>
-          </div>
-          <div class="filter-group">
-            <span class="group-label">阵营</span>
-            <div class="chips">
-              <button v-for="c in campChips" :key="c.key ?? 'all-camps'" class="chip"
-                :class="{ on: c.key === null ? campFilter === null : campFilter === c.key }" type="button"
-                @click="campFilter = campFilter === c.key ? null : c.key">
-                {{ c.label }} <span class="count">{{ c.count }}</span>
-              </button>
+            <div class="filter-group">
+              <span class="group-label">阵营</span>
+              <div class="chips">
+                <button v-for="c in campChips" :key="c.key ?? 'all-camps'" class="chip"
+                  :class="{ on: c.key === null ? campFilter === null : campFilter === c.key }" type="button"
+                  @click="campFilter = campFilter === c.key ? null : c.key">
+                  {{ c.label }} <span class="count">{{ c.count }}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-      <ScrollBar :inset="24">
         <ul v-if="filtered.length" class="list">
           <li v-for="tab in filtered" :key="tab.id">
             <slot name="item" :tab="tab" :active="tab.id === modelValue">
@@ -390,10 +390,10 @@ const {
   border: 1.5px solid #55555e;
 }
 
-/* 卡片网格：列数随面板宽度自适应（每列至少 180px，放得下几列排几列），样式对齐右侧 StateTab */
+/* 卡片网格：列数随面板宽度自适应，列下限随视口收缩（手机横屏约 146px、桌面保持 180px），样式对齐右侧 StateTab */
 .list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(clamp(140px, 16vw, 180px), 1fr));
   gap: 10px;
   padding: 4px 20px 24px;
   list-style: none;

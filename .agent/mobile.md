@@ -24,6 +24,7 @@
 - 虚拟路径：fileStore.resolve 剥 dir 前缀（会话存裸相对键）；缓存路径 meta 按产物文件名判别 type。
 - 引擎中间件插入禁硬编码下标：Live2DFactory.live2DModelMiddlewares 运行时前面有 ZipLoader/FileLoader 两次 unshift（platform.js 曾因漏算插到 jsonToSettings 之前，settings 未就绪覆写不生效，moc3/贴图 XHR 直达裸 siren:// 报 Network error）；一律 indexOf(目标中间件)+1 定位。
 - Shizuku 重装陷阱：app 重装/force-stop 后，同版本 UserService（:shizuku shell 进程，force-stop 杀不掉）会让 bindUserService 永不回调 → listFiles 挂死 → initManifest 挂死 → Vue 挂载被门控黑屏（无任何报错）。处置：Shizuku 应用「停止」→「通过无线调试启动」重启服务端，再重启 app；adb app_process 手动拉起的 server 会被 MIUI 秒杀（SIGKILL），不可用。
+- 键盘顶起内容陷阱：Capacitor 8 SystemBars 插件（`plugin/SystemBars.java` `initWindowInsetsListener`）默认 insetsHandling=css，键盘弹出时**无视 windowSoftInputMode** 直接给 decorView 打 `paddingBottom=imeInsets.bottom`，`adjustPan` 挡不住；唯一豁免是 `adjustNothing`（`keyboardOverlaysWebView=true`，键盘视为不存在）。本壳 MainActivity 配 `adjustNothing`（键盘纯覆盖，游戏壳标准配），`SirenWebView`（app 侧同名布局覆盖 `capacitor_bridge_layout_main.xml` 换入）在 `onCreateInputConnection` 追加 `IME_FLAG_NO_FULLSCREEN|NO_EXTRACT_UI` 横屏防 IME 全屏接管。
 
 ## 遗留
 - 模拟器（无 ASTC）回退 png 仍 wasm 崩溃；spine 大皮肤内存峰值未实测（P4）。
