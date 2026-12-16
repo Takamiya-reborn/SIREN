@@ -1,12 +1,20 @@
-// 皮肤目录生成：ship_skin_template.lua 与 hashes-live2d.csv（L2D）+ hashes.csv 的
+// 皮肤目录生成：ship_skin_template 与 hashes-live2d.csv（L2D）+ hashes.csv 的
 // spinepainting/ 名单（Ani）取交集 -> public/catalog.json
 // （显示名 -> bundle 名映射，纯名字元数据，提交进仓库供前端目录列表使用）。
 //
 // 用法:
 //     node scripts/gen_catalog.js
 //
-// 前置（缺文件时会提示）:
-//     node scripts/pull_lua.js                 # .tmp/lua/CN/ 模板快照 + name_code.lua 代换表 + ship_data_statistics.lua 阵营表
+// 模板/阵营数据源二选一（设备直解优先，社区快照回落）:
+//     .tmp/bundles/sharecfgdata/ship_skin_template + ship_data_statistics
+//         设备 sharecfgdata bundle 二进制（pull_bundles.js --index 随索引刷新拉回），
+//         经 extract/core/sharecfg.js 直解，不依赖社区仓库
+//     .tmp/lua/CN/sharecfgdata/ship_skin_template.lua + ship_data_statistics.lua
+//         社区快照回落（node scripts/pull_lua.js），设备 bundle 缺失或解码失败时使用
+// name_code.lua 代换表在 sharecfg/ 侧（脚本侧编译产物，不在设备 sharecfgdata 分类），
+// 仍走社区快照；文件缺失时占位符保留原样。
+//
+// 其余前置:
 //     node scripts/pull_bundles.js --index     # .tmp/hashes-live2d.csv、.tmp/version-live2d.txt、.tmp/hashes.csv
 //
 // 过滤判据是 painting 与设备侧 bundle 索引精确全等（skin_type 语义混杂不承担判别）；
@@ -20,8 +28,24 @@ import process from "node:process";
 
 import { compareSkinNames } from "./dev/models.js";
 import { readAllSkinTemplates } from "./extract/core/lua.js";
+import { decodeSharecfg } from "./extract/core/sharecfg.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// 设备 sharecfgdata bundle 缓存（pull_bundles.js --index 拉回，镜像设备目录布局）
+const BUNDLE_TEMPLATE_PATH = resolve(
+  ROOT,
+  ".tmp",
+  "bundles",
+  "sharecfgdata",
+  "ship_skin_template",
+);
+const BUNDLE_STATISTICS_PATH = resolve(
+  ROOT,
+  ".tmp",
+  "bundles",
+  "sharecfgdata",
+  "ship_data_statistics",
+);
 const TEMPLATE_PATH = resolve(
   ROOT,
   ".tmp",
@@ -109,6 +133,44 @@ function readCamps(path) {
   return camps;
 }
 
+// 设备直解：decodeSharecfg 产物（id -> 表对象 Map，插入序 = 文件序）-> 与
+// readAllSkinTemplates 同构的轻量模板列表；同名 painting 取首条的行为随之成立。
+// change_skin 归一与 Lua 路径一致：对象且带 action 才保留 {action, index}，空串归 null。
+export function templatesFromSharecfg(entries) {
+  const templates = [];
+  for (const [id, entry] of entries) {
+    const changeSkin =
+      entry.change_skin &&
+      typeof entry.change_skin === "object" &&
+      entry.change_skin.action
+        ? {
+            action: entry.change_skin.action,
+            index: entry.change_skin.index,
+          }
+        : null;
+    templates.push({
+      id,
+      name: entry.name,
+      painting: entry.painting,
+      ship_group: entry.ship_group,
+      skin_type: entry.skin_type,
+      change_skin: changeSkin,
+    });
+  }
+  return templates;
+}
+
+// 设备直解：decodeSharecfg 产物 -> group -> nationality 查询表（取首见，与 readCamps 同义）
+export function campsFromSharecfg(entries) {
+  const camps = new Map();
+  for (const [id, entry] of entries) {
+    if (entry.nationality === undefined || entry.nationality === null) continue;
+    const group = Math.floor(id / 10);
+    if (!camps.has(group)) camps.set(group, entry.nationality);
+  }
+  return camps;
+}
+
 // 模板外 bundle 的派生显示名（大小写不敏感匹配后仍查不到的少数条目才走这里）：
 // 先试原样、再剥 _数字，命中模板条目即借它的名字加（改造）后缀；全不命中回退 painting 本名。
 function deriveName(painting, byPainting) {
@@ -123,7 +185,8 @@ function deriveName(painting, byPainting) {
 }
 
 /**
- * 纯函数：模板文本 + bundle 名集合 + 版本号 -> 目录对象。
+ * 纯函数：轻量模板列表 + bundle 名集合 + 版本号 -> 目录对象。
+ * templates 是 readAllSkinTemplates / templatesFromSharecfg 的产物（轻量字段列表）。
  * nameCodes 为 {namecode:N} 代换表；camps 为 ship_group -> 阵营(nationality) 表，查不到不落 camp 字段。
  * spinePaintings 是 hashes.csv 里 spinepainting/ 前缀的皮肤名单（Ani/spine 类），
  * 名单内条目落 ani: true；两栖皮肤（同时在 live2d 索引与 spine 名单）单条目兼落两种形态。
@@ -138,7 +201,7 @@ function deriveName(painting, byPainting) {
  * `_hx` 后缀 bundle 是 CN 审核用的和谐变体（客户端 HXSet.isHx() 时改拉），不收录，目录只保留非和谐版本。
  */
 export function buildCatalog(
-  templateText,
+  templates,
   bundleNames,
   gameVersion,
   nameCodes = new Map(),
@@ -146,7 +209,7 @@ export function buildCatalog(
   spinePaintings = new Set(),
 ) {
   const byPainting = new Map();
-  for (const template of readAllSkinTemplates(templateText)) {
+  for (const template of templates) {
     if (!template.painting) continue;
     const key = template.painting.toLowerCase();
     if (!byPainting.has(key)) byPainting.set(key, template);
@@ -231,21 +294,53 @@ function readSpinePaintings(path) {
 }
 
 function main() {
-  for (const [path, hint] of [
-    [TEMPLATE_PATH, "node scripts/pull_lua.js"],
-    [HASHES_PATH, "node scripts/pull_bundles.js --index"],
-  ]) {
-    if (!existsSync(path)) die(`缺少 ${path}，先跑 ${hint}`);
+  if (!existsSync(HASHES_PATH))
+    die(`缺少 ${HASHES_PATH}，先跑 node scripts/pull_bundles.js --index`);
+  // 数据源开关：设备 sharecfgdata bundle 直解优先；缺失或解码失败回落社区快照。
+  // 两个 bundle 成对使用（模板管显示名、statistics 管阵营），按模板文件判定可用性。
+  let templates;
+  let camps;
+  if (existsSync(BUNDLE_TEMPLATE_PATH)) {
+    try {
+      templates = templatesFromSharecfg(
+        decodeSharecfg(readFileSync(BUNDLE_TEMPLATE_PATH)),
+      );
+      camps = existsSync(BUNDLE_STATISTICS_PATH)
+        ? campsFromSharecfg(decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH)))
+        : new Map();
+      console.log(
+        `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
+      );
+      if (!existsSync(BUNDLE_STATISTICS_PATH))
+        console.warn(
+          `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营字段本轮不落（跑 pull_bundles.js --index 补齐）`,
+        );
+    } catch (err) {
+      console.warn(
+        `警告: 设备 bundle 解码失败（${err.message}），回落社区快照`,
+      );
+    }
+  }
+  if (!templates) {
+    if (!existsSync(TEMPLATE_PATH))
+      die(
+        `缺少设备 bundle ${BUNDLE_TEMPLATE_PATH} 与社区快照 ${TEMPLATE_PATH}，先跑 node scripts/pull_bundles.js --index 或 node scripts/pull_lua.js`,
+      );
+    templates = readAllSkinTemplates(readFileSync(TEMPLATE_PATH, "utf8"));
+    camps = readCamps(STATISTICS_PATH);
+    console.log(
+      `数据源: 社区快照回落（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
+    );
   }
   const version = existsSync(VERSION_PATH)
     ? readFileSync(VERSION_PATH, "utf8").trim()
     : undefined;
   const catalog = buildCatalog(
-    readFileSync(TEMPLATE_PATH, "utf8"),
+    templates,
     readBundleNames(HASHES_PATH),
     version,
     readNameCodes(NAME_CODE_PATH),
-    readCamps(STATISTICS_PATH),
+    camps,
     readSpinePaintings(HASHES_ALL_PATH),
   );
   writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2));

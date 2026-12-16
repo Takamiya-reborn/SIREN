@@ -16,6 +16,8 @@
 // 说明:
 //     - 索引文件 hashes-live2d.csv / version-live2d.txt / hashes.csv 随任何拉取动作一并更新到 .tmp/（--list 除外）；
 //       hashes.csv 是全类别总索引，spinepainting/ 前缀即 Ani（spine）皮肤名单。
+//     - --index 另将 gen_catalog 的数据表（sharecfgdata/ 分类）拉回 .tmp/bundles/sharecfgdata/，
+//       供 gen_catalog.js 设备直解；拉取失败只警告不中止（gen_catalog 有社区快照回落）。
 //     - 其他资源类别（语音、立绘等）同构清单换 --package 外的类别名不在本脚本范围，按 docs/azurlane.md 手动 pull 即可
 //     - adb 命令统一走 scripts/adb/connect.js 连接层（设备发现、多端口同设备去重、serial 解析）
 //     - 未指定 --serial 且设备列表为空时自动扫描常见模拟器端口（AVD/LDPlayer 5555-5559、
@@ -46,6 +48,10 @@ const REMOTE_FILES_DIR = "files/AssetBundles/live2d";
 // spinepainting/ 是 Ani（spine）皮肤 bundle 目录，与 live2d/ 平级；按名拉取经 hashes.csv 前缀解析
 const REMOTE_SPINE_DIR = "files/AssetBundles/spinepainting";
 const INDEX_FILES = ["hashes-live2d.csv", "version-live2d.txt", "hashes.csv"];
+// --index 随索引拉回的数据表（sharecfgdata/ 分类，LuaJIT dump 格式，gen_catalog.js 直解用）；
+// 逐表落 .tmp/bundles/sharecfgdata/<表名>，镜像设备目录布局
+const REMOTE_SHARECFG_DIR = "files/AssetBundles/sharecfgdata";
+const SHARECFG_TABLES = ["ship_skin_template", "ship_data_statistics"];
 
 // ls -l 行：权限开头，倒数第 3/4 列附近是大小与日期；用日期 token 定位大小
 const LSL_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -167,6 +173,46 @@ function syncIndex(serial, pkg, tmp) {
   }
 }
 
+// hashes.csv 里 sharecfgdata/ 前缀的条目 -> Map<表名, 大小>；文件缺失返回空表
+function readSharecfgIndex(path) {
+  const sizes = new Map();
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const m = line.match(/^sharecfgdata\/([^,]+),(\d+)/);
+      if (m) sizes.set(m[1], Number(m[2]));
+    }
+  } catch {}
+  return sizes;
+}
+
+// --index 数据表刷新：sharecfgdata/ 分类拉到 .tmp/bundles/sharecfgdata/<表名>，
+// 大小与 hashes.csv 对账一致即跳过（与皮肤 bundle 同一缓存判据）；
+// 单表失败只警告（设备缺该目录/旧客户端），gen_catalog.js 有社区快照回落
+function syncSharecfg(serial, pkg, tmp, dest) {
+  const sizes = readSharecfgIndex(resolve(tmp, "hashes.csv"));
+  mkdirSync(resolve(dest, "sharecfgdata"), { recursive: true });
+  for (const name of SHARECFG_TABLES) {
+    const local = resolve(dest, "sharecfgdata", name);
+    const rsize = sizes.get(name) ?? null;
+    if (
+      existsSync(local) &&
+      rsize !== null &&
+      statSync(local).size === rsize
+    ) {
+      console.log(`数据表 ${name} 已是最新（${(rsize / 1e6).toFixed(1)} MB），跳过`);
+      continue;
+    }
+    try {
+      pullOne(`/sdcard/Android/data/${pkg}/${REMOTE_SHARECFG_DIR}/${name}`, local, serial);
+      console.log(
+        `数据表 ${name} -> ${local} (${(statSync(local).size / 1e6).toFixed(1)} MB)`,
+      );
+    } catch {
+      console.error(`警告: 数据表 ${name} 拉取失败，gen_catalog 将回落社区快照`);
+    }
+  }
+}
+
 // 解析 CLI 参数；--list 无值时记空串（与有值/缺省三态区分）
 function parseArgs(argv) {
   const args = {
@@ -249,6 +295,7 @@ async function main() {
 
   // 索引刷新前置：显式按名拉取要靠 hashes.csv 解析 spinepainting 目录与远端大小
   syncIndex(serial, pkg, tmp);
+  if (args.index) syncSharecfg(serial, pkg, tmp, args.dest);
 
   if (args.list !== null) {
     const bundles = listRemoteBundles(serial, pkg, args.list || null);

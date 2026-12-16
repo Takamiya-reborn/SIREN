@@ -143,7 +143,7 @@ async function main() {
   runStep(
     "gen_catalog.js",
     [],
-    "确认 .tmp/lua/CN 与 .tmp/hashes-live2d.csv 均已就位",
+    "确认 .tmp/hashes-live2d.csv 已就位；数据源为 .tmp/bundles/sharecfgdata（缺失时回落 .tmp/lua/CN 社区快照）",
   );
 
   const newCatalog = JSON.parse(readFileSync(CATALOG_PATH, "utf8"));

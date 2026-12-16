@@ -12,6 +12,8 @@
 - bundle 内中文文本是 GBK 编码，读字符串时需转码。
 - 9.8 客户端（0.0.1701）把 UnityFS 头与 SerializedFile 头的引擎版本串蓄意抹成 `0.0.0`（旧包 2022.3.51f1/62f3）——容器格式未变（fmt 8 / SFile v22 / typetree 内嵌），纯反逆向清洗。spine 全链切 4.3 见 spine.md；设备侧 ani bundle 全量重导出，存量 3.8 产物需重提取。
 - 设备侧目录契约经 9.8 实测未变：`files/AssetBundles/{live2d,spinepainting,changeskin}/` + hashes.csv / hashes-live2d.csv / version-live2d.txt、包名 com.bilibili.azurlane。changeskin/ 类别 pull_bundles 不支持，adb 直拉到 .tmp/bundles/（见 spine.md）。
+- `sharecfgdata/*` 表文件 = 无容器头的 LuaJIT 变体记录流（C# `LuaConfDataReader` 拼 5B Header + 本体 + 26B Footer）：`{ [uleb size][proto record] }*` + 0 终止；四层自逆变换 = 记录头 4B 前缀异或链、字符串 payload `plain[i]=~(cipher[i]^i)`、BC 指令 `b1=~b1, b3^=i`、kn 变长整数。每记录 = 一条目的 proto，bc 是运行时构造指令流（非静态表常量，必须模拟执行）：主表常量 = 文件序最后一个 kgc tab（标量字段），表值字段由 TNEW+TSET* 构造；kgc 反向索引（VM `kgc[-(B+1)]` = 文件序倒数第 B+1 项）；数据表仅用 12 个操作码（GETTAB/GETFIELD/KGC/TNEW/TSETS/TSETB/TSETV/KNUM/数字装载/UNM/RET/KPRI），value 标签 0/1/2 = nil/false/true。正式解码器 `scripts/extract/core/sharecfg.js`（`decodeSharecfg(bin)` → Map<id,表>），三张表全量对账社区快照通过；完整规格与 op 表见 docs/unlua.md。表文本 UTF-8；GBK 约束不适用本类文件。
+- 设备侧 sharecfgdata bundle 在 `/sdcard/Android/data/com.bilibili.azurlane/files/AssetBundles/sharecfgdata/`；`pull_bundles.js --index` 将 `ship_skin_template` + `ship_data_statistics` 两表拉回 `.tmp/bundles/sharecfgdata/`（镜像设备布局，大小经 hashes.csv 对账，失败只警告）。gen_catalog.js 数据源开关 = 设备直解优先（`decodeSharecfg` → `templatesFromSharecfg`/`campsFromSharecfg`，Map 插入序保文件序故「同 painting 取首条」语义不变），缺失/解码失败回落社区快照 Lua。脚本侧表（name_code / character_voice / ship_l2d / expression 等 7 张，编译进设备 scripts64，外层加密未破）仍走社区快照；完全脱离依赖的破译路线、依赖盘点与判据定案在 docs/unlua.md 阶段四（待实现）。
 
 ## 烘焙注入与剔除（extract.js 行为约定）
 

@@ -137,7 +137,7 @@ npm run dev       # dev server 实时扫描 models/ 生成皮肤清单，新增�
 
 ### 皮肤目录维护
 
-`public/catalog.json`（显示名 → bundle 名映射，纯名字元数据）由 `scripts/gen_catalog.js` 从游戏 Lua 快照与设备侧 live2d 索引生成。目录只收录非和谐版本：`_hx` 后缀的 CN 审核和谐变体 bundle 不拉取不收录。
+`public/catalog.json`（显示名 → bundle 名映射，纯名字元数据）由 `scripts/gen_catalog.js` 从皮肤模板/阵营数据与设备侧 live2d 索引生成。数据源优先设备直解——`pull_bundles.js --index` 把游戏数据文件（`sharecfgdata/` 分类）拉到本地后由自研解码器直接读出（不依赖社区仓库，社区快照滞后的新皮肤也能当期拿到真名）；设备 bundle 缺失时回落社区 Lua 快照。目录只收录非和谐版本：`_hx` 后缀的 CN 审核和谐变体 bundle 不拉取不收录。
 
 游戏版本更新后一条命令完成重生成，末尾自动对比新旧目录、列出新增/移除的皮肤名：
 
@@ -150,8 +150,8 @@ npm run update    # 串 pull_lua --force → pull_bundles --index → gen_catalo
 单独重排目录也可以按步骤跑：
 
 ```bash
-node scripts/pull_bundles.js --index   # 刷新 .tmp/hashes-live2d.csv 等索引
-node scripts/pull_lua.js               # 刷新 .tmp/lua/ 快照
+node scripts/pull_bundles.js --index   # 刷新 .tmp/ 索引并拉回 sharecfgdata 数据表
+node scripts/pull_lua.js               # 刷新 .tmp/lua/ 快照（回落备胎 + 代换表）
 node scripts/gen_catalog.js            # 重新生成 public/catalog.json
 ```
 

@@ -131,25 +131,6 @@
       "camp": 1
     },
     {
-      "painting": "kongxiang",
-      "name": "kongxiang",
-      "derived": true,
-      "ani": true,
-      "l2d": false
-    },
-    {
-      "painting": "kongxiang_2",
-      "name": "kongxiang_2",
-      "derived": true
-    },
-    {
-      "painting": "kongxiang_3",
-      "name": "kongxiang_3",
-      "derived": true,
-      "ani": true,
-      "l2d": false
-    },
-    {
       "painting": "xinzexi_4",
       "name": "Let's Dance！月下起舞！",
       "ship_group": 10517,
@@ -207,25 +188,6 @@
       "ship_group": 40503,
       "skin_id": 405031,
       "camp": 4
-    },
-    {
-      "painting": "nuomandi",
-      "name": "nuomandi",
-      "derived": true,
-      "ani": true,
-      "l2d": false
-    },
-    {
-      "painting": "nuomandi_2",
-      "name": "nuomandi_2",
-      "derived": true
-    },
-    {
-      "painting": "qiaozhilaige_2",
-      "name": "qiaozhilaige_2",
-      "derived": true,
-      "ani": true,
-      "l2d": false
     },
     {
       "painting": "fulici_2",
@@ -290,12 +252,6 @@
       "ani": true,
       "l2d": false,
       "camp": 4
-    },
-    {
-      "painting": "aerbien_5",
-      "name": "阿尔比恩（改造）",
-      "derived": true,
-      "camp": 2
     },
     {
       "painting": "aersasi",
@@ -1424,6 +1380,13 @@
       "camp": 4
     },
     {
+      "painting": "nuomandi_2",
+      "name": "今夜，由谁征服？",
+      "ship_group": 80504,
+      "skin_id": 805041,
+      "camp": 8
+    },
+    {
       "painting": "aijier_3",
       "name": "金龙腾祥云",
       "ship_group": 49905,
@@ -1550,6 +1513,15 @@
       "ani": true,
       "l2d": false,
       "camp": 106
+    },
+    {
+      "painting": "kongxiang",
+      "name": "空想",
+      "ship_group": 80110,
+      "skin_id": 801100,
+      "ani": true,
+      "l2d": false,
+      "camp": 8
     },
     {
       "painting": "lafei",
@@ -1975,6 +1947,36 @@
       "camp": 1
     },
     {
+      "painting": "nuomandi",
+      "name": "诺曼底",
+      "ship_group": 80504,
+      "skin_id": 805040,
+      "ani": true,
+      "l2d": false,
+      "camp": 8
+    },
+    {
+      "painting": "kongxiang_2",
+      "name": "怦然心动！",
+      "ship_group": 80110,
+      "skin_id": 801101,
+      "changeSkins": {
+        "kongxiang_3": {
+          "action": "changeBlack",
+          "index": 1
+        },
+        "kongxiang_2": {
+          "action": "changeBlack",
+          "index": 2
+        }
+      },
+      "camp": 8,
+      "ani": true,
+      "altPaintings": [
+        "kongxiang_3"
+      ]
+    },
+    {
       "painting": "gaoxiong_6",
       "name": "破魔舰术-神护-",
       "ship_group": 30311,
@@ -2022,6 +2024,15 @@
       "name": "骑士之夜",
       "ship_group": 10209,
       "skin_id": 102092,
+      "camp": 1
+    },
+    {
+      "painting": "yuekechengii_5",
+      "name": "绮梦安然",
+      "ship_group": 10710,
+      "skin_id": 107104,
+      "ani": true,
+      "l2d": false,
       "camp": 1
     },
     {
@@ -2340,6 +2351,13 @@
       "camp": 9
     },
     {
+      "painting": "aerbien_5",
+      "name": "生涩的游戏时光",
+      "ship_group": 20607,
+      "skin_id": 206074,
+      "camp": 2
+    },
+    {
       "painting": "shengdiyage_g",
       "name": "圣地亚哥.改",
       "ship_group": 10208,
@@ -2347,14 +2365,6 @@
       "ani": true,
       "l2d": false,
       "camp": 1
-    },
-    {
-      "painting": "shengnvzhende_4",
-      "name": "圣女贞德（改造）",
-      "derived": true,
-      "ani": true,
-      "l2d": false,
-      "camp": 8
     },
     {
       "painting": "aersasi_3",
@@ -2397,6 +2407,15 @@
       "ship_group": 30312,
       "skin_id": 303121,
       "camp": 3
+    },
+    {
+      "painting": "qiaozhilaige_2",
+      "name": "失控边缘",
+      "ship_group": 80205,
+      "skin_id": 802051,
+      "ani": true,
+      "l2d": false,
+      "camp": 8
     },
     {
       "painting": "shi",
@@ -3296,6 +3315,15 @@
       "camp": 3
     },
     {
+      "painting": "shengnvzhende_4",
+      "name": "演出“魔法”练习中",
+      "ship_group": 80202,
+      "skin_id": 802023,
+      "ani": true,
+      "l2d": false,
+      "camp": 8
+    },
+    {
       "painting": "yanzhan_g",
       "name": "厌战.改",
       "ship_group": 20502,
@@ -3661,14 +3689,6 @@
       "name": "约克城II",
       "ship_group": 10710,
       "skin_id": 107100,
-      "ani": true,
-      "l2d": false,
-      "camp": 1
-    },
-    {
-      "painting": "yuekechengii_5",
-      "name": "约克城II（改造）",
-      "derived": true,
       "ani": true,
       "l2d": false,
       "camp": 1
