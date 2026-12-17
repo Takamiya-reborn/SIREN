@@ -124,6 +124,8 @@ export class DragMachine {
     this.lastParameterMove = null;
     // 下棋 AI 落子延迟（游戏 delayTargetTime）：目标已入账，参数平滑冻结到归零
     this.delayTargetTime = null;
+    // 叠加层入层标记（layers.machineInPlay 置位）：本机参数/联动值位移过即保持，复位清——未入层机器的参数不落笔，模型保持动作泊车位
+    this.layerDirty = false;
     this.warned = false;
   }
 
@@ -209,6 +211,7 @@ export class DragMachine {
     this.parameterMove = null;
     this.lastParameterMove = null;
     this.delayTargetTime = null;
+    this.layerDirty = false;
     for (const r of this.relations) {
       r.value = r.start ?? this.startValue;
       r.velocity = 0;

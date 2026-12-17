@@ -27,7 +27,7 @@ function textureFileBase(textureMode, name) {
 /**
  * 提取一个 L2D 皮肤。bundle 是已载入的主 bundle；emit(relPath, bytes) 落产物
  * （relPath 相对皮肤输出目录，如 "textures/texture_00.png"、"motions/idle.motion3.json"）。
- * lua 是 Lua 快照文本包；null 跳过 l2d.json/profile.json（基础模型不受影响）。
+ * lua 是规范 Lua 文本包（设备直解渲染产物）；null 跳过 l2d.json/profile.json（基础模型不受影响）。
  * 返回 meta { type: "l2d", dir, textures, motionGroups, live2dChar, l2d }。
  */
 export async function extractL2d({
@@ -349,7 +349,7 @@ export async function extractL2d({
   }
   onProgress(95, "交互配置与清单");
 
-  // --- l2d.json（Lua 快照烘焙；lua=null 走降级，基础模型不受影响）
+  // --- l2d.json（设备直解烘焙；lua=null 走降级，基础模型不受影响）
   let l2dProduct = null;
   if (lua) {
     onProgress(97, "l2d 交互配置");
@@ -366,7 +366,7 @@ export async function extractL2d({
       warn(`l2d.json 烘焙失败，基础模型已完成: ${e.message}`);
     }
 
-    // --- profile.json（档案页词条按钮；character_voice/ship_skin_words 快照缺失时跳过）
+    // --- profile.json（档案页词条按钮；character_voice/ship_skin_words 数据源缺失时跳过）
     if (lua.characterVoice && lua.skinWords) {
       try {
         const profileProduct = bakeProfileFromSources(lua, skinRef, {

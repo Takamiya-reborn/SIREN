@@ -21,6 +21,9 @@
 //   0x09 KNUM     R[A] = kn[B]
 //   0x32 RET      记录结束
 //   0x4a KPRI     R[A] = nil/false/true（B: 0/1/2）——预留，当前数据未出现
+//   0x0a KPRI 变体（B 编码同 0x4a；view 脚本记录实证，与 0x4a 并存于同一 op 表）
+//   0x25 CALL     仅放行 class("名") 装配序（GETTAB class 标记值），其余调用形态记录跳过
+//   0x33 RET 变体  记录结束并捕获返回值（模块形态脚本的顶层 proto 经此交出返回表）
 //
 // kn 值 = uleb 编码的 int32（>0x7fffffff 按补码还原）；kgc/value 标签：
 //   0=nil 1=false 2=true 3=int32 4=double(低32|高32<<32 位型) >=5=字符串(len-5)，
@@ -52,9 +55,9 @@ function isPlaceholder(v) {
 }
 
 class Reader {
-  constructor(bin) {
+  constructor(bin, p = 0) {
     this.bin = bin;
-    this.p = 0;
+    this.p = p;
   }
   uleb() {
     let v = 0;
@@ -222,23 +225,29 @@ function rtToJs(v) {
   return out;
 }
 
-// _ENV：_G.pg.base.<表名> 链按需下探
+// _ENV：_G.pg.base.<表名> 链按需下探；class 挂标记值供 CALL 垫片识别模块装配序
 function makeEnv() {
   const env = placeholder(["_ENV"]);
   env._G = env;
   env.pg = placeholder(["pg"]);
   env.pg.base = placeholder(["pg", "base"]);
+  env.class = { fn: "class" };
   return env;
 }
 
-// 模拟执行单条记录 -> { id, value }（id 为根赋值的整数键，value 为写入的表）
-function runRecord(bc, kn, kgcList) {
+// 模拟执行单条记录 -> { roots, ret }（roots = 全部根赋值：写入 _ENV 占位链的值，
+// key 为 TSETS 的字符串键或 TSETV 的数值键；sharecfgdata 每记录恰 1 个，
+// luabuilds 文件级记录可含多个，如 pg.base.<表名> = {...} 整块构造。
+// ret = 0x33 RET 变体捕获的返回值，模块形态脚本（class 装配，字段挂返回表而非根赋值）
+// 经此交出模块表；数据构造记录恒无返回值，ret = null）
+function runRecord(bc, kn, kgcList, framesize = 16) {
   const nkgc = kgcList.length;
   const kgc = (b) => kgcList[nkgc - 1 - b];
   const env = makeEnv();
-  const regs = new Array(16).fill(null);
-  let rootValue = null;
-  let rootId = null;
+  // 寄存器容量取 framesize（luabuilds 大记录远超 sharecfgdata 的 16 槽）
+  const regs = new Array(framesize + 16).fill(null);
+  const roots = [];
+  let ret = null;
 
   for (let i = 0; i < bc.length / 4; i++) {
     const op = bc[i * 4];
@@ -248,25 +257,30 @@ function runRecord(bc, kn, kgcList) {
     const d = b | (c << 8);
     switch (op) {
       case 0x4e: {
-        // GETTAB R[A] = _ENV[kgc[B]]
-        const key = kgc(b);
+        // GETTAB R[A] = _ENV[kgc[~D]]（D 为完整 16 位常量索引，handler 无 0xff 掩码）
+        const key = kgc(d);
         if (key.t !== "s") throw new Error(`GETTAB 键非法 @指令${i}`);
         regs[a] = env[key.s.toString("utf8")];
         break;
       }
       case 0x51: {
-        // GETFIELD R[A] = R[C][kgc[B]]
+        // GETFIELD R[A] = R[C][kgc[B]]：占位宿主走占位链下探，运行期表宿主读哈希段
+        //（view 脚本的 slot0.<常量> 引用：先存入 class 表再回读）
         const key = kgc(b);
         if (key.t !== "s") throw new Error(`GETFIELD 键非法 @指令${i}`);
         const t = regs[c];
-        if (!isPlaceholder(t))
-          throw new Error(`GETFIELD 宿主非 _ENV 链 @指令${i}`);
-        regs[a] = t[key.s.toString("utf8")];
+        if (isPlaceholder(t)) regs[a] = t[key.s.toString("utf8")];
+        else if (t && t.hash) regs[a] = t.hash.get(key.s.toString("utf8")) ?? null;
+        else throw new Error(`GETFIELD 宿主非表 @指令${i}`);
         break;
       }
-      case 0x4d: {
-        // KGC R[A] = kgc[B]
-        const k = kgc(b);
+      case 0x4d:
+      case 0x06: {
+        // KGC R[A] = kgc[~D]（D 为完整 16 位常量索引，handler 无 0xff 掩码；
+        // 大于 255 项的常量表高位字节参与索引，sharecfgdata 小记录恒 0 掩盖了这点）
+        // 表取可变副本，字符串取引用；0x06 = 字符串直取变体（handler 直挂
+        // LJ_TSTR tag，无拷贝 helper），语义与 0x4d 等价（luachunk 数据记录实证）
+        const k = kgc(d);
         if (k.t === "tab") regs[a] = runtimeFromKgc(k);
         else if (k.t === "s") regs[a] = { s: k.s.toString("utf8") };
         else regs[a] = { prim: scalarValue(k) };
@@ -280,30 +294,41 @@ function runRecord(bc, kn, kgcList) {
         const key = kgc(b);
         if (key.t !== "s") throw new Error(`TSETS 键非法 @指令${i}`);
         rtSet(regs[c], key.s.toString("utf8"), regs[a]);
-        if (isPlaceholder(regs[c])) rootValue = regs[a];
+        if (isPlaceholder(regs[c]))
+          roots.push({ key: key.s.toString("utf8"), value: regs[a] });
         break;
       }
       case 0x57: // TSETB R[C][B] = R[A]
         rtSet(regs[c], b, regs[a]);
+        if (isPlaceholder(regs[c])) roots.push({ key: b, value: regs[a] });
         break;
       case 0x55: {
-        // TSETV R[C][R[B]] = R[A]
+        // TSETV R[C][R[B]] = R[A]（键取寄存器：整数走数组段，字符串走哈希段；
+        // handler 先做 int tag 判定走数组路径，否则落哈希路径）
         const keyReg = regs[b];
-        if (!keyReg || keyReg.prim === undefined)
-          throw new Error(`TSETV 键寄存器非数值 @指令${i}`);
-        rtSet(regs[c], keyReg.prim, regs[a]);
-        if (isPlaceholder(regs[c])) {
-          rootValue = regs[a];
-          rootId = keyReg.prim;
-        }
+        if (!keyReg || (keyReg.prim === undefined && keyReg.s === undefined))
+          throw new Error(`TSETV 键寄存器非基元 @指令${i}`);
+        const key = keyReg.s !== undefined ? keyReg.s : keyReg.prim;
+        rtSet(regs[c], key, regs[a]);
+        if (isPlaceholder(regs[c])) roots.push({ key, value: regs[a] });
         break;
       }
       case 0x09: // KNUM R[A] = kn[B]
         regs[a] = { prim: kn[b] };
         break;
       case 0x4a: // KPRI R[A] = nil/false/true
+      case 0x0a: // KPRI 变体（B 编码同 0x4a）
         regs[a] = { prim: b === 0 ? null : b === 1 ? false : true };
         break;
+      case 0x25: {
+        // CALL 垫片：只放行 class("名") 模块装配序（结果 = 新表落回原寄存器），
+        // 其余调用形态（真函数依赖）无法静态还原，抛错走记录级跳过
+        const callee = regs[a];
+        if (!callee || callee.fn !== "class")
+          throw new Error(`CALL 非 class 装配序 @指令${i}`);
+        regs[a] = { arr: [], hash: new Map() };
+        break;
+      }
       case 0x08: {
         // 数字装载 R[A] = 0.0 + 符号扩展D（编译器 materialize 数值立即数）
         const imm = (d << 16) >> 16; // int16 符号扩展
@@ -317,7 +342,10 @@ function runRecord(bc, kn, kgcList) {
         break;
       }
       case 0x32: // RET
-        return { id: rootId, value: rootValue };
+        return { roots, ret };
+      case 0x33: // RET 变体：捕获返回值后收记录（模块顶层 proto 由此交出返回表）
+        ret = regs[a];
+        return { roots, ret };
       default:
         throw new Error(`未实现的操作码 0x${op.toString(16)} @指令${i}`);
     }
@@ -325,32 +353,96 @@ function runRecord(bc, kn, kgcList) {
   throw new Error("记录无 RET 收尾");
 }
 
-// 解码整文件：{ id -> 表对象 } Map（id 为根赋值整数键）
-export function decodeSharecfg(bin) {
-  const rd = new Reader(bin);
+// 数据构造已实证的操作码全集 + view 脚本模块装配最小集（0x0a/0x25/0x33）；
+// 含未知操作码的记录整体跳过（size 自对账可越过，闭包字段不进产物），
+// 运行期依赖非 class 调用的记录在 runRecord 抛错走记录级跳过
+const KNOWN_OPS = new Set([
+  0x4e, 0x51, 0x4d, 0x4c, 0x56, 0x57, 0x55, 0x09, 0x32, 0x4a, 0x08, 0x2e, 0x06,
+  0x0a, 0x25, 0x33,
+]);
+
+// 解码记录流（start 为流内起始偏移）：{ tables, moduleRet }。
+// tables：根赋值键 -> 表对象 Map，键 = 根赋值键（sharecfgdata 为条目 id；
+// luabuilds 文件级记录为表名字符串）。moduleRet：首个带返回值的记录（流首 =
+// 顶层 proto）经 0x33 交出的模块表，无模块形态返回 null。
+function decodeRecordsFull(bin, start) {
+  const rd = new Reader(bin, start);
   const result = new Map();
+  let moduleRet = null;
   for (;;) {
     const size = rd.uleb();
     if (size === 0) break;
     const start = rd.p;
-    const sizeuv =
-      rd.bin[rd.p] ^ rd.bin[rd.p + 1] ^ rd.bin[rd.p + 2] ^ rd.bin[rd.p + 3];
+    // 记录头 4 字节前缀异或链：flags / numparams / framesize / sizeuv
+    const h0 = rd.bin[rd.p];
+    const h1 = rd.bin[rd.p + 1];
+    const h2 = rd.bin[rd.p + 2];
+    const sizeuv = h0 ^ h1 ^ h2 ^ rd.bin[rd.p + 3];
+    const framesize = h0 ^ h1 ^ h2;
     rd.p += 4;
     const sizekn = rd.uleb();
     const sizekgc = rd.uleb();
     const sizebc = rd.uleb();
     const bc = rd.bytes(sizebc * 4);
     rd.bytes(sizeuv * 2);
+    // 先扫操作码：出现未知 op 即按 size 整体跳过该记录
+    let runnable = true;
+    for (let i = 0; i < sizebc; i++) {
+      if (!KNOWN_OPS.has(bc[i * 4])) {
+        runnable = false;
+        break;
+      }
+    }
+    if (!runnable) {
+      rd.p = start + size;
+      continue;
+    }
     const kn = [];
     for (let i = 0; i < sizekn; i++) kn.push(readKn(rd));
     const kgcList = [];
-    for (let i = 0; i < sizekgc; i++) kgcList.push(readKgc(rd));
+    let childProto = false;
+    for (let i = 0; i < sizekgc; i++) {
+      kgcList.push(readKgc(rd));
+      if (kgcList[kgcList.length - 1].t === "child") childProto = true;
+    }
+    if (childProto) {
+      // child proto 记录体在 kgc 内展开，跳过该记录
+      rd.p = start + size;
+      continue;
+    }
     const consumed = rd.p - start;
     if (consumed !== size) {
       throw new Error(`记录 ${result.size} 对账失败 ${consumed}/${size}`);
     }
-    const { id, value } = runRecord(bc, kn, kgcList);
-    result.set(id, rtToJs(value));
+    let roots;
+    let ret;
+    try {
+      ({ roots, ret } = runRecord(bc, kn, kgcList, framesize));
+    } catch (e) {
+      // 运行期失败 = 该记录为代码形态（依赖未实现的通用语义），
+      // 按大小自对账跳过，只丢该记录的根赋值
+      e.message = `记录 ${result.size} 跳过: ${e.message}`;
+      console.warn(e.message);
+      continue;
+    }
+    for (const root of roots) result.set(root.key, rtToJs(root.value));
+    if (moduleRet === null && ret && ret.hash) moduleRet = ret;
   }
-  return result;
+  return { tables: result, moduleRet: moduleRet ? rtToJs(moduleRet) : null };
+}
+
+// 解码记录流，只取根赋值表：{ 键 -> 表对象 } Map
+export function decodeRecords(bin, start = 0) {
+  return decodeRecordsFull(bin, start).tables;
+}
+
+// 解码记录流，只取模块返回表（class 装配形态的 view 常量脚本，如
+// spinepaintingconst）；无返回值返回 null
+export function decodeModuleRet(bin, start = 0) {
+  return decodeRecordsFull(bin, start).moduleRet;
+}
+
+// 解码整文件（无头 sharecfgdata 记录流）：{ id -> 表对象 } Map（id 为根赋值整数键）
+export function decodeSharecfg(bin) {
+  return decodeRecords(bin, 0);
 }

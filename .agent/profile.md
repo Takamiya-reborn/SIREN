@@ -4,7 +4,7 @@
 
 ## 游戏侧链路
 
-数据三张表（pull_lua.js `PROFILE` 组拉取）：
+数据三张表（设备直解：character_voice / ship_skin_words_extra 来自 luabuilds，ship_skin_words 来自 sharecfgdata，见 lua/sources.js `loadDeviceLuaTexts`）：
 
 - `sharecfg/character_voice.lua` — 按钮权威定义：`voice_name`（按钮文案）、`key`、`profile_index`（排序硬索引）、`l2d_action`（点击要播的动作名）、`sp_trans_l2d`、`unlock_condition`（`[类型, 阈值]`：0=无条件 / 1=好感度 / 2=誓约 / -1=永不显示）。
 - `sharecfgdata/ship_skin_words.lua` — 每皮肤台词全文（sharecfg 侧同名文件是 `__stream__` 偏移存根，全量条目只在 sharecfgdata）。

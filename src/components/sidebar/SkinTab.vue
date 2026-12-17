@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, toRef } from 'vue'
+import { toRef } from 'vue'
 import { ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
@@ -14,8 +14,8 @@ const props = defineProps({
 
 defineEmits(['update:modelValue', 'pull-request'])
 
-/** 侧栏默认收起，靠左缘圆钮拉开 */
-const collapsed = ref(true)
+/** 侧栏开合状态（v-model:open，默认收起靠左缘圆钮拉开；父层可编程拉开，空态提示用） */
+const open = defineModel('open', { type: Boolean, default: false })
 
 // 搜索/筛选状态与派生清单全部来自 useSkinFilters（见 useSkinFilters.js）
 const {
@@ -36,7 +36,7 @@ const {
 </script>
 
 <template>
-  <aside class="side-tabs" :class="{ collapsed }">
+  <aside class="side-tabs" :class="{ collapsed: !open }">
     <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索/筛选固定，滚动条只管列表区 -->
     <div class="panel">
       <h2 v-if="title" class="title">{{ title }}</h2>
@@ -103,8 +103,8 @@ const {
       </ScrollBar>
     </div>
     <!-- 把手：垂直居中骑在左缘，收起后仍留在屏幕内供拉开 -->
-    <button class="toggle" type="button" :title="collapsed ? '展开侧栏' : '收起侧栏'" @click="collapsed = !collapsed">
-      <PanelLeftClose v-if="!collapsed" :size="36" />
+    <button class="toggle" type="button" :title="open ? '收起侧栏' : '展开侧栏'" @click="open = !open">
+      <PanelLeftClose v-if="open" :size="36" />
       <PanelLeftOpen v-else :size="36" />
     </button>
   </aside>

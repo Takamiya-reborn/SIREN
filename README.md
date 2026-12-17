@@ -80,7 +80,7 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 ## 项目结构
 
 ```
-scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取）、pull_lua.js（Lua 快照拉取）、clear.js（缓存清理）、extract.js + extract/（解包重组并烘焙交互配置、词条清单与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
+scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取 + 数据表/scripts64 拉取）、clear.js（缓存清理）、extract.js + extract/（解包重组并烘焙交互配置、词条清单与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；lua/（设备直解 Lua 域：scripts64/luachunk/sharecfg 解码链、luaText 规范文本渲染、lua.js 规范表解析器、sources.js 数据源 I/O、lzma.js 自研 LZMA 解码）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
 tools/adb/            # Android 平台工具（Apache 2.0，NOTICE 随目录分发）
 tools/Il2CppDumper/   # 游戏 C# 程序集 dump 工具（MIT，逆向期参考，仅保留 x64 主程序与 config.json）
 models/               # 导出的标准 Cubism 模型（moc3 v4/v5），按 <角色>/<皮肤id> 两级目录组织（不入库）；changeskin/ 顶级目录例外，存放双形态换装转场覆盖层（跨皮肤共享，不入侧栏）
@@ -93,7 +93,7 @@ src/                  # Vue 前端（图鉴 + 舞台 + 交互层）
 └── platform/         # 资源寻址（皮肤目录、changeskin 覆盖层 URL）
 ```
 
-`.tmp/` 为管线工作目录（gitignore），由脚本按需自动创建：`pull_bundles.js` 建 `.tmp/bundles/`，游戏 Lua 参考快照由 `pull_lua.js` 拉到 `.tmp/lua/`（见下）。
+`.tmp/` 为管线工作目录（gitignore），由脚本按需自动创建：`pull_bundles.js` 建 `.tmp/bundles/`（含 scripts64 与 sharecfgdata 数据表）与 `.tmp/luabuilds/` 解包缓存。
 
 ## 使用
 
@@ -120,16 +120,10 @@ npm install
 #    比如: node scripts/pull_bundles.js --list wuzang
 node scripts/pull_bundles.js <skin_id>
 
-# 3. 拉取游戏 Lua 快照（路径固定 .tmp/lua/<服务器>/，extract.js 自动读取；
-#    默认 CN，--server JP 拉日本服；
-#    文件清单与目录结构见 docs/azurlane.md 第 1 节；来源 AzurLaneLuaScripts，
-#    需要代理时用 --proxy 或 HTTPS_PROXY 环境变量）
-node scripts/pull_lua.js
-
-# 4. 解包重组为标准 Cubism 模型（v4/v5），并自动烘焙 ship_l2d 交互配置
+# 3. 解包重组为标准 Cubism 模型（v4/v5），并自动烘焙 ship_l2d 交互配置（烘焙数据源由第 2 步 --index 随索引拉回的 scripts64 与 sharecfgdata 数据表设备直解）
 node scripts/extract.js <skin_id>
 
-# 5. 启动查看
+# 4. 启动查看
 npm run dev       # dev server 实时扫描 models/ 生成皮肤清单，新增皮肤刷新页面即生效
 ```
 
@@ -137,21 +131,20 @@ npm run dev       # dev server 实时扫描 models/ 生成皮肤清单，新增�
 
 ### 皮肤目录维护
 
-`public/catalog.json`（显示名 → bundle 名映射，纯名字元数据）由 `scripts/gen_catalog.js` 从皮肤模板/阵营数据与设备侧 live2d 索引生成。数据源优先设备直解——`pull_bundles.js --index` 把游戏数据文件（`sharecfgdata/` 分类）拉到本地后由自研解码器直接读出（不依赖社区仓库，社区快照滞后的新皮肤也能当期拿到真名）；设备 bundle 缺失时回落社区 Lua 快照。目录只收录非和谐版本：`_hx` 后缀的 CN 审核和谐变体 bundle 不拉取不收录。
+`public/catalog.json`（显示名 → bundle 名映射，纯名字元数据）由 `scripts/gen_catalog.js` 从皮肤模板/阵营数据与设备侧 live2d 索引生成。数据源全部设备直解——`pull_bundles.js --index` 把游戏数据文件（`sharecfgdata/` 分类）与脚本侧主包 scripts64 拉到本地后由自研解码器直接读出，新皮肤当期就能拿到真名。目录只收录非和谐版本：`_hx` 后缀的 CN 审核和谐变体 bundle 不拉取不收录。
 
 游戏版本更新后一条命令完成重生成，末尾自动对比新旧目录、列出新增/移除的皮肤名：
 
 ```bash
-npm run update    # 串 pull_lua --force → pull_bundles --index → gen_catalog，任一步失败即中止
+npm run update    # 串 pull_bundles --index → gen_catalog
 ```
 
-需要指定代理时用 `npm run update -- --proxy http://127.0.0.1:端口` 或设 `HTTPS_PROXY` 环境变量（缺省自动探测本机常见代理端口）。注意目录收录的是设备侧已下载的 L2D bundle：游戏内未预览过的皮肤、以及 ani 类动态皮肤（会动但无交互）不会出现，属正常。
+注意目录收录的是设备侧已下载的 L2D bundle：游戏内未预览过的皮肤、以及 ani 类动态皮肤（会动但无交互）不会出现，属正常。
 
 单独重排目录也可以按步骤跑：
 
 ```bash
-node scripts/pull_bundles.js --index   # 刷新 .tmp/ 索引并拉回 sharecfgdata 数据表
-node scripts/pull_lua.js               # 刷新 .tmp/lua/ 快照（回落备胎 + 代换表）
+node scripts/pull_bundles.js --index   # 刷新 .tmp/ 索引并拉回 sharecfgdata 数据表与 scripts64
 node scripts/gen_catalog.js            # 重新生成 public/catalog.json
 ```
 
@@ -160,8 +153,8 @@ node scripts/gen_catalog.js            # 重新生成 public/catalog.json
 设备侧资源全量重导出/换格式后，本地缓存的 bundle 与烘焙产物按旧版本对账失效（混版本对会让烘焙炸在解析期），一条命令清空重来：
 
 ```bash
-npm run clear       # 列清单确认后删除：bundle 缓存 + 设备索引 + models/ 烘焙产物（--lua 连 Lua 快照）
-npm run update      # 重拉 Lua 快照 + 刷新设备索引 + 重排目录
+npm run clear       # 列清单确认后删除：bundle 缓存 + 设备索引 + models/ 烘焙产物
+npm run update      # 刷新设备索引 + 重排目录
 # 之后设备在线逐皮肤重拉重烘（UI 点选或 pull_bundles.js <skin_id>）
 ```
 
@@ -198,6 +191,3 @@ node scripts/tests/run_all.mjs interaction
 
 - [Perfare/Il2CppDumper](https://github.com/Perfare/Il2CppDumper)（MIT）—
   dump 游戏 Il2Cpp 程序集，交互逻辑还原（`Live2dChar` 等 C# 侧语义）由此入手
-- [AzurLaneTools/AzurLaneLuaScripts](https://github.com/AzurLaneTools/AzurLaneLuaScripts) —
-  社区自动解密发布的游戏明文 Lua 脚本，交互配置（`ship_l2d`）与控制层
-  （`live2d`/`live2ddrag`）语义的权威参照
