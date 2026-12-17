@@ -16,7 +16,7 @@ _SIREN Is Redressing the Entire Navy_
 
 _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane）皮肤查看工具，只需游戏下载所有资源文件即可。
 
-还在因为电脑上需要安装模拟器来游玩的烦恼吗？感觉玩皮肤的时候关卡等功能都很多余？没有角色还想玩皮肤？
+还在因为电脑上需要安装模拟器来游玩的烦恼吗？感觉玩皮肤的时候关卡等功能都很多余？皮肤买了却没有舰船上身？
 
 使用本项目即可解决这些问题，只需要连接你的手机(使用数据线或者远程调试都可以)，开启adb调试之后，就可以Enjoy这个外置的Dressing系统！
 
@@ -156,11 +156,10 @@ node scripts/gen_catalog.js            # 重新生成 public/catalog.json
 
 ```bash
 npm run clear       # 列清单确认后删除：bundle 缓存 + 设备索引 + models/ 烘焙产物
-npm run update      # 刷新设备索引 + 重排目录
 # 之后设备在线逐皮肤重拉重烘（UI 点选或 pull_bundles.js <skin_id>）
 ```
 
-清理只动管线自管路径，`.tmp/` 下的手工排查文件不碰；`models/` 删除时保留 `.gitkeep`。
+清理只动管线自管路径，`.tmp/` 下的手工排查文件不碰；`models/` 删除时保留 `.gitkeep`。皮肤目录是本地产物不被清理动到；想收录新版本的皮肤名（新舰船、新皮肤），在侧栏点「生成皮肤目录」即可重新生成。
 
 ### Android 应用（mobile 分支）
 
