@@ -46,15 +46,17 @@
 - 全仓唯一 `SetLive2dDirty` 调用方 = playervitaescene 的 btnLive2dReset（角色详情页手动"L2D重置"按钮）：ClearLive2dSave + 脏标记 → 下次启用时 resetL2dData（就地复位 + 清存档）。
 - 主界面编排层（mainlive2dpainting/mainbasepainting/assistantinfo）：点角色的事件流只出 main_X 系（GetShipMainEvents）与 touch 系事件，与清盘无关。
 - 持久化：saveLive2dData（OnUnload 调）对全部 revert=-1 机 saveData → **格子值会被存**；loadLive2dData（OnLoad）恢复 → 残局跨主界面进出保留（type 15 日常点击链不触发 saveData，但 unload 时统一存）。普通重载不清盘；只有脏标记路径（ClearLive2dSave）才清。
-- 结算/aftermath 动作显式驱动 touch_drag1=0（棋盘参数，idle7/10/8/11 都有此曲线）与 touch_drag19=1——美术意图疑似收棋盘/亮印章层，但按粘性覆盖机制会被机器值顶掉；touch_drag1 的机器值复位只挂在 touch_drag5/touch_drag6 的 PLAY listener 上。这些参数与印章可见性的确切 keyform 关系未逐一验证，不下定论。
+- 结算/aftermath 动作显式驱动 touch_drag1=0（棋盘参数，idle7/10/8/11 都有此曲线）与 touch_drag19=1。**touch_drag19 = 印章层总开关（已实证）**：moc3 keyform 扫描（真实 core 求值 drawable 透明度差分）——a1..c3 各自点亮且仅点亮一枚棋子件（±1 = X/O，纯透明度斜坡 0→±1，无印章/爆炸中间形态）；a1=1 加 touch_drag19=1 时棋子件透明度 1.00→0.00。touch_idle6/7/8/9 与 aftermath idle7-11 全都把 touch_drag19 恒驱 1 → **终局/清盘自动收印章层 = 游戏的"印章消失"机制**（文末待实机对照第一条就此结案）。touch_drag1 机器值的复位只挂在 touch_drag5/touch_drag6 的 PLAY listener 上。
+- 查看器风险点（未实证复现，排查印章不消失时先查）：TouchDrag23（touch_drag19 的 circle 翻转机，type 2 无 action）与 touch_idle8/10 的清账 listener 一旦把 touch_drag19 写进机器叠加层（按压/值位移即 layerDirty 粘性），后继动作的 touch_drag19=1 全被钉死在 0，印章永不消失——重置交互（machine.reset）才解。
 
 本仓查看器行为与上述一致（探针已端到端验证：结算态点 TouchIdle11 → touch_idle8 播出 → 九格归 0）。
 
 ## 待实机对照（可能推翻部分结论的方向）
 
-- 真游戏终局后印章是否真的自动消失（用户观察与上述证据链暂未对齐）。若实机确认自动消失，剩余嫌疑只有 Unity 资产层（Animator StateMachineBehaviour 等，lua/C# 代码层不可见）。
+- ~~真游戏终局后印章是否真的自动消失~~ **已结案**：touch_drag19=1 收印章层即该机制（keyform 实证 + drive 探针全链路验证 touch_idle6 播出→td19=1→印章隐藏）。
 - TouchIdle11/TouchIdle14 热区在实机是否可点（静态网格极小，若实机可点说明 raycast 判定另有放大机制）。
 - type 13 的邻域闩锁"次帧复位"读法：实机看 qiye_10 触发瞬间 Paramtouch_idle4 是否跳 0 重爬。
+- 查看器印章不消失的用户实测（2026-12-17）未定位：探针侧终局链路全通，嫌疑=TouchDrag23/清账 listener 把 touch_drag19 钉进叠加层（见上节风险点）或终局未实际达成；复测时看 HUD tap 日志「触发 touch_idle6 播放成功」与 touch_drag19 读数。
 
 ## 排查方法备忘（下次少走弯路）
 
