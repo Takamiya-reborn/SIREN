@@ -1,5 +1,6 @@
 // dev server 的皮肤目录 API：/api/* 仅存在于本机 dev server（vite 默认绑 127.0.0.1）。
-// 执行参数只接受 public/catalog.json 白名单内的 painting 名，杜绝任意参数注入 adb/extract 命令行。
+// 执行参数只接受目录（public/catalog.json，设备侧生成的本地产物）白名单内的 painting 名，
+// 杜绝任意参数注入 adb/extract 命令行；目录缺失是正常态（首次使用尚未生成），各路由降级。
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -8,7 +9,7 @@ import process from "node:process";
 
 import {
   queryDevices as queryAdbDevices,
-  scanEmulatorPorts,
+  scanEmulatorPortsAsync,
 } from "../adb/connect.js";
 import { ROOT, scanModels } from "./models.js";
 
@@ -87,25 +88,30 @@ export function bundlesReady(
   });
 }
 
+// 目录读取：缺失/坏文件一律返 null（首次使用尚未生成是正常态，由各路由降级）
 function readCatalog() {
-  return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
+  try {
+    return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
-// 端口扫描节流：无在线设备时最快 30s 扫一轮（connect 挂死端口单次最长 ADB_TIMEOUT，不节流会拖死每次查询）；
+// 端口扫描节流：最快 30s 扫一轮（connect 挂死端口单次最长 ADB_TIMEOUT，不节流会拖死每次查询）；
 // 逐口 connect 的端口清单与扫描在 Connect 层 scanEmulatorPorts
 let lastScanAt = 0;
 
-// 设备查询走 Connect 连接层（含多端口同设备去重）。软失败：adb 不存在/超时一律空列表
+// 设备查询走 Connect 连接层（含多端口同设备去重）。扫描不因已有设备在线而跳过：
+// 第二台模拟器实例常在首台已在线后才启动（模拟器不向 adb server 自动登记，
+// 只靠逐口 connect），漏扫会把多设备场景折叠成单设备。扫描走并发 + TCP 预探
+// （死端口不等 adb 内部超时）。软失败：adb 不存在/超时一律空列表
 // （没设备不是服务器错误）。
-function queryDevices() {
-  let devices = queryAdbDevices({ timeout: ADB_TIMEOUT });
-  if (devices.some((d) => d.state === "device")) return devices;
+async function queryDevices() {
   if (Date.now() - lastScanAt > 30_000) {
     lastScanAt = Date.now();
-    scanEmulatorPorts({ timeout: ADB_TIMEOUT });
-    devices = queryAdbDevices({ timeout: ADB_TIMEOUT });
+    await scanEmulatorPortsAsync({ timeout: ADB_TIMEOUT });
   }
-  return devices;
+  return queryAdbDevices({ timeout: ADB_TIMEOUT });
 }
 
 // 单任务槽：同一时刻只跑一条"拉取 -> 烘焙"链，前端轮询 /api/job 展示进度。
@@ -318,15 +324,63 @@ function startJob(paintings, catalog, serial = null) {
     });
 }
 
+/** 目录生成任务（首次使用/目录缺失时的 UI 入口）：pull_bundles --index（刷新索引并
+ * 拉回数据表与 scripts64，需 adb 设备）→ gen_catalog.js（重排目录）。进度为不定态
+ * 逐段换标签（两段耗时都以远端吞吐为主，无本地可对比的进度基准）；完成后前端重拉
+ * /api/catalog 即得新目录（该路由每请求读盘，无缓存要失效）。 */
+function startCatalogJob(serial = null) {
+  const push = (line) => {
+    job.log.push(line);
+    if (job.log.length > LOG_LIMIT)
+      job.log.splice(0, job.log.length - LOG_LIMIT);
+  };
+  job = {
+    paintings: [],
+    phase: "pull",
+    status: "running",
+    log: [],
+    error: null,
+    startedAt: Date.now(),
+    progress: { percent: null, label: "刷新设备索引" },
+  };
+  const steps = [
+    {
+      args: ["scripts/pull_bundles.js", "--index", ...(serial ? ["--serial", serial] : [])],
+      label: "刷新设备索引",
+    },
+    { args: ["scripts/gen_catalog.js"], label: "生成目录" },
+  ];
+  steps
+    .reduce(
+      (chain, step) =>
+        chain.then(() => {
+          job.progress = { percent: null, label: step.label };
+          return runStep(step.args, EXTRACT_TIMEOUT, push);
+        }),
+      Promise.resolve(),
+    )
+    .then(() => {
+      job.phase = "done";
+      job.status = "done";
+      job.progress = { percent: 100, label: "完成" };
+    })
+    .catch((err) => {
+      job.status = "error";
+      job.error = err.message;
+    });
+}
+
 export function catalogApi() {
-  let catalog = null; // 白名单是执行参数的唯一合法来源，静态产物只在首次请求时读一次
   return {
     name: "catalog-api",
     configureServer(server) {
-      server.middlewares.use("/api", (req, res, next) => {
+      server.middlewares.use("/api", async (req, res, next) => {
         const route = req.url.split("?")[0];
         if (route === "/catalog" && req.method === "GET") {
-          if (!catalog) catalog = readCatalog();
+          const catalog = readCatalog();
+          // 目录未生成：missing 标记给前端出「生成目录」引导，侧栏回退已烘焙清单
+          if (!catalog)
+            return json(res, 200, { version: "", entries: [], missing: true });
           const bakedIds = new Set(scanModels(MODELS_DIR).map((m) => m.id));
           const entries = catalog.entries.map((entry) => ({
             ...entry,
@@ -345,14 +399,14 @@ export function catalogApi() {
           const painting = query.get("painting");
           let needPull = true;
           if (painting) {
-            if (!catalog) catalog = readCatalog();
+            const catalog = readCatalog();
             const entry = resolveCatalogEntry(catalog, painting);
             if (entry) {
               const bakedIds = new Set(scanModels(MODELS_DIR).map((m) => m.id));
               needPull = !bundlesReady(catalog, pullPaintings(entry, bakedIds));
             }
           }
-          return json(res, 200, { devices: queryDevices(), needPull });
+          return json(res, 200, { devices: await queryDevices(), needPull });
         }
         if (route === "/job" && req.method === "GET") {
           return json(res, 200, job ?? { status: "idle" });
@@ -362,7 +416,7 @@ export function catalogApi() {
           req.on("data", (chunk) => {
             body += chunk;
           });
-          return req.on("end", () => {
+          return req.on("end", async () => {
             let painting;
             let serial;
             try {
@@ -380,14 +434,18 @@ export function catalogApi() {
               if (typeof serial !== "string" || !SERIAL_RE.test(serial)) {
                 return json(res, 400, { error: `非法设备号: ${serial}` });
               }
-              const online = queryDevices().filter(
+              const online = (await queryDevices()).filter(
                 (d) => d.state === "device",
               );
               if (!online.some((d) => d.serial === serial)) {
                 return json(res, 400, { error: `设备不在线: ${serial}` });
               }
             }
-            if (!catalog) catalog = readCatalog();
+            const catalog = readCatalog();
+            if (!catalog)
+              return json(res, 400, {
+                error: "皮肤目录未生成，请先在侧栏点「生成皮肤目录」（需 adb 设备）",
+              });
             // 白名单含双形态条目的 altPaintings（spine 侧 bundle 名，形态开关按需拉取用）
             const entry = resolveCatalogEntry(catalog, painting);
             if (!entry) {
@@ -406,6 +464,39 @@ export function catalogApi() {
                 job,
               });
             startJob(paintings, catalog, serial ?? null);
+            return json(res, 200, { ok: true, job });
+          });
+        }
+        if (route === "/catalog/generate" && req.method === "POST") {
+          let body = "";
+          req.on("data", (chunk) => {
+            body += chunk;
+          });
+          return req.on("end", async () => {
+            let serial;
+            try {
+              const data = JSON.parse(body);
+              serial = data.serial;
+            } catch {
+              return json(res, 400, { error: "请求体不是合法 JSON" });
+            }
+            if (serial !== undefined) {
+              if (typeof serial !== "string" || !SERIAL_RE.test(serial)) {
+                return json(res, 400, { error: `非法设备号: ${serial}` });
+              }
+              const online = (await queryDevices()).filter(
+                (d) => d.state === "device",
+              );
+              if (!online.some((d) => d.serial === serial)) {
+                return json(res, 400, { error: `设备不在线: ${serial}` });
+              }
+            }
+            if (job && job.status === "running")
+              return json(res, 409, {
+                error: "已有任务进行中，请稍候",
+                job,
+              });
+            startCatalogJob(serial ?? null);
             return json(res, 200, { ok: true, job });
           });
         }

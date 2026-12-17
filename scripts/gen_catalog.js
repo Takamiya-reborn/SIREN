@@ -1,6 +1,6 @@
 // 皮肤目录生成：ship_skin_template 与 hashes-live2d.csv（L2D）+ hashes.csv 的
 // spinepainting/ 名单（Ani）取交集 -> public/catalog.json
-// （显示名 -> bundle 名映射，纯名字元数据，提交进仓库供前端目录列表使用）。
+// （显示名 -> bundle 名映射，设备侧生成的本地产物，不入库；供前端目录列表与拉取白名单使用）。
 //
 // 用法:
 //     node scripts/gen_catalog.js

@@ -372,14 +372,15 @@ async function main() {
         if (answer !== "y") die("已取消");
       }
     } else {
-      // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对）
+      // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对；
+      // 目录是设备侧生成本地产物，缺失是正常态，仅双形态不展开配对）
       let catalog = null;
       try {
         catalog = JSON.parse(
           readFileSync(resolve(ROOT, "public/catalog.json"), "utf8"),
         );
       } catch {
-        console.warn("警告: catalog.json 读取失败，双形态不展开配对");
+        console.warn("警告: catalog.json 未生成，双形态不展开配对（先跑 npm run update）");
       }
       const { ids, paired } = expandDualFormIds(args.skinIds, catalog);
       for (const line of paired) console.log(`双形态配对: ${line}（整组拉取）`);

@@ -1,17 +1,21 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { X } from 'lucide-vue-next'
+import { Check, ChevronDown, RefreshCw, X } from 'lucide-vue-next'
 
 /**
  * 拉取确认/进度浮层：点未烘焙条目时弹出，确认后由 dev server 跑
  * "adb 拉取 bundle -> extract.js 烘焙"（bundle 全在盘时服务端跳过拉取直接烘焙），
  * 前端轮询 /api/job 展示进度。完成时 emit('baked', painting) 交由父层刷新清单并加载。
+ * catalog 模式为目录生成入口（首次使用）：服务端跑「索引刷新 -> gen_catalog」，
+ * 完成时 emit('catalog-generated') 交由父层重拉目录。
  */
 const props = defineProps({
-  /** 拉取目标 SkinTab 条目 { id, label }；null = 关闭 */
+  /** 拉取目标 SkinTab 条目 { id, label }；catalog 模式下为 null */
   target: { type: Object, default: null },
+  /** 目录生成模式：target 为 null，仅设备选择与进度流程复用 */
+  catalog: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'baked'])
+const emit = defineEmits(['close', 'baked', 'catalog-generated'])
 
 const phase = ref('confirm') // confirm | progress | error
 const devices = ref([])
@@ -23,8 +27,31 @@ const job = ref(null)
 let pollTimer = null
 
 const online = computed(() => devices.value.filter((d) => d.state === 'device'))
+/** 自定义设备下拉的开关与浮层锚点（原生 select 的系统弹层深色主题下不可控） */
+const deviceMenuOpen = ref(false)
+const menuRoot = ref(null)
+/** 当前选中设备对象（下拉触发器文案）；serial 失配（设备掉线等）回落提示语 */
+const selectedDevice = computed(() => online.value.find((d) => d.serial === selectedSerial.value) ?? null)
+
+function onDocClick(e) {
+  if (menuRoot.value && !menuRoot.value.contains(e.target)) deviceMenuOpen.value = false
+}
+
+watch(deviceMenuOpen, (open) => {
+  if (open) document.addEventListener('click', onDocClick)
+  else document.removeEventListener('click', onDocClick)
+})
+
+function selectDevice(serial) {
+  selectedSerial.value = serial
+  deviceMenuOpen.value = false
+}
+/** 弹层开关：皮肤拉取条目或目录生成模式任一置真 */
+const isOpen = computed(() => !!props.target || props.catalog)
+/** 标题里的对象名：皮肤条目用条目 label，目录模式固定文案 */
+const targetLabel = computed(() => (props.catalog ? '皮肤目录' : props.target?.label ?? ''))
 /** 双形态条目（SkinTab 条目带 alt，基底 L2D 或 spine）：一次拉全两套资源，切形态不再二次拉取 */
-const isDual = computed(() => !!props.target?.alt)
+const isDual = computed(() => !props.catalog && !!props.target?.alt)
 const phaseText = computed(() =>
   job.value?.phase === 'extract' ? '正在解包烘焙…' : '正在拉取 bundle…',
 )
@@ -42,14 +69,18 @@ async function loadDevices() {
   deviceReady.value = false
   needPull.value = true
   try {
-    const r = await fetch(`/api/device?painting=${encodeURIComponent(props.target.id)}`)
+    const url = props.catalog
+      ? '/api/device'
+      : `/api/device?painting=${encodeURIComponent(props.target.id)}`
+    const r = await fetch(url)
     const body = await r.json()
     devices.value = body.devices ?? []
-    needPull.value = body.needPull ?? true
+    needPull.value = props.catalog || (body.needPull ?? true)
   } catch {
     devices.value = []
   }
   selectedSerial.value = online.value[0]?.serial ?? null
+  deviceMenuOpen.value = false
   deviceReady.value = true
 }
 
@@ -66,7 +97,8 @@ async function pollOnce() {
     const data = await r.json()
     if (data.status === 'done') {
       stopPoll()
-      emit('baked', props.target.id)
+      if (props.catalog) emit('catalog-generated')
+      else emit('baked', props.target.id)
     } else if (data.status === 'error') {
       stopPoll()
       job.value = data
@@ -80,10 +112,14 @@ async function pollOnce() {
 async function start() {
   phase.value = 'progress'
   try {
-    const r = await fetch('/api/extract', {
+    const r = await fetch(props.catalog ? '/api/catalog/generate' : '/api/extract', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ painting: props.target.id, serial: selectedSerial.value ?? undefined }),
+      body: JSON.stringify(
+        props.catalog
+          ? { serial: selectedSerial.value ?? undefined }
+          : { painting: props.target.id, serial: selectedSerial.value ?? undefined },
+      ),
     })
     const body = await r.json()
     if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`)
@@ -102,21 +138,24 @@ function close() {
 }
 
 watch(
-  () => props.target,
-  (target) => {
+  () => [props.target, props.catalog],
+  ([target, catalog]) => {
     stopPoll()
-    if (target) {
+    if (target || catalog) {
       phase.value = 'confirm'
       job.value = null
       loadDevices()
     }
   },
 )
-onBeforeUnmount(stopPoll)
+onBeforeUnmount(() => {
+  stopPoll()
+  document.removeEventListener('click', onDocClick)
+})
 </script>
 
 <template>
-  <div v-if="target" class="overlay" @click.self="phase !== 'progress' && close()">
+  <div v-if="isOpen" class="overlay" @click.self="phase !== 'progress' && close()">
     <div class="dialog">
       <button class="close" type="button" title="关闭" @click="close">
         <X :size="16" />
@@ -125,28 +164,41 @@ onBeforeUnmount(stopPoll)
       <!-- 确认态：bundle 全在盘时不要求设备（needPull=false 只提示直接烘焙）；
            需要拉取时展示 adb 设备，无在线设备禁用确认 -->
       <template v-if="phase === 'confirm'">
-        <h3 class="title">{{ needPull ? `拉取皮肤「${target.label}」？` : `烘焙皮肤「${target.label}」？` }}</h3>
-        <p v-if="needPull" class="hint">将从设备拉取 bundle 并解包烘焙到 models/，完成后自动加载。</p>
+        <h3 class="title">{{ catalog ? '生成皮肤目录？' : needPull ? `拉取皮肤「${targetLabel}」？` : `烘焙皮肤「${targetLabel}」？` }}</h3>
+        <p v-if="catalog" class="hint">将从设备拉取资源索引与数据表并生成本地皮肤目录，完成后侧栏展示全部皮肤。</p>
+        <p v-else-if="needPull" class="hint">将从设备拉取 bundle 并解包烘焙到 models/，完成后自动加载。</p>
         <p v-else class="hint cached">本地已缓存 bundle，直接解包烘焙，无需连接设备。</p>
         <p v-if="isDual && needPull" class="hint dual">双形态皮肤会同时拉取 L2D 与 Ani 两套资源。</p>
         <template v-if="needPull">
           <div v-if="!deviceReady" class="device loading">正在检测设备…</div>
-          <template v-else-if="online.length">
-            <!-- 多台不同设备：下拉选择目标；单台（含多端口去重后）保持静态展示 -->
-            <select v-if="online.length > 1" v-model="selectedSerial" class="device select">
-              <option v-for="d in online" :key="d.serial" :value="d.serial">{{ deviceLabel(d) }}</option>
-            </select>
-            <ul v-else class="device">
-              <li>{{ deviceLabel(online[0]) }}</li>
-            </ul>
-          </template>
-          <p v-else class="device none">未检测到 adb 设备，请先连接模拟器/手机</p>
+          <!-- 设备行：下拉框（自定义弹层对齐浮层主题）+ 重检按钮；无设备态也要能手动重查 -->
+          <div v-else class="device-row">
+            <div v-if="online.length" ref="menuRoot" class="select-wrap">
+              <button type="button" class="select-trigger" @click="deviceMenuOpen = !deviceMenuOpen">
+                <span>{{ selectedDevice ? deviceLabel(selectedDevice) : '选择设备' }}</span>
+                <ChevronDown :size="14" class="chev" :class="{ open: deviceMenuOpen }" />
+              </button>
+              <ul v-if="deviceMenuOpen" class="device-menu">
+                <li v-for="d in online" :key="d.serial">
+                  <button type="button" :class="{ on: d.serial === selectedSerial }" :title="deviceLabel(d)"
+                  @click="selectDevice(d.serial)">
+                    <span>{{ deviceLabel(d) }}</span>
+                    <Check v-if="d.serial === selectedSerial" :size="13" />
+                  </button>
+                </li>
+              </ul>
+            </div>
+            <p v-else class="device none">未检测到 adb 设备，请先连接模拟器/手机</p>
+            <button class="refresh" type="button" title="重新检测设备" @click="loadDevices">
+              <RefreshCw :size="14" />
+            </button>
+          </div>
         </template>
         <div class="actions">
           <button class="btn" type="button" @click="close">取消</button>
           <button class="btn primary" type="button"
             :disabled="deviceReady && needPull && !online.length" @click="start">
-            {{ needPull ? '确认拉取' : '确认烘焙' }}
+            {{ catalog ? '开始生成' : needPull ? '确认拉取' : '确认烘焙' }}
           </button>
         </div>
       </template>
@@ -162,7 +214,7 @@ onBeforeUnmount(stopPoll)
 
       <!-- 失败态：错误原文 + 重试 -->
       <template v-else>
-        <h3 class="title">拉取失败</h3>
+        <h3 class="title">{{ catalog ? '生成目录失败' : '拉取失败' }}</h3>
         <pre class="log error">{{ job?.error }}</pre>
         <pre v-if="logTail" class="log">{{ logTail }}</pre>
         <div class="actions">
@@ -184,10 +236,10 @@ onBeforeUnmount(stopPoll)
   background: rgba(0, 0, 0, 0.45);
 }
 
-/* 对齐 SkinTab .panel 的浮层主题 */
+/* 对齐 SkinTab .panel 的浮层主题；宽度按设备条目（型号+serial+端口数）单行放下取值 */
 .dialog {
   position: relative;
-  width: 380px;
+  width: 480px;
   padding: 20px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
@@ -253,7 +305,54 @@ onBeforeUnmount(stopPoll)
   color: #8a8a93;
 }
 
-.device.select {
+/* 设备行：下拉框/无设备提示 + 重检按钮并排 */
+.device-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.device-row .select-wrap,
+.device-row .device.none {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.device-row .device.none {
+  align-self: center;
+}
+
+.device-row .refresh {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #8a8a93;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.device-row .refresh:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #e8e8ee;
+}
+
+/* 自定义设备下拉：触发器 + 弹出菜单（原生 select 的系统弹层深色主题下不可控） */
+.select-wrap {
+  position: relative;
+}
+
+.select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   padding: 7px 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -261,17 +360,75 @@ onBeforeUnmount(stopPoll)
   background: rgba(255, 255, 255, 0.04);
   color: #c8c8d0;
   font: 500 13px/1.4 system-ui, sans-serif;
+  text-align: left;
   cursor: pointer;
+  transition: border-color 0.15s;
 }
 
-.device.select:focus {
+.select-trigger:hover,
+.select-trigger:focus {
   outline: none;
-  border-color: #4fc08d;
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
-.device.select option {
-  background: #101014;
+.chev {
+  flex: none;
+  color: #8a8a93;
+  transition: transform 0.15s;
+}
+
+.chev.open {
+  transform: rotate(180deg);
+}
+
+.device-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 5;
+  max-height: 180px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(16, 16, 20, 0.95);
+  backdrop-filter: blur(12px);
+}
+
+.device-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: #c8c8d0;
+  font: 500 13px/1.4 system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+/* 条目文案单行截断（超长 serial 场景保菜单高度整齐），截断语义由 title 兜底 */
+.device-menu button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-menu button:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8e8ee;
+}
+
+.device-menu button.on {
+  color: #4fc08d;
 }
 
 .log {

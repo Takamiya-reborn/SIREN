@@ -33,14 +33,22 @@ export async function loadModels() {
  * state 是 dev server 合并的资源状态：baked=已烘焙可加载 / cached=bundle 已拉未烘焙 / remote=需拉取；
  * painting 与烘焙清单的 id 同名，可直接作 activeId。
  */
-export const CATALOG = reactive({ version: "", entries: [] });
+export const CATALOG = reactive({ version: "", entries: [], missing: false });
 
-/** 拉取皮肤目录（dev server /api/catalog 在静态目录上合并实时资源状态）；失败仅报错，侧栏回退为只显示已烘焙清单。 */
+/** 拉取皮肤目录（dev server /api/catalog 在静态目录上合并实时资源状态）。
+ * missing=true 表示目录尚未生成（首次使用，正常态）：侧栏出「生成皮肤目录」引导并回退为只显示已烘焙清单；其他失败仅报错。 */
 export async function loadCatalog() {
   try {
     const r = await fetchAsset(catalogUrl());
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
+    if (data.missing) {
+      CATALOG.missing = true;
+      CATALOG.version = "";
+      CATALOG.entries = [];
+      return;
+    }
+    CATALOG.missing = false;
     CATALOG.version = data.version ?? "";
     CATALOG.entries = data.entries ?? [];
   } catch (err) {
