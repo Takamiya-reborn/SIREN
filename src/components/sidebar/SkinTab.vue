@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, toRef } from 'vue'
+import { toRef } from 'vue'
 import { ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
@@ -10,12 +10,14 @@ const props = defineProps({
   /** v-model：当前选中项 id */
   modelValue: { type: String, default: '' },
   title: { type: String, default: '' },
+  /** 皮肤目录尚未生成（首次使用）：置顶引导条，点按钮发起设备侧目录生成 */
+  catalogMissing: { type: Boolean, default: false },
 })
 
-defineEmits(['update:modelValue', 'pull-request'])
+defineEmits(['update:modelValue', 'pull-request', 'generate'])
 
-/** 侧栏默认收起，靠左缘圆钮拉开 */
-const collapsed = ref(true)
+/** 侧栏开合状态（v-model:open，默认收起靠左缘圆钮拉开；父层可编程拉开，空态提示用） */
+const open = defineModel('open', { type: Boolean, default: false })
 
 // 搜索/筛选状态与派生清单全部来自 useSkinFilters（见 useSkinFilters.js）
 const {
@@ -36,7 +38,7 @@ const {
 </script>
 
 <template>
-  <aside class="side-tabs" :class="{ collapsed }">
+  <aside class="side-tabs" :class="{ collapsed: !open }">
     <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索固定，筛选与列表同区滚动（下滑后靠悬浮 top 按钮回顶） -->
     <div class="panel">
       <h2 v-if="title" class="title">{{ title }}</h2>
@@ -52,6 +54,11 @@ const {
           @click="showFilters = !showFilters">
           <ListFilter :size="15" />
         </button>
+      </div>
+      <!-- 目录缺失引导：置顶横条，生成入口（完成后由父层重拉目录，横条随 missing 翻转消失） -->
+      <div v-if="catalogMissing" class="catalog-missing">
+        <p>皮肤目录尚未生成，生成后展示全部皮肤（需 adb 设备）</p>
+        <button class="generate" type="button" @click="$emit('generate')">生成皮肤目录</button>
       </div>
       <ScrollBar :inset="24" top-button>
         <div class="filters-wrap" :class="{ open: showFilters }">
@@ -99,12 +106,13 @@ const {
             </slot>
           </li>
         </ul>
-        <p v-else class="empty">无匹配皮肤</p>
+        <!-- 空态文案只在确有清单可筛时出现（目录未生成且无烘焙产物时由引导条兜底，不显示） -->
+        <p v-else-if="tabs.length" class="empty">无匹配皮肤</p>
       </ScrollBar>
     </div>
     <!-- 把手：垂直居中骑在左缘，收起后仍留在屏幕内供拉开 -->
-    <button class="toggle" type="button" :title="collapsed ? '展开侧栏' : '收起侧栏'" @click="collapsed = !collapsed">
-      <PanelLeftClose v-if="!collapsed" :size="36" />
+    <button class="toggle" type="button" :title="open ? '收起侧栏' : '展开侧栏'" @click="open = !open">
+      <PanelLeftClose v-if="open" :size="36" />
       <PanelLeftOpen v-else :size="36" />
     </button>
   </aside>
@@ -247,6 +255,38 @@ const {
   color: #6a6a73;
   font: 500 14px/1.4 system-ui, sans-serif;
   text-align: center;
+}
+
+/* 目录缺失引导条：对齐筛选分组的小标题横带 + 主题色按钮 */
+.catalog-missing {
+  margin: 0 20px 18px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: #1c1c23;
+  text-align: center;
+}
+
+.catalog-missing p {
+  margin: 0 0 10px;
+  color: #8a8a93;
+  font: 500 13px/1.5 system-ui, sans-serif;
+}
+
+.catalog-missing .generate {
+  padding: 8px 18px;
+  border: 1px solid #4fc08d;
+  border-radius: 10px;
+  background: #4fc08d;
+  color: #0e2016;
+  font: 600 13px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.catalog-missing .generate:hover {
+  border-color: #66d4a5;
+  background: #66d4a5;
 }
 
 /* 筛选行容器：grid 0fr->1fr 做展开/收起高度过渡（阵营 chips 换行高度不定） */

@@ -25,12 +25,15 @@
 
 ## 交互 / 触点类
 
-- 状态触发面板只有动作组清单、没有游戏词条按钮 → 皮肤缺 `<id>.profile.json`（Lua 快照缺 PROFILE 组三张表或旧产物），面板回退动作组清单；重拉 `pull_lua.js` 后重烘焙即恢复词条清单（滤网语义见 profile.md）。
+- 状态触发面板只有动作组清单、没有游戏词条按钮 → 皮肤缺 `<id>.profile.json`（三张源表皆缺或旧产物），面板回退动作组清单；设备在线跑 `pull_bundles.js --index`（拉 scripts64/sharecfgdata）后重烘焙即恢复词条清单（滤网语义见 profile.md）。
 - 触点全灭 → 两条已知根因：canPlay 前置是 moc 默认不可满足的姿态顺带值；或节点因 motionStart 竞态滞留默认值（补账点 mount/l2dMount.js 末尾）。
 - 「框无点」→ 分区路由缓存键须含姿态维度（interaction/hints.js `resolveRoute()`）。
 - 巨大判定框（数千像素）→ 背景板网格分区本体，非 bug（interaction/hitTest.js `meshHitTest()` 对整块网格照常命中，如 wuzang_3 touch_drag4）。
 - 交互配置条目序号与分区名错位 → 条目号 ≠ 分区命名号，逐条核对（配置源 scripts/extract/l2d/l2dBake.js `parseShipL2d()`）。
 - 摆位机同支动作重播被引擎拒绝 → 次序须先切变体后播（actions.js `playMotion()`）。
+- 初始/待机姿态与设备不一致、点无关触点连带其他拖拽参数翻转 → 机器叠加层全局闸在干净态显形（起步值≠泊车位）；按机器入层 + 首按捕获已修（layers.js `machineInPlay()`、machinePointer.js `captureFromModel()`，机制见 runtime.md 参数写入节）。
+- 第一次按压/拖拽瞬跳不跟手、第二次起正常 → 机器起步值 ≠ 模型泊车位，首按捕获已修（machinePointer.js `captureFromModel()`）。
+- 摸头/摸身动画期间触点参数翻转、播完自动回位 → 动作 clip 自烘的机器参数泊车位（原始 AnimationClip 绑定已核实），冷会话下设备行为一致，非 bug。
 - 摸头/摸身起播回不到正面 → 表外补账只跳过 applyEnd 真正落账的表项，carryPids 类参数须照写不照表（interaction/runtime.js `applyEnd()` 内 seq 守卫段）。
 
 ## 逆向 / 原文读取类

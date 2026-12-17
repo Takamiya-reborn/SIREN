@@ -6,7 +6,7 @@ import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
-import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadModels } from './catalog'
+import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels } from './catalog'
 import './mobile/platform.js'
 import { ensureSkin } from './mobile/extractor.js'
 import { catalogStatus } from './mobile/catalog.js'
@@ -15,6 +15,9 @@ import { getDeviceContext, markReady } from './mobile/manifest.js'
 const isMobile = Capacitor.isNativePlatform()
 
 const activeId = ref(MODELS[0]?.id ?? '')
+
+/** 皮肤列表侧栏开合（v-model 转给 SkinTab；空态提示的「打开皮肤列表」按钮编程拉开） */
+const skinListOpen = ref(false)
 
 /**
  * 形态状态：activeId 恒为目录基底 painting（侧栏高亮锚点），activeForm 决定
@@ -43,6 +46,19 @@ watch(activeId, () => {
 
 /** 待拉取确认的皮肤条目（SkinTab 灰色条目/形态开关点击时设置，PullDialog 关闭时清空）；form 标记发起来源（'ani' = 形态开关的 spine 侧按需拉取） */
 const pullTarget = ref(null)
+/** 目录生成浮层开关（SkinTab 引导条发起，catalog 模式复用 PullDialog） */
+const catalogDialog = ref(false)
+
+function closePullDialog() {
+  pullTarget.value = null
+  catalogDialog.value = false
+}
+
+/** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录 */
+async function onCatalogGenerated() {
+  catalogDialog.value = false
+  await loadCatalog()
+}
 
 // App 内提取：产物直接进内存 FileStore（cacheDir 透明加速），不经桌面 PullDialog 的 adb 流程
 const extracting = ref(false)
@@ -256,11 +272,18 @@ function playTrigger(item) {
     <!-- 舞台永远占满容器，两侧栏作为蒙板浮在上面。key 用基底 id：形态切换只换 url 走原地重挂，不重建舞台 -->
     <Stage v-if="activeModel" ref="stageRef" class="stage" :key="activeId" :model-url="activeModel.url"
       @motions="onStageMotions" />
+    <!-- 空态提示：本地一个皮肤都没有（models/ 空或烘焙失败），指路左侧皮肤列表拉取 -->
+    <div v-if="!activeModel" class="empty-hint">
+      <h2>还没有任何皮肤</h2>
+      <button type="button" @click="skinListOpen = true">打开皮肤列表</button>
+    </div>
     <FormToggle v-if="isDual && activeModel" :form="activeForm" :labels="formLabels" :switching="switching"
       @change="setForm" />
-    <SkinTab v-model="activeId" :tabs="tabs" title="皮肤列表" @pull-request="onPullRequest" />
+    <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表"
+      :catalog-missing="!isMobile && CATALOG.missing" @pull-request="onPullRequest" @generate="catalogDialog = true" />
     <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
-    <PullDialog :target="pullTarget" @close="pullTarget = null" @baked="onBaked" />
+    <PullDialog :target="pullTarget" :catalog="catalogDialog" @close="closePullDialog" @baked="onBaked"
+      @catalog-generated="onCatalogGenerated" />
     <div v-if="extracting" class="extract-chip">{{ extractMsg }}</div>
     <!-- 目录重排阻断蒙版（游戏更新后的启动对账，mobile/catalog.js）：重排期间禁止
          操作，保证目录重灌发生在无交互窗口；失败态给出「仍要继续」出口 -->
@@ -358,5 +381,48 @@ function playTrigger(item) {
   background: transparent;
   color: #dfe5ee;
   font-size: 13px;
+}
+
+/* 空态提示：居中卡片，样式对齐侧栏蒙板主题；压在侧栏 z-index 之下不挡开合 */
+.empty-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 36px 44px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  background: rgba(16, 16, 20, 0.72);
+  backdrop-filter: blur(12px);
+  color: #8a8a93;
+  text-align: center;
+}
+
+.empty-hint h2 {
+  margin: 4px 0 0;
+  color: #e8e8ee;
+  font: 600 18px/1.4 system-ui, sans-serif;
+}
+
+.empty-hint button {
+  margin-top: 8px;
+  padding: 9px 22px;
+  border: 1px solid #4fc08d;
+  border-radius: 10px;
+  background: #4fc08d;
+  color: #0e2016;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.empty-hint button:hover {
+  border-color: #66d4a5;
+  background: #66d4a5;
 }
 </style>

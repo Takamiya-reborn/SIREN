@@ -16,6 +16,8 @@
 // 说明:
 //     - 索引文件 hashes-live2d.csv / version-live2d.txt / hashes.csv 随任何拉取动作一并更新到 .tmp/（--list 除外）；
 //       hashes.csv 是全类别总索引，spinepainting/ 前缀即 Ani（spine）皮肤名单。
+//     - --index 另将 gen_catalog 的数据表（sharecfgdata/ 分类）拉回 .tmp/bundles/sharecfgdata/，
+//       供 gen_catalog.js 设备直解；拉取失败只警告不中止（gen_catalog 下一轮重跑补齐）。
 //     - 其他资源类别（语音、立绘等）同构清单换 --package 外的类别名不在本脚本范围，按 docs/azurlane.md 手动 pull 即可
 //     - adb 命令统一走 scripts/adb/connect.js 连接层（设备发现、多端口同设备去重、serial 解析）
 //     - 未指定 --serial 且设备列表为空时自动扫描常见模拟器端口（AVD/LDPlayer 5555-5559、
@@ -46,6 +48,13 @@ const REMOTE_FILES_DIR = "files/AssetBundles/live2d";
 // spinepainting/ 是 Ani（spine）皮肤 bundle 目录，与 live2d/ 平级；按名拉取经 hashes.csv 前缀解析
 const REMOTE_SPINE_DIR = "files/AssetBundles/spinepainting";
 const INDEX_FILES = ["hashes-live2d.csv", "version-live2d.txt", "hashes.csv"];
+// --index 随索引拉回的数据表（sharecfgdata/ 分类，LuaJIT dump 格式，gen_catalog.js 直解用）；
+// 逐表落 .tmp/bundles/sharecfgdata/<表名>，镜像设备目录布局
+const REMOTE_SHARECFG_DIR = "files/AssetBundles/sharecfgdata";
+const SHARECFG_TABLES = ["ship_skin_template", "ship_data_statistics"];
+// --index 另拉脚本侧主包 scripts64（加密的 luabuilds 容器，含 sharecfg/ 脚本侧表）；
+// 设备端文件名无扩展名，正文 = Scipio.www 加密的 UnityFS（scripts64.js 解包）
+const REMOTE_SCRIPTS64 = "files/AssetBundles/scripts64";
 
 // ls -l 行：权限开头，倒数第 3/4 列附近是大小与日期；用日期 token 定位大小
 const LSL_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -167,6 +176,75 @@ function syncIndex(serial, pkg, tmp) {
   }
 }
 
+// hashes.csv 里 sharecfgdata/ 前缀的条目 -> Map<表名, 大小>；文件缺失返回空表
+function readSharecfgIndex(path) {
+  const sizes = new Map();
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const m = line.match(/^sharecfgdata\/([^,]+),(\d+)/);
+      if (m) sizes.set(m[1], Number(m[2]));
+    }
+  } catch {}
+  return sizes;
+}
+
+// --index 数据表刷新：sharecfgdata/ 分类拉到 .tmp/bundles/sharecfgdata/<表名>，
+// 大小与 hashes.csv 对账一致即跳过（与皮肤 bundle 同一缓存判据）；
+// 单表失败只警告（设备缺该目录/旧客户端），gen_catalog.js 缺表时对应字段不落
+function syncSharecfg(serial, pkg, tmp, dest) {
+  const sizes = readSharecfgIndex(resolve(tmp, "hashes.csv"));
+  mkdirSync(resolve(dest, "sharecfgdata"), { recursive: true });
+  for (const name of SHARECFG_TABLES) {
+    const local = resolve(dest, "sharecfgdata", name);
+    const rsize = sizes.get(name) ?? null;
+    if (existsSync(local) && rsize !== null && statSync(local).size === rsize) {
+      console.log(
+        `数据表 ${name} 已是最新（${(rsize / 1e6).toFixed(1)} MB），跳过`,
+      );
+      continue;
+    }
+    try {
+      pullOne(
+        `/sdcard/Android/data/${pkg}/${REMOTE_SHARECFG_DIR}/${name}`,
+        local,
+        serial,
+      );
+      console.log(
+        `数据表 ${name} -> ${local} (${(statSync(local).size / 1e6).toFixed(1)} MB)`,
+      );
+    } catch {
+      console.error(
+        `警告: 数据表 ${name} 拉取失败，gen_catalog 对应字段不落（重跑补齐）`,
+      );
+    }
+  }
+}
+
+// --index 脚本侧主包：files/AssetBundles/scripts64 -> .tmp/bundles/scripts64，
+// 大小与 hashes.csv 的 scripts64 行对账一致即跳过；拉取失败只警告（烘焙层缺设备直解表时跳过烘焙）
+function syncScripts64(serial, pkg, tmp, dest) {
+  const local = resolve(dest, "scripts64");
+  let rsize = null;
+  try {
+    const m = readFileSync(resolve(tmp, "hashes.csv"), "utf8")
+      .split("\n")
+      .find((line) => /^scripts64,/.test(line));
+    if (m) rsize = Number(m.split(",")[1]);
+  } catch {}
+  if (existsSync(local) && rsize !== null && statSync(local).size === rsize) {
+    console.log(`scripts64 已是最新（${(rsize / 1e6).toFixed(1)} MB），跳过`);
+    return;
+  }
+  try {
+    pullOne(`/sdcard/Android/data/${pkg}/${REMOTE_SCRIPTS64}`, local, serial);
+    console.log(
+      `scripts64 -> ${local} (${(statSync(local).size / 1e6).toFixed(1)} MB)`,
+    );
+  } catch {
+    console.error(`警告: scripts64 拉取失败，烘焙层将缺设备直解数据源`);
+  }
+}
+
 // 解析 CLI 参数；--list 无值时记空串（与有值/缺省三态区分）
 function parseArgs(argv) {
   const args = {
@@ -231,7 +309,11 @@ async function main() {
 
   let device;
   try {
-    device = resolveDevice({ serial: args.serial, host: args.host, scan: true });
+    device = resolveDevice({
+      serial: args.serial,
+      host: args.host,
+      scan: true,
+    });
   } catch (err) {
     die(err.message);
   }
@@ -249,6 +331,8 @@ async function main() {
 
   // 索引刷新前置：显式按名拉取要靠 hashes.csv 解析 spinepainting 目录与远端大小
   syncIndex(serial, pkg, tmp);
+  if (args.index) syncSharecfg(serial, pkg, tmp, args.dest);
+  if (args.index) syncScripts64(serial, pkg, tmp, args.dest);
 
   if (args.list !== null) {
     const bundles = listRemoteBundles(serial, pkg, args.list || null);
@@ -288,12 +372,15 @@ async function main() {
         if (answer !== "y") die("已取消");
       }
     } else {
-      // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对）
+      // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对；
+      // 目录是设备侧生成本地产物，缺失是正常态，仅双形态不展开配对）
       let catalog = null;
       try {
-        catalog = JSON.parse(readFileSync(resolve(ROOT, "public/catalog.json"), "utf8"));
+        catalog = JSON.parse(
+          readFileSync(resolve(ROOT, "public/catalog.json"), "utf8"),
+        );
       } catch {
-        console.warn("警告: catalog.json 读取失败，双形态不展开配对");
+        console.warn("警告: catalog.json 未生成，双形态不展开配对（先跑 npm run update）");
       }
       const { ids, paired } = expandDualFormIds(args.skinIds, catalog);
       for (const line of paired) console.log(`双形态配对: ${line}（整组拉取）`);
@@ -316,7 +403,9 @@ async function main() {
         } else {
           // 两栖皮肤：本地 <painting> 已被 l2d bundle 占用，spine 主 bundle 无处安放暂跳过
           // （_res 才是骨架数据所在，不受影响）；提取层拆分形态目录时再消解
-          console.warn(`警告: ${name} 同时存在于 live2d 与 spinepainting，spine 主 bundle 跳过（_res 照拉）`);
+          console.warn(
+            `警告: ${name} 同时存在于 live2d 与 spinepainting，spine 主 bundle 跳过（_res 照拉）`,
+          );
         }
         // _res 与设备索引对账：索引无此条目 = 设备侧已无此文件（9.8 重导出后骨架并入
         // 主包，旧结构 _res 不再存在）——本地残留会以旧格式毒化烘焙（extract 优先读
@@ -367,7 +456,11 @@ async function main() {
           continue;
         }
         try {
-          pullOne(`/sdcard/Android/data/${pkg}/${remoteDir}/${remoteName}`, local, serial);
+          pullOne(
+            `/sdcard/Android/data/${pkg}/${remoteDir}/${remoteName}`,
+            local,
+            serial,
+          );
           ok++;
           console.log(
             `拉取 ${localName} <- ${remoteDir.split("/").pop()} (${(statSync(local).size / 1e6).toFixed(1)} MB)`,

@@ -27,11 +27,22 @@ export function attachmentBoxes(model) {
           att.computeWorldVertices(slot.bone, verts, 0, 2);
         } else {
           verts = new Float32Array(att.worldVerticesLength);
-          att.computeWorldVertices(slot, 0, att.worldVerticesLength, verts, 0, 2);
+          att.computeWorldVertices(
+            slot,
+            0,
+            att.worldVerticesLength,
+            verts,
+            0,
+            2,
+          );
         }
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        let x0 = Infinity,
+          y0 = Infinity,
+          x1 = -Infinity,
+          y1 = -Infinity;
         for (let i = 0; i < verts.length; i += 2) {
-          const x = verts[i], y = verts[i + 1];
+          const x = verts[i],
+            y = verts[i + 1];
           if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
           if (x < x0) x0 = x;
           if (x > x1) x1 = x;
@@ -39,7 +50,9 @@ export function attachmentBoxes(model) {
           if (y > y1) y1 = y;
         }
         if (x1 > x0 && y1 > y0) boxes.push({ x0, y0, x1, y1 });
-      } catch { /* 个别类型无世界顶点，跳过 */ }
+      } catch {
+        /* 个别类型无世界顶点，跳过 */
+      }
     }
   }
   return boxes;
@@ -58,11 +71,20 @@ function contentFrame(model, bounds) {
   const ys = boxes.map((b) => (b.y0 + b.y1) / 2).sort((a, b) => a - b);
   const pick = (arr) => arr[Math.floor((arr.length - 1) * CENTILE)];
   const pickHi = (arr) => arr[Math.floor((arr.length - 1) * (1 - CENTILE))];
-  const x0 = pick(xs), x1 = pickHi(xs), y0 = pick(ys), y1 = pickHi(ys);
+  const x0 = pick(xs),
+    x1 = pickHi(xs),
+    y0 = pick(ys),
+    y1 = pickHi(ys);
   const padX = (x1 - x0) * FRAME_PAD * 0.5 + 1;
   const padY = (y1 - y0) * FRAME_PAD * 0.5 + 1;
-  const frame = { x: x0 - padX, y: y0 - padY, width: x1 - x0 + padX * 2, height: y1 - y0 + padY * 2 };
-  if (frame.width * frame.height > FRAME_ACTIVE * bounds.width * bounds.height) return null;
+  const frame = {
+    x: x0 - padX,
+    y: y0 - padY,
+    width: x1 - x0 + padX * 2,
+    height: y1 - y0 + padY * 2,
+  };
+  if (frame.width * frame.height > FRAME_ACTIVE * bounds.width * bounds.height)
+    return null;
   return frame;
 }
 
@@ -112,7 +134,11 @@ export function fitSpine(ctx) {
     (ctx.userView?.zoom ?? 1);
   model.scale.set(scale);
   model.position.set(
-    stageW / 2 - (frame.x + frame.width / 2) * scale + (ctx.userView?.offX ?? 0) * stageW,
-    stageH / 2 - (frame.y + frame.height / 2) * scale + (ctx.userView?.offY ?? 0) * stageH,
+    stageW / 2 -
+      (frame.x + frame.width / 2) * scale +
+      (ctx.userView?.offX ?? 0) * stageW,
+    stageH / 2 -
+      (frame.y + frame.height / 2) * scale +
+      (ctx.userView?.offY ?? 0) * stageH,
   );
 }

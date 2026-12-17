@@ -1,9 +1,9 @@
-// 皮肤目录构建核心（纯函数）：模板文本 + 设备侧 bundle 名单 + 版本号 -> 目录对象。
-// Node 管线入口是 gen_catalog.js（fs 读取层在本模块之外）；App 内目录重排
-// （src/mobile/catalog.js）复用同一套构建语义。本模块禁止引入 node:*——
-// 会被打进 WebView 包。
+// 皮肤目录构建核心（纯函数）：模板列表 + 设备侧 bundle 名单 + 版本号 -> 目录对象。
+// 模板列表有两个来源：Node 管线 gen_catalog.js 用设备 sharecfgdata 直解
+// （templatesFromSharecfg），App 内目录重排（src/mobile/catalog.js）用随包 Lua 基线
+// （templatesFromLuaText）。本模块禁止引入 node:*——会被打进 WebView 包。
 
-import { readAllSkinTemplates } from "./extract/core/lua.js";
+import { readAllSkinTemplates } from "./lua/lua.js";
 
 /** 皮肤名首字符归类：0 特殊符号、1 数字、2 字母、3 汉字（含假名）。 */
 const nameClass = (ch) => {
@@ -47,9 +47,10 @@ export function readBundleNames(text) {
 const NAME_CODE_RE =
   /pg\.base\.name_code\[(\d+)\] = \{\s*name = "((?:[^"\\]|\\.)*)"/g;
 
-/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；文件缺失返回空表。 */
+/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；文本缺失返回空表。 */
 export function readNameCodes(text) {
   const codes = new Map();
+  if (!text) return codes;
   for (const [, id, name] of text.matchAll(NAME_CODE_RE)) {
     codes.set(id, name.replace(/\\(["\\])/g, "$1"));
   }
@@ -96,8 +97,52 @@ function deriveName(painting, byPainting) {
   return { name: painting, base: null };
 }
 
+// 设备直解：decodeSharecfg 产物（id -> 表对象 Map，插入序 = 文件序）-> 与
+// readAllSkinTemplates 同构的轻量模板列表；同名 painting 取首条的行为随之成立。
+// change_skin 归一与 Lua 路径一致：对象且带 action 才保留 {action, index}，空串归 null。
+export function templatesFromSharecfg(entries) {
+  const templates = [];
+  for (const [id, entry] of entries) {
+    const changeSkin =
+      entry.change_skin &&
+      typeof entry.change_skin === "object" &&
+      entry.change_skin.action
+        ? {
+            action: entry.change_skin.action,
+            index: entry.change_skin.index,
+          }
+        : null;
+    templates.push({
+      id,
+      name: entry.name,
+      painting: entry.painting,
+      ship_group: entry.ship_group,
+      skin_type: entry.skin_type,
+      change_skin: changeSkin,
+    });
+  }
+  return templates;
+}
+
+// 设备直解：decodeSharecfg 产物 -> group -> nationality 查询表（取首见，与 readCamps 同义）
+export function campsFromSharecfg(entries) {
+  const camps = new Map();
+  for (const [id, entry] of entries) {
+    if (entry.nationality === undefined || entry.nationality === null) continue;
+    const group = Math.floor(id / 10);
+    if (!camps.has(group)) camps.set(group, entry.nationality);
+  }
+  return camps;
+}
+
+// Lua 基线文本（ship_skin_template 快照）-> 轻量模板列表（App 内目录重排路径）
+export function templatesFromLuaText(text) {
+  return readAllSkinTemplates(text);
+}
+
 /**
- * 纯函数：模板文本 + bundle 名集合 + 版本号 -> 目录对象。
+ * 纯函数：模板列表 + bundle 名集合 + 版本号 -> 目录对象。
+ * templates 是 readAllSkinTemplates / templatesFromSharecfg 的产物（轻量字段列表）。
  * nameCodes 为 {namecode:N} 代换表；camps 为 ship_group -> 阵营(nationality) 表，查不到不落 camp 字段。
  * spinePaintings 是 hashes.csv 里 spinepainting/ 前缀的皮肤名单（Ani/spine 类），
  * 名单内条目落 ani: true；两栖皮肤（同时在 live2d 索引与 spine 名单）单条目兼落两种形态。
@@ -112,7 +157,7 @@ function deriveName(painting, byPainting) {
  * `_hx` 后缀 bundle 是 CN 审核用的和谐变体（客户端 HXSet.isHx() 时改拉），不收录，目录只保留非和谐版本。
  */
 export function buildCatalog(
-  templateText,
+  templates,
   bundleNames,
   gameVersion,
   nameCodes = new Map(),
@@ -120,7 +165,7 @@ export function buildCatalog(
   spinePaintings = new Set(),
 ) {
   const byPainting = new Map();
-  for (const template of readAllSkinTemplates(templateText)) {
+  for (const template of templates) {
     if (!template.painting) continue;
     const key = template.painting.toLowerCase();
     if (!byPainting.has(key)) byPainting.set(key, template);

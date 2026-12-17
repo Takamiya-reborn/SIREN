@@ -6,7 +6,8 @@
 // 多条；同一物理设备的各端口共享 serialno/android_id 等身份属性，据此归并。
 // 以数组参数调用 adb.exe，不受 Git Bash 的 MSYS 路径转换影响，不需要 `//` 前缀。
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createConnection } from "node:net";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -207,18 +208,67 @@ export function groupDevicesByTokens(entries) {
   return [...identified, ...blind];
 }
 
-// 常见模拟器 adb 端口：AVD/LDPlayer 5555-5559、MuMu 7555/16384、Nox 62001/62025、逍遥 21503。
-// 第三方模拟器不向 adb server 自动登记（AVD 例外），设备列表为空时逐口 connect 一次即可连上
+// 常见模拟器 adb 端口，含多实例步进：AVD/LDPlayer 5555+2N、MuMu 12 主实例 16384/7555 +
+// 多实例 16384+32N、Nox 62001+24N、逍遥 21503+32N。
+// 第三方模拟器不向 adb server 自动登记（AVD 例外），逐口 connect 一次即可连上
 export const EMULATOR_PORTS = [
-  5555, 5556, 5557, 5558, 5559, 7555, 16384, 62001, 62025, 21503,
+  5555, 5557, 5559, 7555, 16384, 16416, 16448, 62001, 62025, 62049, 21503, 21535,
 ];
 
 // 逐口 connect 常见模拟器端口；连接登记持久留在 adb server 里，失败的端口只留
-// offline 表项不影响后续。connect 本身 exit 0 带错误文本也无所谓，重查以列表为准
+// offline 表项不影响后续。connect 本身 exit 0 带错误文本也无所谓，重查以列表为准。
+// 同步串行版（CLI 交互路径用；死端口单口可达数秒，逐口累加）
 export function scanEmulatorPorts({ timeout = PROBE_TIMEOUT } = {}) {
   for (const port of EMULATOR_PORTS) {
     connectHost(`127.0.0.1:${port}`, { timeout });
   }
+}
+
+// adb connect 单目标的 Promise 版：进程退出/出错即完成，超时兜底防僵尸连接
+function connectHostAsync(host, { timeout = PROBE_TIMEOUT } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeout);
+    const child = spawn(ADB_PATH, ["connect", host], { windowsHide: true });
+    child.on("close", finish);
+    child.on("error", finish);
+  });
+}
+
+// 死端口预探：原生 TCP 握手判定端口可达（localhost 拒连即时返回），TCP 通了才值得
+// 发 adb connect——adb 对拒连端口内部要等 ~2s 超时，预探把死端口代价压到毫秒级；
+// 被防火墙丢弃的端口吃 probeTimeout 兜底
+function tcpReachable(host, port, timeout) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host, port });
+    const finish = (ok) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeout, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+// 并发逐口 connect（dev server 查询路径用）：TCP 预探过筛后只对可达口发 adb connect，
+// 总耗时 = 最慢可达口的 connect + 预探兜底
+export async function scanEmulatorPortsAsync({
+  timeout = PROBE_TIMEOUT,
+  probeTimeout = 500,
+} = {}) {
+  await Promise.all(
+    EMULATOR_PORTS.map(async (port) => {
+      if (await tcpReachable("127.0.0.1", port, probeTimeout))
+        await connectHostAsync(`127.0.0.1:${port}`, { timeout });
+    }),
+  );
 }
 
 // 设备发现 + 身份去重全链：在线设备按物理设备归并为一条（含全部端口与型号），

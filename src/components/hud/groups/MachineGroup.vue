@@ -40,6 +40,7 @@ function ringText(gate, ringReads) {
     <span class="debug-pair">白名单={{ machine.whitelist }}<template v-if="machine.wlIdle">(t{{
       machine.wlIdle }})</template></span>
     <span v-if="machine.actor" class="debug-pair">落账=#{{ String(machine.actor).slice(-2) }}</span>
+    <span class="debug-pair" :class="{ warn: machine.layer }">闸={{ machine.layer ? `开(${machine.layer})` : '关' }}</span>
     <span v-if="machine.able" class="debug-pair">按压锁</span>
     <span v-if="machine.active" class="debug-pair">按住:{{ machine.active }}</span>
     <!-- 播放中滞留是"交互一次就锁死"的头号嫌疑：反应动作播完仍显示即中招 -->

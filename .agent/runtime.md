@@ -15,6 +15,11 @@
 - 写参数前先 grep 该参数在 motions 里是否为常量曲线：全动作常量 0 的烘焙副本会让一次性基值写被吃掉，须登记式逐帧覆盖（ring.js `createOathRing()` 的 Paramring 即此写法，挂在 afterMotionUpdate，effect 挂载在后则 effect 赢）。
 - Core 5.1 开关参数值变一次即永久切换关键形态分支（如 Param57 小臂分支），复位不解吸；做参数扫描须重建基线 + noop 自查。
 - 机器参数图层走 dragmachine/layers.js：mode 1=Override 直写、2=Additive 叠加、3=Multiply 相乘，relation 联动参数随后写入。
+- 机器叠加层**按机器入层**（layers.js `machineInPlay()` + machine.js `layerDirty`）：本机参数值位移过 / 拖拽按压中 / 联动值离开初值，三者之一才落笔，会话内保持、resetAll 清。依据：游戏 C# `Live2dChar.LateUpdate` 只在 `ignoreReact==1` 应用 `_CustomParameterDic`（反汇编 off 0x3AA3F9C），lua 聚合是全局形态（任一机器按压/变体命中即全量应用）——但设备上因各机器值与存档重合而不显形；查看器干净态照搬全局形态会把「点无关触点 → 其余机器参数被钉到起步值」显形为姿态翻转（nuomandi_2 实测连续定案）。
+- **首按捕获**（machinePointer.js `captureFromModel()`）：干净态机器首次 onDown 时值/目标/拖拽基准改从模型当前值取。配置起步值与泊车位不一致的机器（nuomandi_2 touch_drag9/10 起步 0、泊位 1）首次接管若按起步值落笔会瞬跳、不跟手；设备因存档值≈泊车位无此跳变，此处对齐。复位后重新 pristine 再捕获。
+- 泊车位常量曲线是**原始资产**：idle 家族给机器参数烘常量泊车位（idle 泊 1、main_1/login/mail 泊 0），已对原始 Unity AnimationClip 绑定核实（`Parameters/touch_dragN` 曲线真实存在，inventory.json + 层级 CRC 撞库可复核）。闸关时模型整体显示动作泊车位。
+- 反应路径（摸头/摸身）与机器层无关，闸关照常播放；触摸类动作 clip 自烘的机器参数泊车位（touch_head/body 泊 0）在动作期间生效、播完回 idle 泊位——原始资产行为，非污染。
+- ParamArmL_RE* 家族 = 左臂形态分支开关（moc 默认全 1、按 idle 变体取 0/1），纯动作驱动，非机器层；HUD 见其恒 1 属正常泊位。
 
 ## 视线与呼吸
 

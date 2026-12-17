@@ -49,7 +49,7 @@ if (Capacitor.isNativePlatform()) {
   });
 }
 
-// 取数边界翻译：siren:// -> blob URL；其余 URL（public/ 资产 catalog.json 等）原样直取
+// 取数边界翻译：siren:// -> blob URL；其余 URL（public/ 资产 lua/ 基线等）原样直取
 registerAssets({
   resolve: (url) => (url.startsWith("siren://") ? fileStore.resolve(url) : url),
 });

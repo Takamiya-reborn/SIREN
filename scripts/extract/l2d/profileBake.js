@@ -12,10 +12,10 @@ import {
   readCharacterVoice,
   readTableById,
   tierText,
-} from "../core/lua.js";
+} from "../../lua/lua.js";
 import { resolveSkinRef } from "./l2dBake.js";
 
-// 从 Lua 快照文本烘焙 profile.json 内容对象。skinRef 是皮肤 id 或 painting 名。
+// 从规范 Lua 文本烘焙 profile.json 内容对象。skinRef 是皮肤 id 或 painting 名。
 // sources 需含 shipSkinTemplate / characterVoice / skinWords / skinWordsExtra（文本）。
 // 返回 { skin_id, painting, ship_group, entries }；entries 是档案页按钮的有序清单：
 //   { key, label, action, ex, fallback, diff, mainEx }
@@ -25,7 +25,7 @@ import { resolveSkinRef } from "./l2dBake.js";
 //   - mainEx: 好感度追加主界面词（游戏 AddMainExBtn，插在普通触摸按钮之前）
 export function bakeProfileFromSources(sources, skinRef, log) {
   if (!sources.characterVoice || !sources.skinWords)
-    throw new Error("缺少 character_voice / ship_skin_words 快照");
+    throw new Error("缺少 character_voice / ship_skin_words 数据源");
   const { skinId, painting, template } = resolveSkinRef(
     sources.shipSkinTemplate,
     skinRef,
@@ -117,7 +117,9 @@ export function bakeProfileFromSources(sources, skinRef, log) {
 
     // 差分 Ex 按钮：words_extra 里该词条有差分词就出（main 看 words_extra.main 整体存在）
     const hasExtra =
-      mainSlot !== null ? extraMain.length > 0 : tierText(extra[voice.key]) !== "";
+      mainSlot !== null
+        ? extraMain.length > 0
+        : tierText(extra[voice.key]) !== "";
     if (!hasExtra) continue;
     entries.push({
       key: `${voice.key}_ex`,

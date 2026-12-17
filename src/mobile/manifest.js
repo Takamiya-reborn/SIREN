@@ -1,5 +1,5 @@
 // 清单三态（App 内）：设备 bundle 列表（Shizuku 桥）+ 目录来源决议（src/mobile/catalog.js：
-// IDB 生成产物 -> 随包 catalog.json 基线 -> 更新对账后台重排）-> 填充 src/catalog.js 的
+// IDB 生成产物 -> 对账不一致即重排，随包 Lua 基线离线可完成）-> 填充 src/catalog.js 的
 // 同一组 reactive 结构，侧栏零改动。三态映射对齐桌面语义：
 //   ready  = 产物就绪（缓存水合/本会话已提取）-> 进 MODELS，侧栏转绿可加载
 //   cached = 设备有 bundle 未提取 -> 点击触发提取（M5 接线）
@@ -32,17 +32,11 @@ function applyCatalog(catalog, bundles, resetReady = true) {
   }));
 }
 
-/** 随包 catalog.json（vite build 把 public/ 拷进 web assets，origin 根可取） */
-async function fetchBundledCatalog() {
-  return fetch("catalog.json")
-    .then((r) => (r.ok ? r.json() : null))
-    .catch(() => null);
-}
-
 /**
  * 初始化设备清单：探测游戏目录 + 列 bundle + hashes.csv 一次读全（CRC 对账信号 +
  * live2d/spinepainting 名单段），经目录同步层决议目录来源并填充 CATALOG.entries
- * （state: cached/remote）。对账不一致（游戏更新过）时后台重排目录，不阻塞挂载。
+ * （state: cached/remote）。对账不一致（首启/换机/游戏更新过）时重排目录：首启
+ * 阻塞蒙版（regenCatalog 内部走 catalogStatus），更新走后台重排不阻塞挂载。
  * 失败时 entries 为空（侧栏空渲染）。
  */
 export async function initManifest() {
@@ -99,9 +93,8 @@ export async function initManifest() {
   }
   deviceCtx = { gameRoot: root.root, bundles, spineIndex };
 
-  const bundled = await fetchBundledCatalog();
   if (deviceIndex) {
-    const { catalog, needsRegen } = await resolveCatalog(deviceIndex, bundled);
+    const { catalog, needsRegen } = await resolveCatalog(deviceIndex);
     applyCatalog(catalog, bundles);
     console.info(
       `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
@@ -113,9 +106,9 @@ export async function initManifest() {
       });
     }
   } else {
-    applyCatalog(bundled, bundles);
+    applyCatalog(null, bundles);
     console.info(
-      `[manifest] 设备 bundle ${bundles.size} 个，目录 ${CATALOG.entries.length} 条（无对账信号，沿用随包/既有目录）`,
+      `[manifest] 设备 bundle ${bundles.size} 个，目录不可用（无对账信号，侧栏空）`,
     );
   }
 }

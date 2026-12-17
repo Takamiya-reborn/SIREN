@@ -10,7 +10,7 @@ import "./style.css";
 installProbe();
 
 // 清单与目录都到位后再挂载，避免首帧空列表；失败也照常挂载（空清单 + 控制台报错）
-// 桌面 = dev server 端点；App = 设备 bundle + 随包 catalog.json（manifest.js）
+// 桌面 = dev server 端点；App = 设备 bundle + 设备侧生成目录（manifest.js）
 const ready = Capacitor.isNativePlatform()
   ? initManifest()
   : Promise.all([loadModels(), loadCatalog()]);
