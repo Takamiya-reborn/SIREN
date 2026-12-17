@@ -19,6 +19,9 @@ models/*
 # 提取管线临时产物（bundle 拉取、社区解密 Lua 快照等）
 .tmp
 
+# 皮肤目录（设备侧生成的本地产物，不入库；首次使用经侧栏「生成皮肤目录」或 npm run update 生成）
+public/catalog.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

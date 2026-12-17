@@ -5,7 +5,7 @@ import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
-import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadModels } from './catalog'
+import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels } from './catalog'
 
 const activeId = ref(MODELS[0]?.id ?? '')
 
@@ -39,6 +39,19 @@ watch(activeId, () => {
 
 /** 待拉取确认的皮肤条目（SkinTab 灰色条目/形态开关点击时设置，PullDialog 关闭时清空）；form 标记发起来源（'ani' = 形态开关的 spine 侧按需拉取） */
 const pullTarget = ref(null)
+/** 目录生成浮层开关（SkinTab 引导条发起，catalog 模式复用 PullDialog） */
+const catalogDialog = ref(false)
+
+function closePullDialog() {
+  pullTarget.value = null
+  catalogDialog.value = false
+}
+
+/** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录 */
+async function onCatalogGenerated() {
+  catalogDialog.value = false
+  await loadCatalog()
+}
 
 /**
  * 形态切换编排（形态胶囊入口，L2D↔spine 与 spine↔spine 双形态共用）：置揭幕闸门后
@@ -219,9 +232,10 @@ function playTrigger(item) {
     <FormToggle v-if="isDual && activeModel" :form="activeForm" :labels="formLabels" :switching="switching"
       @change="setForm" />
     <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表"
-      @pull-request="pullTarget = $event" />
+      :catalog-missing="CATALOG.missing" @pull-request="pullTarget = $event" @generate="catalogDialog = true" />
     <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
-    <PullDialog :target="pullTarget" @close="pullTarget = null" @baked="onBaked" />
+    <PullDialog :target="pullTarget" :catalog="catalogDialog" @close="closePullDialog" @baked="onBaked"
+      @catalog-generated="onCatalogGenerated" />
   </div>
 </template>
 
