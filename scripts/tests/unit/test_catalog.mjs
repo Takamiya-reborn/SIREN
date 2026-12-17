@@ -14,7 +14,7 @@ import {
   pullPaintings,
   resolveCatalogEntry,
 } from "../../dev/api.js";
-import { readAllSkinTemplates } from "../../extract/core/lua.js";
+import { readAllSkinTemplates } from "../../lua/lua.js";
 
 const { check, eq, section, finish } = suite("皮肤目录");
 
@@ -100,8 +100,25 @@ eq("空 painting 保留待过滤", templates[6].painting, "");
 section("templatesFromSharecfg / campsFromSharecfg");
 // 合成解码 Map（decodeSharecfg 产物形态：id -> 表对象，插入序 = 文件序）
 const sharecfgMap = new Map([
-  [201113, { name: "圣宵之鬼的微醺", painting: "aersasi_3", ship_group: 80503, skin_type: 4, change_skin: "" }],
-  [300001, { name: "首条", painting: "shared_p", ship_group: 30000, change_skin: { action: "changeBlack", index: 1, group: 30000 } }],
+  [
+    201113,
+    {
+      name: "圣宵之鬼的微醺",
+      painting: "aersasi_3",
+      ship_group: 80503,
+      skin_type: 4,
+      change_skin: "",
+    },
+  ],
+  [
+    300001,
+    {
+      name: "首条",
+      painting: "shared_p",
+      ship_group: 30000,
+      change_skin: { action: "changeBlack", index: 1, group: 30000 },
+    },
+  ],
   [300002, { name: "次条", painting: "shared_p", ship_group: 30000 }],
   [400001, { name: "无绘画皮肤", painting: "" }],
   [805031, { name: "阵营船A", nationality: 1 }],
@@ -109,16 +126,24 @@ const sharecfgMap = new Map([
   [800002, { name: "阵营船C", nationality: 5 }],
 ]);
 const binTemplates = templatesFromSharecfg(sharecfgMap);
-eq("条目数与文件序", binTemplates.map((t) => t.id).join(","), "201113,300001,300002,400001,805031,800001,800002");
-eq("change_skin 对象归一", binTemplates[1].change_skin, { action: "changeBlack", index: 1 });
+eq(
+  "条目数与文件序",
+  binTemplates.map((t) => t.id).join(","),
+  "201113,300001,300002,400001,805031,800001,800002",
+);
+eq("change_skin 对象归一", binTemplates[1].change_skin, {
+  action: "changeBlack",
+  index: 1,
+});
 eq("change_skin 空串归 null", binTemplates[0].change_skin, null);
 eq("缺字段条目 change_skin 归 null", binTemplates[3].change_skin, null);
 const binCamps = campsFromSharecfg(sharecfgMap);
-eq("阵营按 group 归并取首见", [...binCamps].join(","), "80503,80000");
+eq("阵营按 group 归并取首见", [...binCamps.keys()].join(","), "80503,80000");
 eq("首见 nationality 生效", binCamps.get(80000), 3);
 check(
   "转换产物与 Lua 路径同构可直接喂 buildCatalog",
-  buildCatalog(binTemplates, ["aersasi_3"], undefined, new Map(), binCamps).entries[0].camp === 1,
+  buildCatalog(binTemplates, ["aersasi_3"], undefined, new Map(), binCamps)
+    .entries[0].camp === 1,
 );
 
 section("buildCatalog");
@@ -139,13 +164,7 @@ const camps = new Map([
   [30000, 2],
   [70000, 8],
 ]);
-const catalog = buildCatalog(
-  templates,
-  bundles,
-  "0.0.1605",
-  nameCodes,
-  camps,
-);
+const catalog = buildCatalog(templates, bundles, "0.0.1605", nameCodes, camps);
 eq("版本号透传", catalog.version, "0.0.1605");
 const byPainting = Object.fromEntries(
   catalog.entries.map((e) => [e.painting, e]),
@@ -334,7 +353,7 @@ check(
 );
 // 9.8 新结构：索引无 _res 条目（骨架并入主包）且本地无 _res → 就绪
 rmSync(join(bundlesDir, "skin_s_res"));
-const sizeOfNew = (painting, res) => (res ? null : SIZES[painting] ?? null);
+const sizeOfNew = (painting, res) => (res ? null : (SIZES[painting] ?? null));
 check(
   "ani 新结构（索引无 _res、本地无 _res）就绪",
   bundlesReady(formCatalog, ["skin_s"], bundlesDir, sizeOfNew) === true,
@@ -362,8 +381,16 @@ eq(
   pullPaintings(formCatalog.entries[0], none).join(","),
   "skin_l,skin_s",
 );
-eq("纯 l2d 条目只拉基底", pullPaintings(formCatalog.entries[2], none).join(","), "skin_only");
-eq("纯 ani 条目只拉基底", pullPaintings(formCatalog.entries[1], none).join(","), "skin_ani");
+eq(
+  "纯 l2d 条目只拉基底",
+  pullPaintings(formCatalog.entries[2], none).join(","),
+  "skin_only",
+);
+eq(
+  "纯 ani 条目只拉基底",
+  pullPaintings(formCatalog.entries[1], none).join(","),
+  "skin_ani",
+);
 eq(
   "已烘焙的侧跳过（形态开关补拉 alt 时基底不重拉）",
   pullPaintings(formCatalog.entries[0], new Set(["skin_l"])).join(","),

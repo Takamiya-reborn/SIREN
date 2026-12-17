@@ -1,15 +1,16 @@
-// 规范 Lua 表解析（平台无关）：解析社区快照中的规范 Lua 表文本，提供按条目切块与
-// 按键读取的公共读取器。文本来源由调用方提供（CLI 读 .tmp/lua 快照，移动端运行时拉取），
+// 规范 Lua 表解析（平台无关）：解析规范 Lua 表文本（设备直解渲染产物），提供按条目切块与
+// 按键读取的公共读取器。文本来源由调用方提供（设备直解渲染文本或移动端运行时拉取），
 // 本模块不做文件 I/O。L2D/profile 词条烘焙（l2d/）与 spine 档案页词条烘焙（spine/）共用。
 
-export const LUA_TEMPLATE_RE = /^_G\.pg\.base\.ship_skin_template\[(\d+)\] = \{$/gm;
+export const LUA_TEMPLATE_RE =
+  /^_G\.pg\.base\.ship_skin_template\[(\d+)\] = \{$/gm;
 export const LUA_WORDS_RE = /^_G\.pg\.base\.ship_skin_words\[(\d+)\] = \{$/gm;
 export const LUA_WORDS_EXTRA_RE =
   /^\tpg\.base\.ship_skin_words_extra\[(\d+)\] = \{$/gm;
 const LUA_VOICE_RE = /^\tpg\.base\.character_voice\.(\w+) = \{$/gm;
 const LUA_IDENT_RE = /[A-Za-z_]\w*/y;
 
-// 解析社区快照中的规范 Lua 表
+// 解析规范 Lua 表
 class LuaParser {
   constructor(text) {
     this.text = text;

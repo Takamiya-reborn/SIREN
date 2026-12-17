@@ -1,17 +1,19 @@
-# unlua：摆脱 Lua 社区仓库依赖
+# unlua：设备侧 Lua 数据直解
 
-_本项目把「游戏数据表 → 查看器」的最后一环收归自有工具链的计划与进度记录。_
+_游戏数据表与脚本侧表的容器格式、加密与字节码语义，以及「游戏数据 → 查看器」全链收归自有工具链的计划与进度记录。_
+
+> **状态：全链收官（2026-12-17）。** 四个阶段全部完成——设备数据表与脚本侧 sharecfg 表均已设备直解，烘焙/gen_catalog 以设备直解为唯一数据源，原社区快照链路（`pull_lua.js`）已删除。
 
 ## 目的
 
-当前管线有一个外部依赖：`pull_lua.js` 从社区仓库 [AzurLaneLuaScripts](https://github.com/AzurLaneTools/AzurLaneLuaScripts) 拉取明文 Lua 快照。模型/贴图/动画的提取链已全自有，但以下数据仍受制于社区 dump 的更新节奏：
+原管线曾依赖 `pull_lua.js` 从社区仓库拉取明文 Lua 快照。模型/贴图/动画的提取链已全自有，但以下数据曾受制于社区 dump 的更新节奏：
 
 - `ship_skin_template` / `ship_data_statistics`：皮肤显示名、阵营（catalog.json 的名字来源）
 - `name_code`：`{namecode:N}` 占位符代换表
 - `ship_l2d` / `ship_skin_expression`：交互配置烘焙数据源
 - `character_voice` / `ship_skin_words`：档案页词条链
 
-社区快照滞后时（新皮肤当期就出现过：目录条目退化为 `derived: true` 的 painting 名），管线只能等。本计划的目标：**从设备上的游戏数据文件直接解出这些表**，让 `pull_lua.js` 降级为备胎，全链闭环。
+社区快照滞后时（新皮肤当期就出现过：目录条目退化为 `derived: true` 的 painting 名），管线只能等。本计划的目标：**从设备上的游戏数据文件直接解出这些表**，全链闭环；达成后社区快照链路整体移除，此后数据源缺失一律靠完善自研解码链解决。
 
 ## 已确认的设备侧事实（2026-12-16 实测）
 
@@ -109,9 +111,9 @@ C# `LuaConfDataReader`（dump.cs TypeDefIndex 1213）`ReadBufferFromCSharp` 裸�
 - tab 常量数组段首槽恒 nil 占位（Lua 1-based 的 0 号槽），有效元素 = arr[1..n−1]；narray = 0 即空表。
 - 根赋值模式固定：`TSETV R0[R1] = R2`，R0 = `_G.pg.base.<表名>` 占位链，R1 = kn[0]，R2 = 条目表。
 
-**正式解码器**：`scripts/extract/core/sharecfg.js`（`decodeSharecfg(bin) -> Map<id, 表对象>`，小 VM 模拟器，无 I/O；语义规格在其头注释）。格式要点另回写 .agent/extract.md。
+**正式解码器**：`scripts/lua/sharecfg.js`（`decodeSharecfg(bin) -> Map<id, 表对象>`，小 VM 模拟器，无 I/O；语义规格在其头注释）。格式要点另回写 .agent/extract.md。
 
-**全量对账**（probe_formal.mjs，对社区快照 9.8.160 逐条目逐字段）：
+**全量对账**（probe_formal.mjs，对参考明文 9.8.160 逐条目逐字段）：
 
 | 表 | 快照条目 | 结果 |
 |---|---|---|
@@ -121,16 +123,15 @@ C# `LuaConfDataReader`（dump.cs TypeDefIndex 1213）`ReadBufferFromCSharp` 裸�
 
 差异全部可解释：设备数据比快照新 4 天（二进制多 22/18/28 条新条目 + 2 处 9xxxxx 测试船调参漂移 + 4 条 `\n` 转义等价）；快照有而二进制无的条目为 0。设备侧 sharecfgdata bundle 位于 `/sdcard/Android/data/com.bilibili.azurlane/files/AssetBundles/sharecfgdata/`（adb 直拉；pull_bundles 不覆盖该目录）。
 
-**数据源边界**：sharecfgdata 分类只含数据表（skin template / words / statistics 等 32 张）。`name_code`、`character_voice` 在社区仓的 sharecfg/ 侧 = 脚本侧编译产物，对应设备 scripts64，不在本格式覆盖范围，仍走社区快照（见阶段三）。
+**数据源边界**：sharecfgdata 分类只含数据表（skin template / words / statistics 等 32 张）。`name_code`、`character_voice` 是脚本侧编译产物，对应设备 scripts64（见阶段四），由 `lua/luachunk.js` 解码。
 
 ### 阶段三：管线接入（收官，2026-12-17）
 
-**gen_catalog.js 数据源开关**（设备直解优先，社区快照回落）：
+**gen_catalog.js 数据源**（设备直解，无回落）：
 
 - `pull_bundles.js --index` 随索引把 `sharecfgdata/ship_skin_template` + `ship_data_statistics` 拉回 `.tmp/bundles/sharecfgdata/`（镜像设备目录布局；大小与 hashes.csv `sharecfgdata/` 行对账一致即跳过；拉取失败只警告不中止）。
-- `gen_catalog.js`：设备 bundle 在盘即 `decodeSharecfg` 直解（`templatesFromSharecfg`/`campsFromSharecfg` 两个纯转换函数，收已解码 Map）；缺失或解码失败时警告并回落 `.tmp/lua/CN/` 社区快照。`buildCatalog` 改收轻量模板列表，与数据源解耦；decodeSharecfg 的 Map 插入序 = 文件序，「同 painting 取首条」「camp 取首见」语义两条路径一致。
-- 实测差分：设备直解产物严格优于快照——快照滞后滞留的 `derived: true` 条目全部转正（空想/诺曼底/失控边缘等新皮肤真名+阵营，derived 10→1，剩余 1 条为无模板的 CG 合集皮肤正常回退）；双形态 kongxiang_2/kongxiang_3 按同名合并语义正确并入 altPaintings。
-- `pull_lua.js` 职责不变：控制层语义参照（live2dmgr 等）与 `name_code` 代换表仍走社区源；catalog 链路对它的依赖降为回落备胎。
+- `gen_catalog.js`：设备 bundle 在盘即 `decodeSharecfg` 直解（`templatesFromSharecfg`/`campsFromSharecfg` 两个纯转换函数，收已解码 Map）；缺失或解码失败即报错退出（提示重跑 `pull_bundles.js --index`）。`buildCatalog` 收轻量模板列表，与数据源解耦；decodeSharecfg 的 Map 插入序 = 文件序，「同 painting 取首条」「camp 取首见」语义成立。
+- 实测差分：设备直解产物优于原快照——快照滞后滞留的 `derived: true` 条目全部转正（空想/诺曼底/失控边缘等新皮肤真名+阵营，derived 10→1，剩余 1 条为无模板的 CG 合集皮肤正常回退）；双形态 kongxiang_2/kongxiang_3 按同名合并语义正确并入 altPaintings。
 
 ### 社区管线侦察
 
@@ -159,45 +160,57 @@ C# `LuaConfDataReader`（dump.cs TypeDefIndex 1213）`ReadBufferFromCSharp` 裸�
 
 容器破开后，识别表内记录布局（字段名/键值结构），实现二进制 → 表数据读取。bc 构造语义 + 正式解码器 + 三表全量对账已完成（见上节）；解析逻辑迁移见阶段三。
 
-### 阶段四（待实现）：scripts64 破译，脚本侧彻底脱离
+### 阶段四（收官，2026-12-17）：scripts64 破译 + 脚本侧脱离
 
-阶段三只接管了 sharecfgdata 分类（32 张数据表）；要完全脱离 AzurLaneLuaScripts，剩余依赖全部编译在设备 `files/AssetBundles/scripts64`（scripts32 为 32 位对应物）里——单个 40 MB 高熵文件、无任何魔数，外层加密未破（社区仓库同样是绕过而非破译）。本阶段由后续实现，路线与已知事实如下。
+阶段三只接管了 sharecfgdata 分类（32 张数据表）；本阶段破译设备 `files/AssetBundles/scripts64`（40 MB 高熵无魔数）外层加密，解出全部脚本侧 sharecfg 表并接入烘焙管线。`pull_lua.js` 退役为备胎（update.js 中降为可选步骤，失败不阻断）。
 
-**剩余依赖盘点**（pull_lua.js 当前清单，按断供影响分级）：
+**解密器定位链**（全程小窗口反汇编）：
 
-| 表 | 烘焙用途 | 断供影响 |
-|---|---|---|
-| sharecfg/ship_l2d | L2D 交互配置烘焙 | 新皮肤无交互参数（已烘焙皮肤不受影响） |
-| sharecfg/ship_skin_expression(+_ex) | spine 表情差分烘焙 | 新 ani 皮肤表情缺失 |
-| sharecfg/character_voice | 档案页词条链 | 新皮肤状态触发面板回退动作组清单 |
-| sharecfg/ship_skin_words_extra | 词条补充 | 同上 |
-| sharecfg/name_code | {namecode:N} 代换 | 共用模板舰名（弗莱彻级等）显示退化 |
-| sharecfg/ship_skin_newmainui_shift | 主页容器位移 | 新皮肤落 null（有回退） |
-| sharecfgdata/ship_skin_words | 档案页词条全量 | 解码器已就绪，读取层顺带切设备直解 |
-| view/mgr 下 live2d*/spinepainting*/changeskinlink 等 | 控制层语义参照 | **非阻断**：已一次性消化进代码与 .agent/ 文档，不随版本漂移；未来游戏改交互语义时再从解密 dump 取 |
+- 字面量定位：`scripts`/`scripts32`/`scripts64` 在 il2cpp 字面量表（stringliteral.json 序号 26967..26969），usage 槽 = rel.ro 数据经 R_AARCH64_RELATIVE 指向字面量表项；`PathUtil.GetLuaName`（0x3CF00CC，Is32Bit 选名）/`GetLuaBundle` 仅供 Lua 侧调用
+- 调用链：`LuaScriptMgr.Load`（0x3CECE74）→ `getLuaBundle` → `ReadAllBytes` → **`DigitalSea.Scipio.www`（0x3CED148）** → `LoadABFromBytes`（AssetBundle.LoadFromMemory）——解密在 C# 侧此一处，Lua 文件层/LuaState/LuaConfDataReader 全裸读
+- 处理器反汇编逐 handler 实证（TSET* 目标寄存器 = D 高字节、GETFIELD/TSETS 键 = D 低字节掩码、KGC/GETTAB 无掩码用完整 16 位 D——大常量表高位字节参与索引，sharecfgdata 小记录恒 0 掩盖过这点）
 
-**已知事实**（阶段一~三实证，可直接引用）：
+**Scipio.www 算法**（全量重建，`scripts/lua/scripts64.js`）：
 
-- scripts64 在设备 hashes.csv 有行（`scripts64,40910710,<md5>`），解密正确性可用 md5/大小对账，配合已知明文配对（社区快照 9.8.160 提供绝大多数表预期内容）构成标准破译环境。
-- bcread 头校验（libtolua.so 0x45740）要求 `ESC 'L' 'J'` + 版本字节 2；sharecfgdata 破开后头部即此魔数。scripts64 无魔数 ⇒ 存在**外层加密/包装层**，位置未定位（LuaResLoader C# 文件层裸读无解密；hybridclr 7 个热更 DLL 已排查不含表加载代码）。
-- 内层 proto 记录格式与四层自逆变换已完整实现（`scripts/extract/core/sharecfg.js`）：记录头前缀异或、字符串 `~(c[i]^i)`、bc 指令 `b1=~b1, b3^=i`、kn/kgc/value 编码、kgc 反向索引。
-- kgc tag 0 = child proto（sharecfgdata 数据表未用到，解析层已留位）。
+- 文件尾 4 字节 LE = 尾部长 key；载荷 = `len-4-key` 字节；主体 8 字节/块，块序 mod 4 轮换四路轮函数（全 2 轮，delta `0xF90042FB`、sum 初值 `0x0DFF7A0A`）：
+  - 路A：`v1 -= F(v0,k[1^w],s); v0 -= F(v1,k[w],s)`，`w=(s>>>2)&3`，F 为混合轮函数
+  - 路B：标准 XTEA 半轮（k[0..3]）
+  - 路C：XTEA 变体，v1 键 = `k[(s>>>11)&3]`，v0 键 = `k[c2&3]`，c2=`0x06FFBD05` 独立步进
+  - 路D：`v0 ^= 块字节偏移 ^ k[13]`；`v1 ^= 块字节偏移 ^ k[2]`
+- 密钥 = 游戏静态字段 uint[19]（global-metadata fieldDefaultValues 字段 #67942，仅元素 0..3、13 参与运算，解码器内嵌常量表）；末块后的残余明文直通；另有一段 XOR 链加密的尾部校验数据（Scipio.GcBuffer），与载荷无关
+- 方法论旁证：scripts32/64 头部大段相同密文 + 8 字节稀疏分歧（共享明文头 + 同密钥流）；CBC/ECB 被「分歧后仍有相同区段」排除，锁定逐字节流式异或形态
 
-**路线**（由便宜到贵，每步有裁决判据）：
+**内层容器与资产**：
 
-1. **定位加载链**：dump.cs 全量 grep `scripts64`/`scripts32`/文件名常量，找 C# 侧读取入口；沿调用链定点反汇编解密例程（Il2CppDumper 产物在 `.tmp/cs/dump/`）。禁全量 capstone 扫描，只开小窗口。
-2. **外层剥离**：按反汇编实现解密，以「输出头部出现 `ESC 'L' 'J'` + 版本 2」与「内层记录 size 自对账」裁决；md5 只对密文负责，不作明文判据。
-3. **数据构造子集复用假设先行**：sharecfg/ 表同为 `pg.base.<表名>[id] = {...}` 构造语义，其 proto 有可能与 sharecfgdata 同构（12-op 构造流）——先拿 ship_l2d 等表试解，命中即零新增 VM；不命中再补 proto 树（child proto 递归）与完整指令集（跳转/调用/闭包），规模大一圈。
-4. **表提取器**：从解密 dump 按根赋值目标表名筛出脚本侧 sharecfg 表，产出与社区快照同构的明文或 Map；对账社区快照（容差 = 版本漂移）。
-5. **管线接入**：l2dBake / expressionBake / profileBake / gen_catalog（name_code）读取层切设备直解（含 ship_skin_words 顺带切换），`pull_lua.js` 退役为备胎，最终删除。
+- 解密产物 = UnityFS v8（大端）：flags 0x243 = LZ4HC blocksinfo（16 对齐偏移）+ hasDirInfo + hasPadding；数据块压缩类型 1=LZMA（scripts64 实测 40.9MB → 175MB，自研解码单向实现 `scripts/lua/lzma.js`——unityfs-js 的 exports 不开放子路径且其 WASM LZMA 解 175MB 级会越限；与官方参考实现对真机包逐字节对账一致）
+- 序列化文件内 47,153 个 luabuilds TextAsset（布局 `[名长 u32][名][nul][补齐至4][脚长 u32][脚本]`），路径清单 `assets/luabuilds/android/arm64/<分类>/<名>.lua`（脚本侧 sharecfg 全部在内）；各脚本 = 带头 LuaJIT v2 dump（`ESC LJ 02 0a` + 与 sharecfgdata 同构的记录流），`luachunk.js` 剥头复用 `sharecfg.js`
+- 例外：`ship_skin_words.lua` 单记录混入循环代码（ILOOP 等 op）不可解——不需要，sharecfgdata 版本（逐条目记录）更新且已直解
 
-**纪律**：探针一律落 `.tmp/`；假设穷举+自校验（见 unlua-reverse-script-alignment 纪律）；结论回写本文档对应小节并更新进度清单。
+**sharecfg.js 解码器扩展**（luabuilds 大记录驱动）：
+
+- 根赋值收集从「每记录一个」扩为多根（文件级整块记录 `pg.base.<表名> = {...}`）
+- 寄存器按记录头 framesize 分配（大记录远超旧 16 槽硬编码）
+- TSETV 支持字符串键寄存器（hash 路径）
+- 未知操作码 / 含 child proto 的记录整体跳过（size 自对账可越过；闭包字段不进产物）
+
+**管线接入**（设备直解唯一数据源）：
+
+- `pull_bundles.js --index` 增拉 scripts64 到 `.tmp/bundles/scripts64`（hashes.csv 大小对账）
+- `lua/sources.js loadLuaSources`：设备直解表经 `luaText.js` 渲染回规范文本（bake 层正则/LuaParser 零改动），缓存 `.tmp/luabuilds/{manifest.json,blobs.bin}`（md5 失配才重解，命中 64ms）；单表缺失落 null 由调用方按表降级
+- `gen_catalog.js` name_code 设备直解；`update.js` 两步链（pull_bundles --index → gen_catalog）
+- 解码正确性对账：ship_l2d 设备 4242 条 vs 原快照 4033（全覆盖，多 209 新条目）；fulici_2 / aimierbeierding_3 烘焙逐字段零差异；profile 双链（l2d 40 / spine 77 词条）全等；expression 表 2131 条锚点全配；catalog.json 零漂移
+
+**排查工具箱**（复用价值）：
+
+- il2cpp 字面量消费定位：字面量表项（VA）← reloc addend 反查 usage 槽 ← adrp+ldr 代码扫描（JS 位运算注意符号数：`(w>>>24)&0x9f===0x90` 而非 `w & 0x9f000000 === 0x90000000`——后者恒 false）
+- `probe_disasm_il2cpp.mjs`（dump.cs 符号表标注的小窗口反汇编）、`probe_scripts64_xref.mjs`、`probe_ys_header.mjs`、`probe_www_decrypt.mjs`、`probe_reconcile_l2d.mjs` 等探针在 `.tmp/probe_unlua/`（探针按纪律留在 .tmp，结论沉淀进正式模块）
 
 ## 进度
 
 - [x] 设备侧目标定位（sharecfgdata 分类、scripts64 形态）
 - [x] APK 拉回 + 新版 il2cpp dump；LuaResLoader/libtolua 反汇编（VM=libtolua 内嵌 LuaJIT，toLua# dlsym 调用）
 - [x] **阶段一收官（2026-12-16）**：容器与四层变换全定案——bcread 头校验、记录头前缀异或、字符串 `~(c[i]^i)`、BC 指令变换、kn/kgc/value 编码；ship_skin_template 2929 记录全量对账
-- [x] **阶段二核心收官（2026-12-17）**：bc = 运行时构造指令流（非静态表常量），12 个操作码经 handler 反汇编实证、kgc 反向索引定案；正式解码器 `scripts/extract/core/sharecfg.js` 落地，三张表全量对账社区快照通过（2907/2640/4174，零反向缺失）。剩余：gen_catalog 解析逻辑迁移二进制源
-- [x] **阶段三收官（2026-12-17）**：`pull_bundles.js --index` 拉回两张数据表到 `.tmp/bundles/sharecfgdata/`；`gen_catalog.js` 设备直解优先、社区快照回落（`buildCatalog` 改收模板列表）；实测设备产物全面优于快照（derived 10→1，滞后新皮肤全部转正）。`pull_lua.js` 对 catalog 链降级为回落备胎，控制层语义参照职责不变
-- [ ] **阶段四（待实现）**：scripts64 外层加密破译 + 脚本侧 sharecfg 表提取（ship_l2d / expression / character_voice / name_code 等 7 表）+ 烘焙链读取层全面切设备直解，`pull_lua.js` 退役——路线、依赖盘点与判据见上文阶段四定案段；完成即完全脱离 Lua 社区仓库
+- [x] **阶段二核心收官（2026-12-17）**：bc = 运行时构造指令流（非静态表常量），12 个操作码经 handler 反汇编实证、kgc 反向索引定案；正式解码器 `scripts/lua/sharecfg.js` 落地，三张表全量对账参考明文通过（2907/2640/4174，零反向缺失）。剩余：gen_catalog 解析逻辑迁移二进制源
+- [x] **阶段三收官（2026-12-17）**：`pull_bundles.js --index` 拉回两张数据表到 `.tmp/bundles/sharecfgdata/`；`gen_catalog.js` 设备直解落地（`buildCatalog` 改收模板列表）；实测设备产物全面优于原快照（derived 10→1，滞后新皮肤全部转正）
+- [x] **阶段四收官（2026-12-17）**：scripts64 外层加密（Scipio.www）全量破译，luabuilds 47,153 资产解出，脚本侧表全量接入烘焙管线（设备直解渲染回规范文本，bake 层零改动）；对账 ship_l2d 4242/4033 全覆盖、烘焙产物逐字段零差异
+- [x] **社区依赖移除（2026-12-17）**：`pull_lua.js` 删除，`sources.js`/`gen_catalog.js`/`update.js`/`clear.js`/`extract.js` 全部去快照回落；`ship_skin_expression_ex` 接入设备直解（luabuilds 453 条目在盘可解）。**项目零 Lua 社区依赖达成**——已知遗留：spine 拖拽配置（SpinePaintingConst.lua 内嵌 `ship_drag_datas` 表随代码体编译，当前 12-op VM 不还原函数体记录）暂无设备直解源，spine 拖拽配置烘焙待自研解码链扩展

@@ -171,6 +171,7 @@ section("状态机");
           range: [0, 1],
           revert: -1,
           revert_idle_index: [0],
+          ignore_react: 1,
           limit_time: 4,
         },
         // relation 联动机：101 跟随拖动量，mode 2 additive，offset_x 14，smooth 0.1s
@@ -183,6 +184,7 @@ section("状态机");
           offset_x: 14,
           mode: 2,
           smooth: 100,
+          ignore_react: 1,
         },
         // type 3 长按机：按住 0.1s 播 h1（time 取 action_list 项），last 松手收尾。
         // 第二项 time 10：按住期不到回绕（一轮回绕会触发 slot11 松开，见 section 11 的专测），松手收尾断言才能走 last 分支
@@ -329,6 +331,7 @@ section("状态机");
 
   // --- 9) 充能档位保持 + revert_idle_index 复位（回干净态再充）---
   orch2.resetAll();
+  params2.c1 = 0; // 复位后闸关、模型被 idle 泊车位回写——假模型无动作层，手动对齐该时序
   orch2.onDown("touch_drag2", { x: 0, y: 0 });
   fakeNow = performance.now() / 1000;
   drive(80); // ~1.33s → 0.267
@@ -343,7 +346,7 @@ section("状态机");
 
   // --- 10) relation 103 开关下标对齐（shengluyisi_5 touch_drag20 同款配置）---
   // 游戏是 Lua 1-based 表 relation_value[actionListIndex]；JS 数组要 -1，否则初值取到第二档、开关整体反相
-  const params3 = { tg20: 1 }; // 1 = moc3 默认（图层默认摊开），机器初值须压回 0
+  const params3 = { tg20: 1 }; // 1 = moc3 默认（图层默认摊开）；闸未开时叠加层不落笔，初值保持 moc 默认
   const core3 = {
     getParameterIndex: (p) => (p === "tg20" ? 0 : -1),
     getParameterValueByIndex: (i) => params3.tg20,
@@ -363,6 +366,7 @@ section("状态机");
           parameter: "tg20",
           mode: 1,
           range: [0, 1],
+          ignore_react: 1,
           action_trigger: {
             type: 6,
             action_list: [{ action: "touch_drag1" }, { action: "touch_drag1" }],
@@ -393,8 +397,12 @@ section("状态机");
     }
   };
   drive3(10);
-  check("relation103 初值 = relation_value[0]（图层收起）", params3.tg20 === 0);
+  check(
+    "闸未开时叠加层不落笔（moc 默认不被机器初值压回）",
+    params3.tg20 === 1,
+  );
   m31.onDown({ x: 0, y: 0 }, now3);
+  drive3(1); // 按压帧开叠加层闸（游戏 onPointDown 帧 liveCom.ignoreReact 置真）
   m31.onUp({ x: 0, y: 0 }, now3 + 0.1);
   drive3(30); // 松手 0.1s 过确认窗 + SmoothDamp 收敛
   check(

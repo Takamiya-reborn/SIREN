@@ -5,7 +5,7 @@
 ## 资料源
 
 - 代码：社区全量快照 `.tmp/lua-community/CN/`（稀疏检出，只有 view/mgr/mod 等代码目录，无 sharecfg 配置表）。
-- 配置表：`scripts/pull_lua.js` 的 SPINE 组已把下列文件并入固定清单，落 `.tmp/lua/CN/`：
+- 配置表：源 = 控制层代码文件（设备 luabuilds 内嵌，如 SpinePaintingConst.lua 的 `ship_drag_datas` 表随代码体编译；当前 12-op VM 不还原函数体记录，拖拽配置烘焙暂无设备直解源，逆向期语义参照快照文本）：
   - `view/ship/spinepainting.lua` — SpinePainting 状态机
   - `view/ship/spinepaintingconst.lua` — ship_drag_datas 等配置表
   - `view/ship/spinepaintingdrag.lua` — 状态持久化

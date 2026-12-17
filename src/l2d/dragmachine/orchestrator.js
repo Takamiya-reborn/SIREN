@@ -7,6 +7,7 @@
  * | isPlaying/playActionName | noteMotionStart 清后按需置真（被顶掉动作不发 finish，起播即清算旧反应）/noteMotionFinish 清 | resetAll；滞留即锁死一切点击（HUD playing 读数） |
  * | enablePlayActions/ignorePlayActions | applyActiveData 唯一写（enable 在场即遮蔽 idle_enable，原文 #x>=0 恒真语义） | resetAll |
  * | idleIndex | changeIdleIndex 唯一写（resetAll 直接置 0） | resetAll |
+ * | machine.layerDirty | layers.machineInPlay 置位（参数值位移/拖拽按压/联动位移；会话内保持） | resetAll 经 machine.reset 清 |
  * | _lastStartIdle | noteMotionStart 记，noteMotionFinish 用 | resetAll |
  * | activeOwner | applyActiveData 落账（HUD 读数） | resetAll |
  * | xiaqiLimitTime/xiaqiResult/xiaqiResultDelay/xiaqiPendingWin | xiaqiClick 限频戳与落子链；step 归零暂存写 result；onActionApply type16 播出成功清 result | resetAll |

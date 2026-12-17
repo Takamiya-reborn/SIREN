@@ -111,6 +111,8 @@ export function hudInfo(o) {
     playing: o.isPlaying,
     playName: o.playActionName,
     active: active ? active.drawAbleName : null,
+    // 机器叠加层：在写机器数（layerDirty）——0=模型整体显示动作泊车位，>0=这些机器的参数在落笔
+    layer: o.machines.filter((m) => m.layerDirty).length,
     machines,
     relations,
     gates: gateInfo(o),

@@ -18,10 +18,10 @@ import {
   readCharacterVoice,
   readTemplateByPainting,
   tierText,
-} from "../core/lua.js";
+} from "../../lua/lua.js";
 
 // 词表条目读取（_G.pg.base.ship_skin_words[id] = {）：条目值走混淆 Lua 值解析器，
-// 字符串转义语义（\n/\t）与 parseLuaValue 一致，与 core/lua.js 的 LuaParser 路径有意分开
+// 字符串转义语义（\n/\t）与 parseLuaValue 一致，与 lua/lua.js 的 LuaParser 路径有意分开
 function readTableById(text, re, id) {
   const matches = [...text.matchAll(re)];
   for (let index = 0; index < matches.length; index++) {
@@ -37,7 +37,12 @@ function readTableById(text, re, id) {
 // 主界面词槽位数：{ base: 词表 main 槽数, extra: words_extra.main_extra 追加段槽数 }。
 // words_extra.main 是跨皮肤差分词（ExistDifferentWord 用），不计入（游戏 GetMainSceneWordCnt
 // 的追加段只数 main_extra）。词表缺皮肤条目时回退同舰组默认皮肤（游戏 ShipWordHelper 同语义）。
-export function countMainWords(wordsText, wordsExtraText, skinId, defaultSkinId = skinId) {
+export function countMainWords(
+  wordsText,
+  wordsExtraText,
+  skinId,
+  defaultSkinId = skinId,
+) {
   const words =
     readTableById(wordsText, LUA_WORDS_RE, skinId) ??
     readTableById(wordsText, LUA_WORDS_RE, defaultSkinId);
@@ -58,7 +63,7 @@ export function countMainWords(wordsText, wordsExtraText, skinId, defaultSkinId 
 }
 
 // painting 名键控表解析：逐条目锚点定位、花括号平衡交给 parseLuaValue。
-// 返回 { [小写 painting]: 原始条目 }；快照缺文件返回空对象。
+// 返回 { [小写 painting]: 原始条目 }；数据源缺文件返回空对象。
 function parsePaintingTable(text, tableName) {
   if (!text) return {};
   const out = {};
@@ -87,7 +92,7 @@ function normalizeFieldValue(value) {
 }
 
 // 烘焙单个 painting 的表情差分配置，落产物 meta.expression 字段：
-// { mainCount, kinds, ex? }。主档快照缺失或该 painting 无条目/无有效字段时返回 null
+// { mainCount, kinds, ex? }。主档数据源缺失或该 painting 无条目/无有效字段时返回 null
 //（调用方按无表情降级，触发面板回退动作组清单）。
 export function bakeSpineExpression({
   baseText,
@@ -212,7 +217,9 @@ export function bakeSpineProfile({
   const hasWord = (key) =>
     typeof words[key] === "string" && words[key] !== "" && words[key] !== "nil";
   const wordsMain = hasWord("main")
-    ? String(words.main).split("|").filter((s) => s !== "")
+    ? String(words.main)
+        .split("|")
+        .filter((s) => s !== "")
     : [];
   // words_extra.main_extra = 好感度追加主界面词段（游戏 AddMainExBtn 插在普通触摸之前）
   const mainExtra = tierText(extra.main_extra)

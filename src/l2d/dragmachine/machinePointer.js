@@ -1,6 +1,24 @@
 /** 指针事件（游戏 startDrag / onDrag / stopDrag / pointercancel）：自由函数风格，首参 m = DragMachine 实例（委托接线见 machine.js）。 */
 import { CLICK_RADIUS, CLICK_TIME, CLICK_CONFIRM } from "./math.js";
 
+/** 初次接管捕获：状态仍是干净起步值（本会话从未动过）且模型存在本机参数时，机器值/目标/拖拽基准改从模型当前值取。idle 家族给机器参数烘的泊车位（如 nuomandi_2 的 touch_drag9/10 泊 1）与配置起步值（0）不一致，机器层第一次接管若按起步值落笔会把模型从泊位瞬拽到起步值——设备端因存档值（revert=-1 机器首次落盘后持久化）与泊位重合而无此跳变，此处对齐该可见行为。复位清 layerDirty 后重新 pristine，再次捕获。 */
+function captureFromModel(m) {
+  if (m.layerDirty) return;
+  if (
+    m.parameterValue !== m.startValue ||
+    m.parameterTargetValue !== m.startValue ||
+    m.offsetDragTargetX !== m.startValue ||
+    m.offsetDragTargetY !== m.startValue
+  )
+    return;
+  if (!m.hasParam()) return;
+  const cur = m.orch.readParameter(m.parameterName);
+  m.setParameterValue(cur);
+  m.setTargetValue(cur);
+  m.offsetDragX = m.offsetDragTargetX = cur;
+  m.offsetDragY = m.offsetDragTargetY = cur;
+}
+
 export function onDown(m, pos, playing) {
   if (m.ignoreAction && playing) {
     // debug 读数：触发链关键步，debugHook 接线见 stage/mount.js
@@ -8,6 +26,7 @@ export function onDown(m, pos, playing) {
     return;
   }
   if (m._active) return;
+  captureFromModel(m);
   m._active = true;
   m._downPos = pos;
   m._downTime = performance.now() / 1000;

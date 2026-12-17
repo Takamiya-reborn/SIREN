@@ -1,11 +1,11 @@
 // ship_l2d 配置烘焙（平台无关）：按皮肤 id 归集 ship_l2d 条目并产出 l2d.json 内容对象。
-// 文本来源由调用方提供（CLI 读 .tmp/lua 快照，移动端运行时拉取），本模块不做文件 I/O。
+// 文本来源由调用方提供（设备直解渲染文本），本模块不做文件 I/O。
 
 import {
   luaBlock,
   readSkinTemplate,
   readTemplateByPainting,
-} from "../core/lua.js";
+} from "../../lua/lua.js";
 
 const LUA_ENTRY_RE = /^\tpg\.base\.ship_l2d\[(\d+)\] = \{$/gm;
 
@@ -53,8 +53,8 @@ export function resolveSkinRef(templateText, skinRef) {
   return { skinId: parseInt(template.id), painting: skinRef, template };
 }
 
-// 从 Lua 快照文本烘焙 l2d.json 内容对象。skinRef 是皮肤 id 或 painting 名。
-// sources: { shipL2d, shipSkinTemplate, mainuiShift|null } 全部为文本；快照缺失由调用方判定后传 null 并走降级。
+// 从规范 Lua 文本烘焙 l2d.json 内容对象。skinRef 是皮肤 id 或 painting 名。
+// sources: { shipL2d, shipSkinTemplate, mainuiShift|null } 全部为文本；数据源缺失由调用方判定后传 null 并走降级。
 // log: { info(msg), warn(msg) }——warn 自动带 [warn] 前缀（由 CLI 层统一加工）。
 // 返回 l2d.json 对象；模板查不到皮肤时抛错（调用方决定是否降级）。
 export function bakeL2dFromSources(sources, skinRef, interaction, log) {
@@ -80,7 +80,7 @@ export function bakeL2dFromSources(sources, skinRef, interaction, log) {
   const found = l2dIds.map((key) => byKey.get(key)).filter((e) => e);
 
   // 主页容器位移（mellow 主题 per-skin 表）：skin_shift 是背景画层、l2d_shift 是 L2D 容器层，
-  // 查看器取景消费 l2d − skin 的相对位移；快照缺这份文件时落 null（取景回退表外常量位移）
+  // 查看器取景消费 l2d − skin 的相对位移；数据源缺这份表时落 null（取景回退表外常量位移）
   const shiftEntry = sources.mainuiShift
     ? readMainuiShift(sources.mainuiShift, skinId)
     : null;

@@ -9,6 +9,9 @@ import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadModels }
 
 const activeId = ref(MODELS[0]?.id ?? '')
 
+/** 皮肤列表侧栏开合（v-model 转给 SkinTab；空态提示的「打开皮肤列表」按钮编程拉开） */
+const skinListOpen = ref(false)
+
 /**
  * 形态状态：activeId 恒为目录基底 painting（侧栏高亮锚点），activeForm 决定
  * 挂载哪套资源——'l2d' 挂基底目录，'ani' 挂 altPaintings[0] 的产物。
@@ -208,9 +211,15 @@ function playTrigger(item) {
     <!-- 舞台永远占满容器，两侧栏作为蒙板浮在上面。key 用基底 id：形态切换只换 url 走原地重挂，不重建舞台 -->
     <Stage v-if="activeModel" ref="stageRef" class="stage" :key="activeId" :model-url="activeModel.url"
       @motions="onStageMotions" />
+    <!-- 空态提示：本地一个皮肤都没有（models/ 空或烘焙失败），指路左侧皮肤列表拉取 -->
+    <div v-if="!activeModel" class="empty-hint">
+      <h2>还没有任何皮肤</h2>
+      <button type="button" @click="skinListOpen = true">打开皮肤列表</button>
+    </div>
     <FormToggle v-if="isDual && activeModel" :form="activeForm" :labels="formLabels" :switching="switching"
       @change="setForm" />
-    <SkinTab v-model="activeId" :tabs="tabs" title="皮肤列表" @pull-request="pullTarget = $event" />
+    <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表"
+      @pull-request="pullTarget = $event" />
     <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
     <PullDialog :target="pullTarget" @close="pullTarget = null" @baked="onBaked" />
   </div>
@@ -227,5 +236,48 @@ function playTrigger(item) {
 .stage {
   width: 100%;
   height: 100%;
+}
+
+/* 空态提示：居中卡片，样式对齐侧栏蒙板主题；压在侧栏 z-index 之下不挡开合 */
+.empty-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 36px 44px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  background: rgba(16, 16, 20, 0.72);
+  backdrop-filter: blur(12px);
+  color: #8a8a93;
+  text-align: center;
+}
+
+.empty-hint h2 {
+  margin: 4px 0 0;
+  color: #e8e8ee;
+  font: 600 18px/1.4 system-ui, sans-serif;
+}
+
+.empty-hint button {
+  margin-top: 8px;
+  padding: 9px 22px;
+  border: 1px solid #4fc08d;
+  border-radius: 10px;
+  background: #4fc08d;
+  color: #0e2016;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.empty-hint button:hover {
+  border-color: #66d4a5;
+  background: #66d4a5;
 }
 </style>

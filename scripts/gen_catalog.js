@@ -5,14 +5,12 @@
 // 用法:
 //     node scripts/gen_catalog.js
 //
-// 模板/阵营数据源二选一（设备直解优先，社区快照回落）:
+// 模板/阵营数据源（设备直解）:
 //     .tmp/bundles/sharecfgdata/ship_skin_template + ship_data_statistics
 //         设备 sharecfgdata bundle 二进制（pull_bundles.js --index 随索引刷新拉回），
-//         经 extract/core/sharecfg.js 直解，不依赖社区仓库
-//     .tmp/lua/CN/sharecfgdata/ship_skin_template.lua + ship_data_statistics.lua
-//         社区快照回落（node scripts/pull_lua.js），设备 bundle 缺失或解码失败时使用
-// name_code.lua 代换表在 sharecfg/ 侧（脚本侧编译产物，不在设备 sharecfgdata 分类），
-// 仍走社区快照；文件缺失时占位符保留原样。
+//         经 lua/sharecfg.js 直解
+// name_code.lua 代换表来自 scripts64 luabuilds 缓存渲染（lua/sources.js loadDeviceLuaTexts），
+// 缺脚本包时占位符保留原样。
 //
 // 其余前置:
 //     node scripts/pull_bundles.js --index     # .tmp/hashes-live2d.csv、.tmp/version-live2d.txt、.tmp/hashes.csv
@@ -27,8 +25,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import process from "node:process";
 
 import { compareSkinNames } from "./dev/models.js";
-import { readAllSkinTemplates } from "./extract/core/lua.js";
-import { decodeSharecfg } from "./extract/core/sharecfg.js";
+import { loadDeviceLuaTexts } from "./lua/sources.js";
+import { decodeSharecfg } from "./lua/sharecfg.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 设备 sharecfgdata bundle 缓存（pull_bundles.js --index 拉回，镜像设备目录布局）
@@ -45,30 +43,6 @@ const BUNDLE_STATISTICS_PATH = resolve(
   "bundles",
   "sharecfgdata",
   "ship_data_statistics",
-);
-const TEMPLATE_PATH = resolve(
-  ROOT,
-  ".tmp",
-  "lua",
-  "CN",
-  "sharecfgdata",
-  "ship_skin_template.lua",
-);
-const NAME_CODE_PATH = resolve(
-  ROOT,
-  ".tmp",
-  "lua",
-  "CN",
-  "sharecfg",
-  "name_code.lua",
-);
-const STATISTICS_PATH = resolve(
-  ROOT,
-  ".tmp",
-  "lua",
-  "CN",
-  "sharecfgdata",
-  "ship_data_statistics.lua",
 );
 const HASHES_PATH = resolve(ROOT, ".tmp", "hashes-live2d.csv");
 const HASHES_ALL_PATH = resolve(ROOT, ".tmp", "hashes.csv");
@@ -92,13 +66,12 @@ function readBundleNames(path) {
 const NAME_CODE_RE =
   /pg\.base\.name_code\[(\d+)\] = \{\s*name = "((?:[^"\\]|\\.)*)"/g;
 
-/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；文件缺失返回空表。 */
-function readNameCodes(path) {
-  if (!existsSync(path)) return new Map();
+/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；设备直解文本
+ * （scripts64 luabuilds 渲染）缺失时返回空表，占位符保留原样。 */
+function readNameCodes(deviceText = null) {
+  if (!deviceText) return new Map();
   const codes = new Map();
-  for (const [, id, name] of readFileSync(path, "utf8").matchAll(
-    NAME_CODE_RE,
-  )) {
+  for (const [, id, name] of deviceText.matchAll(NAME_CODE_RE)) {
     codes.set(id, name.replace(/\\(["\\])/g, "$1"));
   }
   return codes;
@@ -109,28 +82,6 @@ const NAMECODE_PH_RE = /\{namecode:(\d+)\}/g;
 
 function resolveNamecode(name, nameCodes) {
   return name.replace(NAMECODE_PH_RE, (ph, id) => nameCodes.get(id) ?? ph);
-}
-
-// ship_data_statistics.lua 条目行格式 _G.pg.base.ship_data_statistics[<id>] = { ... }
-const STATISTICS_HEAD_RE = /_G\.pg\.base\.ship_data_statistics\[(\d+)\] = \{/g;
-
-/** 解析舰船阵营（nationality）-> 按 ship_group 归并的查询表；文件缺失返回空表。
- *  statistics 键是 group*10+序号，同 group 各变体的 nationality 一致，取首见即可。 */
-function readCamps(path) {
-  if (!existsSync(path)) return new Map();
-  const text = readFileSync(path, "utf8");
-  const matches = [...text.matchAll(STATISTICS_HEAD_RE)];
-  const camps = new Map();
-  for (let i = 0; i < matches.length; i++) {
-    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
-    const nat = text
-      .slice(matches[i].index, end)
-      .match(/\bnationality = (\d+)/);
-    if (!nat) continue;
-    const group = Math.floor(parseInt(matches[i][1]) / 10);
-    if (!camps.has(group)) camps.set(group, parseInt(nat[1]));
-  }
-  return camps;
 }
 
 // 设备直解：decodeSharecfg 产物（id -> 表对象 Map，插入序 = 文件序）-> 与
@@ -245,7 +196,9 @@ export function buildCatalog(
     if (!bundleSet.has(painting)) entry.l2d = false;
     // 换装形态开关配置按 painting 归档（双形态条目两侧各有 direction 序，合并时并入映射）
     if (template?.change_skin)
-      entry.changeSkins = { [entry.painting.toLowerCase()]: template.change_skin };
+      entry.changeSkins = {
+        [entry.painting.toLowerCase()]: template.change_skin,
+      };
     if (entry.ship_group === undefined) delete entry.ship_group;
     if (shipGroup !== undefined && camps.has(shipGroup))
       entry.camp = camps.get(shipGroup);
@@ -259,7 +212,10 @@ export function buildCatalog(
       if (l2dExists) delete existing.l2d;
       else existing.l2d = false;
       if (entry.changeSkins)
-        existing.changeSkins = { ...entry.changeSkins, ...existing.changeSkins };
+        existing.changeSkins = {
+          ...entry.changeSkins,
+          ...existing.changeSkins,
+        };
       existing.altPaintings ??= [];
       existing.altPaintings.push(entry.painting);
     } else {
@@ -296,40 +252,35 @@ function readSpinePaintings(path) {
 function main() {
   if (!existsSync(HASHES_PATH))
     die(`缺少 ${HASHES_PATH}，先跑 node scripts/pull_bundles.js --index`);
-  // 数据源开关：设备 sharecfgdata bundle 直解优先；缺失或解码失败回落社区快照。
-  // 两个 bundle 成对使用（模板管显示名、statistics 管阵营），按模板文件判定可用性。
+  // name_code 设备直解文本（scripts64 luabuilds 缓存渲染；无脚本包时为 null）
+  let deviceTexts = null;
+  try {
+    deviceTexts = loadDeviceLuaTexts(ROOT);
+  } catch {}
+  // 数据源：设备 sharecfgdata bundle 直解（两个 bundle 成对使用：模板管显示名、statistics 管阵营）
+  if (!existsSync(BUNDLE_TEMPLATE_PATH))
+    die(
+      `缺少设备 bundle ${BUNDLE_TEMPLATE_PATH}，先跑 node scripts/pull_bundles.js --index`,
+    );
   let templates;
   let camps;
-  if (existsSync(BUNDLE_TEMPLATE_PATH)) {
-    try {
-      templates = templatesFromSharecfg(
-        decodeSharecfg(readFileSync(BUNDLE_TEMPLATE_PATH)),
-      );
-      camps = existsSync(BUNDLE_STATISTICS_PATH)
-        ? campsFromSharecfg(decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH)))
-        : new Map();
-      console.log(
-        `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
-      );
-      if (!existsSync(BUNDLE_STATISTICS_PATH))
-        console.warn(
-          `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营字段本轮不落（跑 pull_bundles.js --index 补齐）`,
-        );
-    } catch (err) {
-      console.warn(
-        `警告: 设备 bundle 解码失败（${err.message}），回落社区快照`,
-      );
-    }
-  }
-  if (!templates) {
-    if (!existsSync(TEMPLATE_PATH))
-      die(
-        `缺少设备 bundle ${BUNDLE_TEMPLATE_PATH} 与社区快照 ${TEMPLATE_PATH}，先跑 node scripts/pull_bundles.js --index 或 node scripts/pull_lua.js`,
-      );
-    templates = readAllSkinTemplates(readFileSync(TEMPLATE_PATH, "utf8"));
-    camps = readCamps(STATISTICS_PATH);
+  try {
+    templates = templatesFromSharecfg(
+      decodeSharecfg(readFileSync(BUNDLE_TEMPLATE_PATH)),
+    );
+    camps = existsSync(BUNDLE_STATISTICS_PATH)
+      ? campsFromSharecfg(decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH)))
+      : new Map();
     console.log(
-      `数据源: 社区快照回落（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
+      `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
+    );
+    if (!existsSync(BUNDLE_STATISTICS_PATH))
+      console.warn(
+        `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营字段本轮不落（跑 pull_bundles.js --index 补齐）`,
+      );
+  } catch (err) {
+    die(
+      `设备 bundle 解码失败（${err.message}），重跑 pull_bundles.js --index 后重试`,
     );
   }
   const version = existsSync(VERSION_PATH)
@@ -339,7 +290,7 @@ function main() {
     templates,
     readBundleNames(HASHES_PATH),
     version,
-    readNameCodes(NAME_CODE_PATH),
+    readNameCodes(deviceTexts?.nameCode ?? null),
     camps,
     readSpinePaintings(HASHES_ALL_PATH),
   );

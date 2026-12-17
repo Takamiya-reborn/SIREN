@@ -16,14 +16,9 @@ node scripts/pull_bundles.js <skin_id> --host [host:port]
 
 ### 1.2 获取 Lua 配置
 
-需要还原拖拽参数机和游戏交互配置时，拉取 Lua 快照：
+烘焙数据源全部设备直解：`pull_bundles.js --index` 会把脚本侧主包 `scripts64` 与 sharecfgdata 数据表拉回本地，由自研解码器直读（`lua/scripts64.js` 解密解包 → `lua/luachunk.js` / `lua/sharecfg.js` 解码），`ship_l2d` / `ship_skin_expression`（含差分 `_ex`）/ `character_voice` / `name_code` 等表全部在场。
 
-```bash
-node scripts/pull_lua.js                   # 默认 CN
-node scripts/pull_lua.js --server JP
-```
-
-快照固定放在 `.tmp/lua/<服务器>/`。没有 Lua 快照时仍能提取模型和基础点击/视线拖拽，但不会生成完整的 `l2d.json`，查看器会旁路参数机层；档案页词条表（`character_voice` / `ship_skin_words` / `ship_skin_words_extra`）同样随清单拉取，缺失时只跳过 `profile.json`，不影响其余产物。
+数据源缺失时仍能提取模型和基础点击/视线拖拽，但不会生成完整的 `l2d.json`，查看器会旁路参数机层；档案页词条表缺失时只跳过 `profile.json`，不影响其余产物。
 
 ### 1.3 可选的 C# 语义参考
 
@@ -37,7 +32,7 @@ node scripts/pull_lua.js --server JP
 npm run update
 ```
 
-它依次执行 `pull_lua.js --force`（重拉 Lua 快照）、`pull_bundles.js --index`（从设备刷新 live2d 索引）、`gen_catalog.js`（重排 `public/catalog.json`），任一步失败即中止，最后对比新旧目录打印版本号变化与新增/移除的皮肤。目录同时是查看器目录页的拉取白名单，新皮肤只有进了目录才能在页面上点击拉取。
+它依次执行 `pull_bundles.js --index`（从设备刷新索引并拉回数据表与 scripts64）、`gen_catalog.js`（重排 `public/catalog.json`），任一步骤失败即中止，最后对比新旧目录打印版本号变化与新增/移除的皮肤。目录同时是查看器目录页的拉取白名单，新皮肤只有进了目录才能在页面上点击拉取。
 
 注意：
 
@@ -82,7 +77,7 @@ Unity AnimationClip 的绑定使用 CRC32 哈希，脚本会枚举 Transform 路
 - `state` 保存开关型参数的起播值和结束值，用于还原动作之间的状态延续；
 - `animator` 保存 ActionId、idle 变体和状态到 clip 的路由。
 
-随后脚本读取 `.tmp/lua/` 中与皮肤匹配的 `ship_l2d` 条目，将分区、参数、拖拽范围、触发器、联动和 idle 映射原样整理到 `l2d.json`。这样 bundle 内的模型数据与 bundle 外的游戏控制配置就能在同一个模型目录中配套使用。
+随后脚本读取烘焙数据源中与皮肤匹配的 `ship_l2d` 条目（设备直解渲染文本，见 1.2 节），将分区、参数、拖拽范围、触发器、联动和 idle 映射原样整理到 `l2d.json`。这样 bundle 内的模型数据与 bundle 外的游戏控制配置就能在同一个模型目录中配套使用。
 
 档案页词条按钮则从全局词条表 `character_voice` 出发，按该皮肤的台词数据（`ship_skin_words` / `ship_skin_words_extra`）筛选出按钮清单写入 `profile.json`：词条排序沿游戏 `profile_index`，主界面词条按台词段数截断，好感度解锁的追加段与差分词分别生成 `主界面NEx` 与差分 Ex 按钮。滤网规则与游戏的对应关系见 §5。
 
@@ -135,7 +130,7 @@ ani（spine）皮肤的产物布局：
 │                          #   startingAnimation/startingLoop/initialSkin）、分层预制体 parts、
 │                          #   hitAreas（预制体触区命名矩形）与 dragData（拖拽交互配置，
 │                          #   含 hitArea 分发白名单；源 = spinepaintingconst.lua 的
-│                          #   ship_drag_datas，查表大小写不敏感；Lua 快照缺失
+│                          #   ship_drag_datas，查表大小写不敏感；数据源缺失
 │                          #   时两字段缺省，交互全旁路）
 ├── <变体>.json            # spine 4.1 JSON（官方方言，pixi-spine all-4.1 加载）
 ├── <变体>.skel            # 原始 .skel 字节归档
@@ -173,7 +168,7 @@ ani（spine）皮肤的产物布局：
 
 ## 6. 已知限制
 
-- 未取得 Lua 快照时，`l2d.json` 不完整，参数机层会被跳过；
+- 设备直解资源（scripts64 + sharecfgdata）缺失时，`l2d.json` 不完整，参数机层会被跳过；
 - 个别 CRC32 绑定可能无法映射到 Transform，脚本会告警并保留原始绑定；
 - 口型和 CRI 语音驱动不在提取范围内；
 - muscle-clip 的解码依据 Unity 序列化规范实现（流式斜率递推与 UnityPy 1.9.28 逐位一致）；

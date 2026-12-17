@@ -3,17 +3,15 @@
 // parseSkel 头部即炸），一条命令清空缓存重来。
 //
 // 用法:
-//     node scripts/clear.js            # 清 bundle 缓存 + 设备索引 + 烘焙产物 models/（默认范围）
-//     node scripts/clear.js --lua      # 连 Lua 快照一起清
-//     node scripts/clear.js --all      # 含 Lua 快照的全部
-//     node scripts/clear.js --yes      # 免确认（可与其余选项组合）
+//     node scripts/clear.js            # 清 bundle 缓存 + 设备索引 + 烘焙产物 models/
+//     node scripts/clear.js --yes      # 免确认
 //
 // 说明:
 //     - models/ 默认进清理范围：大版本更新重导出后存量烘焙产物整体过期（残留旧产物会被
 //       新结构资源毒化），清掉重提；删除时保留 .gitkeep。清掉后需设备在线重拉 + 逐皮肤重烘焙。
-//     - 只清管线自己管理的路径（.tmp/bundles、设备索引 csv/txt、.tmp/lua、models/），
+//     - 只清管线自己管理的路径（.tmp/bundles、设备索引 csv/txt、models/），
 //       .tmp/ 下的手工排查文件（探针脚本、apk、截图、spine-decomp 等）一律不碰。
-//     - 清空设备索引后，下次 pull_bundles 会自动重拉索引；清空 Lua 快照后跑 pull_lua.js。
+//     - 清空设备索引后，下次 pull_bundles 会自动重拉索引。
 
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -36,11 +34,9 @@ function die(msg) {
 
 // 解析 CLI 参数（最小实现，只收本脚本认识的开关）
 function parseArgs(argv) {
-  const args = { lua: false, all: false, yes: false };
+  const args = { yes: false };
   for (const a of argv) {
-    if (a === "--lua") args.lua = true;
-    else if (a === "--all") args.all = true;
-    else if (a === "--yes") args.yes = true;
+    if (a === "--yes") args.yes = true;
     else die(`未知参数: ${a}`);
   }
   return args;
@@ -59,9 +55,9 @@ function sizeOf(path) {
   }
 }
 
-// 清理目标清单：bundle 缓存 + 设备索引 + 烘焙产物默认全清；--lua/--all 加挂 Lua 快照
-function collectTargets(args) {
-  const targets = [
+// 清理目标清单：bundle 缓存 + 设备索引 + 烘焙产物
+function collectTargets() {
+  return [
     { label: "bundle 缓存", path: join(TMP, "bundles") },
     ...INDEX_FILES.map((f) => ({
       label: "设备索引",
@@ -69,9 +65,6 @@ function collectTargets(args) {
     })),
     { label: "烘焙产物", path: MODEL_ROOT, keepGitkeep: true },
   ];
-  if (args.lua || args.all)
-    targets.push({ label: "Lua 快照", path: join(TMP, "lua") });
-  return targets;
 }
 
 // 删除单个目标；keepGitkeep 用于 models/（保留仓库哨兵文件）
@@ -88,7 +81,7 @@ function removeTarget(target) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const targets = collectTargets(args).map((t) => ({
+  const targets = collectTargets().map((t) => ({
     ...t,
     size: sizeOf(t.path),
     exists: existsSync(t.path),
@@ -124,7 +117,7 @@ async function main() {
     console.log(`已删除 [${t.label}] ${t.path}`);
   }
   console.log(
-    "\n完成。后续：设备在线跑 pull_bundles（自动重拉索引），Lua 快照按需 pull_lua.js。",
+    "\n完成。后续：设备在线跑 pull_bundles（自动重拉索引），数据表随 --index 重拉。",
   );
 }
 

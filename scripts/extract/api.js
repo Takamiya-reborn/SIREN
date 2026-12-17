@@ -17,13 +17,10 @@ import {
   readAstcRaw,
   packAstcTexture,
 } from "./core/texture.js";
-import { readTemplateByPainting } from "./core/lua.js";
+import { readTemplateByPainting } from "../lua/lua.js";
 import { extractL2d } from "./l2d/extract.js";
 import { isSpineBundle, bakeSpine } from "./spine/bake.js";
-import {
-  bakeSpineExpression,
-  bakeSpineProfile,
-} from "./spine/expression.js";
+import { bakeSpineExpression, bakeSpineProfile } from "./spine/expression.js";
 
 // 模型 id -> 角色目录名：fulici_2 -> fulici，shengluyisi_2 -> shengluyisi
 function charName(modelId) {
@@ -107,7 +104,7 @@ export async function extractSkin(opts) {
   const bundle = await loadBundleFromBytes(mainBundleBytes);
   const emitImage = makeEmitImage(textureMode, pngEncode);
   // spine 档案页词条清单（<id>.profile.json，游戏 voice_name 标签）：character_voice
-  // 快照缺失/模板无该 painting/词条全被滤掉时跳过（面板回退内置类别清单）
+  // 数据源缺失/模板无该 painting/词条全被滤掉时跳过（面板回退内置类别清单）
   const emitSpineProfile = async (dir) => {
     if (!lua?.characterVoice) return;
     try {
@@ -195,9 +192,9 @@ export async function extractSkin(opts) {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         emitImage,
         onProgress,
-        // spinepaintingconst.lua 文本（拖拽交互配置源）；缺快照传 null，产物无 dragData 字段
+        // spinepaintingconst 设备直解的 ship_drag_datas 表（拖拽交互配置源）；缺数据源传 null，产物无 dragData 字段
         dragConst: lua?.spineDragConst ?? null,
-        // ship_skin_expression(+_ex) 烘焙产物（表情差分映射）；缺快照传 null，无表情层
+        // ship_skin_expression(+_ex) 烘焙产物（表情差分映射）；缺数据源传 null，无表情层
         expression: bakeSpineExpression({
           baseText: lua?.spineExpression ?? null,
           exText: lua?.spineExpressionEx ?? null,

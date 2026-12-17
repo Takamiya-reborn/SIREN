@@ -16,7 +16,7 @@
 //     dump/script.json / stringliteral.json 等
 //
 // 说明:
-//     - Lua 控制层（.tmp/lua）之外的另一半真相在 C# 层：Live2dChar 的命中检测（GetDragPart）、
+//     - Lua 控制层之外的另一半真相在 C# 层：Live2dChar 的命中检测（GetDragPart）、
 //       参数叠加（AddParameterValue/ChangeParameterData）等都在 dump.cs 里查签名，
 //       函数体按需小窗口反汇编（勿全量扫描）
 //     - Il2CppDumper 的 RequireAnyKey 会阻塞无头调用，跑 dump 前临时改写
