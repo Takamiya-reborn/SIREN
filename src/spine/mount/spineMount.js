@@ -10,10 +10,16 @@
  */
 import { Container, Loader } from "pixi.js";
 import { Spine, SpineParser } from "@pixi-spine/all-4.1";
-import { fetchJson, fetchJsonStrict, metaSibling, modelDir } from "../../platform/assets.js";
+import {
+  fetchJson,
+  fetchJsonStrict,
+  metaSibling,
+  modelDir,
+} from "../../platform/assets.js";
 import { expressionOverlays } from "../expressions.js";
 import { createSpineInteraction } from "../interaction.js";
 import { installSpineFreezeWatchdog } from "./diagnostics.js";
+import { pruneNestedClips } from "./nestedClips.js";
 import { fitSpine, SKELETON_SCALE } from "./spineFit.js";
 import { waitRevealGate } from "../../stage/reveal.js";
 
@@ -70,6 +76,14 @@ async function mountSpineInner(ctx, url, variantOverride) {
         const res = resources[resName];
         if (!res?.spineData)
           return reject(new Error(res?.error?.message ?? "spine 资源解析失败"));
+        // 官方运行时忽略嵌套 clip，pixi-spine 没有——剔除后再构造（原因见 nestedClips.js）；
+        // 6 = @pixi-spine/base 的 AttachmentType.Clipping（枚举二进制稳定，base 未提升到顶层不可直接引）
+        const pruned = pruneNestedClips(res.spineData, 6);
+        if (pruned.length)
+          console.info(
+            "[spine] 嵌套 clip 剔除",
+            pruned.map((p) => `${p.skin}#${p.slot}/${p.name}`).join(", "),
+          );
         for (const page of res.spineAtlas?.pages ?? []) {
           if (page.baseTexture) atlasTextures.push(page.baseTexture);
         }
