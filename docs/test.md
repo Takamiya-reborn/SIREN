@@ -100,6 +100,15 @@ node scripts/tests/probe/moc3.mjs <皮肤目录> hits [--at clip@t ...] [--param
 - `textures`：drawable 的 textureIndex 分布、part/drawable 计数；`uvs`：按 textureIndex 汇总 UV 范围；`parts`：初始 part opacity 分布及由此推算的 drawable 可见性；`hitop`：HitAreas 对应 drawable 的初始透明度与渲染顺序。
 - `hits`：还原 pixi-live2d-display 的 HitAreas 解析（Name -> drawable 下标），打印各命中区网格包围盒（画布 px；数值天然巨大是正常的——moc3 画布空间，wuzang_3 画布 8000×8000，背景板级判定区即 4374×4000 量级），并与 l2d.json 的 draw_able_name 按查看器同规则归一化核对，标出"命中分区但机器没接管/机器配了但网格缺失"两侧错位。keyform 开关参数会整体拽动判定面网格，`--at clip@t`（动作曲线@t 姿态）/ `--param pid=v`（覆盖值）可重算判定框位移。屏幕 px / 占视口高比例依赖实时取景，静态探针不可复算，只出画布 px。
 
+### lua_disasm.mjs — scripts64 view 脚本字节码反汇编
+
+```
+CHILD_MODE=1 node scripts/tests/probe/lua_disasm.mjs <luabuilds 资产名> struct   # 结构解析 + op 直方图
+CHILD_MODE=1 node scripts/tests/probe/lua_disasm.mjs <资产名> render             # 伪代码渲染（方法体可读）
+```
+
+scripts64 的 view 模块（class 装配 + 函数体，如 ShipProfileScene / AssistantInfo / ShipWordHelper）超出 sharecfg.js 的 12-op 数据子集，此探针按全量 LuaJIT 变体字节码解读：记录流结构解析、child proto LIFO 绑定（裸 kgc tag-0，流序 = 源码序）、kgc 反向索引常量标注、比较族/IST 族/表访问族/CALL 语义渲染。资产名查 `.tmp/luabuilds/manifest.json`（scripts64 在盘才有缓存；缺失先 `pull_bundles.js` 拉一次）。操作码语义定案与档案页还原结论见 docs/unlua.md 阶段五、.agent/profile.md。排查「游戏某面板的筛选/加载逻辑与查看器不一致」先渲染对应模块读真逻辑。
+
 ### config.mjs — 配置摘要
 
 ```
