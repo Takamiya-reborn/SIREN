@@ -110,6 +110,7 @@ async function pollOnce() {
 }
 
 async function start() {
+  if (needPull.value && !online.value.length) return
   phase.value = 'progress'
   try {
     const r = await fetch(props.catalog ? '/api/catalog/generate' : '/api/extract', {
@@ -181,7 +182,7 @@ onBeforeUnmount(() => {
               <ul v-if="deviceMenuOpen" class="device-menu">
                 <li v-for="d in online" :key="d.serial">
                   <button type="button" :class="{ on: d.serial === selectedSerial }" :title="deviceLabel(d)"
-                  @click="selectDevice(d.serial)">
+                    @click="selectDevice(d.serial)">
                     <span>{{ deviceLabel(d) }}</span>
                     <Check v-if="d.serial === selectedSerial" :size="13" />
                   </button>
@@ -196,8 +197,8 @@ onBeforeUnmount(() => {
         </template>
         <div class="actions">
           <button class="btn" type="button" @click="close">取消</button>
-          <button class="btn primary" type="button"
-            :disabled="deviceReady && needPull && !online.length" @click="start">
+          <button class="btn primary" type="button" :disabled="needPull && (!deviceReady || !online.length)"
+            @click="start">
             {{ catalog ? '开始生成' : needPull ? '确认拉取' : '确认烘焙' }}
           </button>
         </div>

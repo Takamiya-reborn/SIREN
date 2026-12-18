@@ -170,6 +170,15 @@ async function queryDevices() {
   return queryAdbDevices({ timeout: ADB_TIMEOUT });
 }
 
+// 在线校验按物理设备组判定：客户端持有的可能是组内任一端口（代表端口在两次扫描间
+// 会漂移——mDNS/tls 条目与连接顺序都会影响 pickRepresentative），只比对代表 serial
+// 会把在线设备误判成不在线
+function isOnlineSerial(online, serial) {
+  return online.some(
+    (d) => d.serial === serial || d.ports?.includes(serial),
+  );
+}
+
 // 单任务槽：同一时刻只跑一条"拉取 -> 烘焙"链，前端轮询 /api/job 展示进度。
 let job = null;
 
@@ -560,7 +569,7 @@ export function catalogApi() {
               const online = (await queryDevices()).filter(
                 (d) => d.state === "device",
               );
-              if (!online.some((d) => d.serial === serial)) {
+              if (!isOnlineSerial(online, serial)) {
                 return json(res, 400, { error: `设备不在线: ${serial}` });
               }
             }
@@ -611,7 +620,7 @@ export function catalogApi() {
               const online = (await queryDevices()).filter(
                 (d) => d.state === "device",
               );
-              if (!online.some((d) => d.serial === serial)) {
+              if (!isOnlineSerial(online, serial)) {
                 return json(res, 400, { error: `设备不在线: ${serial}` });
               }
             }
