@@ -38,6 +38,7 @@ import { extractSkin } from "./extract/api.js";
 import { encodePng } from "./extract/core/png.js";
 import { loadLuaSources } from "./lua/sources.js";
 import { toU8 } from "./extract/core/bytes.js";
+import { readDependenciesManifest } from "./pull_bundles.js";
 
 // 固定路径约定：bundle 由 pull_bundles.js 拉到 .tmp/bundles/<skin_id>，产物按 models/<角色>/<skin_id>/ 归档（scan_models.mjs 按此路径生成清单）
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -126,7 +127,21 @@ async function main() {
   let paintingParts = null;
   let faceBundleBytes = null;
   let bgBundleBytes = null;
-  const partNames = catalogPartNames(modelId);
+  let partNames = catalogPartNames(modelId);
+  // 双形态 alt 侧的静态退化没有 catalog 条目（挂在基底条目 altPaintings 下），
+  // 散件清单回退依赖表闭包（painting/<id> 的 painting/ 依赖，与 pull_bundles 同源）
+  if (!partNames.length) {
+    const deps = (await readDependenciesManifest(join(ROOT, ".tmp"))).get(
+      `painting/${modelId}`,
+    );
+    partNames = (deps ?? [])
+      .filter(
+        (dep) =>
+          dep.startsWith("painting/") &&
+          existsFile(join(BUNDLE_DIR, dep.slice(9))),
+      )
+      .map((dep) => dep.slice(9));
+  }
   if (partNames.length) {
     paintingParts = partNames
       .filter((name) => existsFile(join(BUNDLE_DIR, name)))

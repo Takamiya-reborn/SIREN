@@ -511,22 +511,55 @@ async function main() {
       // prefab 本地名 <名>_painting 避免与动态主包 <名> 撞名
       const entry = catalog?.entries?.find((e) => e.painting === name);
       const addStaticJobs = () => {
-        if (!entry?.static) return;
+        if (entry?.static) {
+          jobs.push([
+            REMOTE_PAINTING_DIR,
+            name,
+            `${name}_painting`,
+            paintingSizes.get(name) ?? null,
+          ]);
+          for (const part of entry.staticParts ?? []) {
+            if (paintingSizes.has(part))
+              jobs.push([
+                REMOTE_PAINTING_DIR,
+                part,
+                part,
+                paintingSizes.get(part) ?? null,
+              ]);
+          }
+          if (faceSizes.has(name))
+            jobs.push([
+              REMOTE_FACE_DIR,
+              name,
+              `${name}_face`,
+              faceSizes.get(name) ?? null,
+            ]);
+          const bgName = entry.bgBundle;
+          if (bgName && bgSizes.has(bgName))
+            jobs.push([REMOTE_BG_DIR, bgName, bgName, bgSizes.get(bgName) ?? null]);
+          return;
+        }
+        // 双形态 alt 侧：没有自己的 catalog 条目（挂在基底条目 altPaintings 下），
+        // 静态退化素材按设备索引数据驱动（painting/<名> 在索引即拉，每套动态形态各有
+        // 一份退化立绘），散件与表情按依赖闭包解析（与纯静态分支同源）
+        if (!paintingSizes.has(name)) return;
         jobs.push([
           REMOTE_PAINTING_DIR,
           name,
           `${name}_painting`,
           paintingSizes.get(name) ?? null,
         ]);
-        for (const part of entry.staticParts ?? []) {
-          if (paintingSizes.has(part))
-            jobs.push([
-              REMOTE_PAINTING_DIR,
-              part,
-              part,
-              paintingSizes.get(part) ?? null,
-            ]);
-        }
+        const parts = (depManifest.get(`painting/${name}`) ?? []).filter(
+          (dep) =>
+            dep.startsWith("painting/") && paintingSizes.has(dep.slice(9)),
+        );
+        for (const part of parts)
+          jobs.push([
+            REMOTE_PAINTING_DIR,
+            part.slice(9),
+            part.slice(9),
+            paintingSizes.get(part.slice(9)) ?? null,
+          ]);
         if (faceSizes.has(name))
           jobs.push([
             REMOTE_FACE_DIR,
@@ -534,9 +567,6 @@ async function main() {
             `${name}_face`,
             faceSizes.get(name) ?? null,
           ]);
-        const bgName = entry.bgBundle;
-        if (bgName && bgSizes.has(bgName))
-          jobs.push([REMOTE_BG_DIR, bgName, bgName, bgSizes.get(bgName) ?? null]);
       };
       if (spineNames.has(name)) {
         addStaticJobs();

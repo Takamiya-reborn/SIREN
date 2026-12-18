@@ -27,6 +27,7 @@ import {
 } from "./image/bake.js";
 import { isSpineBundle, bakeSpine } from "./spine/bake.js";
 import { bakeSpineExpression, bakeSpineProfile } from "./spine/expression.js";
+import { bakePlainProfileFromSources } from "./l2d/profileBake.js";
 
 // 模型 id -> 角色目录名：fulici_2 -> fulici，shengluyisi_2 -> shengluyisi
 function charName(modelId) {
@@ -134,6 +135,23 @@ export async function extractSkin(opts) {
       );
     } catch (e) {
       warn(`spine profile.json 烘焙失败，已跳过: ${e.message}`);
+    }
+  };
+
+  // 静态立绘档案页词条清单（<id>.profile.plain.json，游戏档案页非 L2D 全量白名单滤网
+  // —— ShipWordHelper.GetCVList 只滤 unlock_condition[1] < 0 与 touch2 屏蔽）：
+  // 静态形态无可播动作，词条仅展示（点击 no-op，游戏静态查看同款）；数据源缺失跳过
+  const emitImageProfile = (dir) => {
+    if (!lua?.characterVoice || !lua?.skinWords) return;
+    try {
+      const profile = bakePlainProfileFromSources(lua, id);
+      if (!profile?.entries?.length) return;
+      sink(dir, `${id}.profile.plain.json`, jsonBytes(profile, null, 2));
+      info(
+        `  profile: ${dir}/${id}.profile.plain.json（${profile.entries.length} 词条按钮）`,
+      );
+    } catch (e) {
+      warn(`静态 profile.plain.json 烘焙失败，已跳过: ${e.message}`);
     }
   };
 
@@ -259,6 +277,7 @@ export async function extractSkin(opts) {
       },
     );
     info(`静态立绘烘焙完成: ${meta.name} -> ${dir}`);
+    emitImageProfile(dir);
     return { type: "image", dir, meta };
   }
 
@@ -277,6 +296,7 @@ export async function extractSkin(opts) {
       },
     );
     info(`静态立绘烘焙完成: ${meta.name} -> ${dir}`);
+    emitImageProfile(dir);
     return { type: "image", dir, meta };
   }
 

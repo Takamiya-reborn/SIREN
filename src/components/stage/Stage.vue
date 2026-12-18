@@ -87,7 +87,13 @@ watch(() => props.modelUrl, (url) => url && mountModel(ctx, url))
  * L2D 侧走 actions.playTransition；两侧组名缺失都返回 false（调用方退化直切）。
  * setEntryGroup 登记换入组（change_in/login）：下一次挂载消费，揭幕瞬间起播换入动画。 */
 defineExpose({
-  play: (group) => (ctx._spineTrigger ? ctx._spineTrigger(group) : ctx.actions.playMotion(group)),
+  // 纯静态立绘无可播动作（internalModel 缺失且非 spine 链），词条点击 no-op（游戏静态查看同款）
+  play: (group) =>
+    ctx._spineTrigger
+      ? ctx._spineTrigger(group)
+      : ctx.model?.internalModel
+        ? ctx.actions.playMotion(group)
+        : undefined,
   playAndWait: (group) =>
     ctx.model?.state && ctx._spineTransition
       ? ctx._spineTransition(group)

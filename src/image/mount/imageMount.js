@@ -6,7 +6,7 @@
  * （camera.js 的 image 分支消费），换挂收旧与销毁时序沿用 spine 链的帧杀手纪律。
  */
 import { Loader, Sprite } from "pixi.js";
-import { fetchJsonStrict, modelDir } from "../../platform/assets.js";
+import { fetchJson, fetchJsonStrict, modelDir } from "../../platform/assets.js";
 import { waitRevealGate } from "../../stage/reveal.js";
 
 export async function mountImageModel(ctx, url) {
@@ -110,8 +110,19 @@ async function mountImageInner(ctx, url) {
   if (meta.faces?.length && meta.faceSlot) {
     await installFaceCycle(ctx, app, model, meta, base, stale);
   }
-  // 无动作无词条：触发面板清空
-  ctx.emit("motions", [], []);
+  // 档案页词条清单（<id>.profile.plain.json，非 L2D 全量白名单滤网的静态版）：静态形态
+  // 无可播动作，词条仅展示（点击 no-op，游戏静态查看同款）；未烘焙时面板回退空清单
+  const idName = url
+    .split("/")
+    .pop()
+    .replace(/\.image\.json$/, "");
+  let profileEntries = null;
+  try {
+    profileEntries =
+      (await fetchJson(`${base}${idName}.profile.plain.json`))?.entries ?? null;
+  } catch {}
+  if (stale()) return;
+  ctx.emit("motions", [], profileEntries);
 }
 
 /** 表情差分层：脸图按槽位对位叠进立绘（子节点随模型缩放），点击槽位循环 faces。 */

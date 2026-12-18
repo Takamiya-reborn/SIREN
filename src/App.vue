@@ -20,22 +20,30 @@ const skinListOpen = ref(false)
  * 不做跨会话记忆：换皮肤/重开一律回基底形态（游戏默认态）。
  */
 const activeForm = ref('l2d')
+/** 静态段展示哪一侧的退化立绘：随发起侧记忆（从 ANI 形态切入 = alt 侧，从 L2D 切入 = 基底侧）。
+ * 游戏对每套动态形态各有一份静态退化（双形态皮肤两份），静态段是「当前动态形态的静态查看」 */
+const staticSide = ref('l2d')
 const activeEntry = computed(() => CATALOG.entries.find((e) => e.painting === activeId.value))
 const altModel = computed(() => MODELS.find((m) => m.id === activeEntry.value?.altPaintings?.[0]))
 const isDual = computed(() =>
   !!(activeEntry.value?.ani && activeEntry.value?.altPaintings?.length),
 )
-/** 静态退化形态（可选，用户主动切）：动态皮肤的 models 目录里共存 <id>.image.json 时可用 */
-const staticModel = computed(() => {
-  const m = MODELS.find((m) => m.id === activeId.value)
+/** 侧位静态模型查找：<id>.image.json 与动态产物共存时可用（scanModels 的 staticUrl） */
+const staticOf = (id) => {
+  const m = MODELS.find((m) => m.id === id)
   return m?.staticUrl ? { id: m.id, name: m.name, url: m.staticUrl } : null
-})
+}
+/** 静态退化形态（可选，用户主动切）：按 staticSide 取基底或 alt 侧的退化立绘 */
+const staticModel = computed(() =>
+  staticOf(staticSide.value === 'ani' ? altModel.value?.id : activeId.value),
+)
 const isMulti = computed(() => isDual.value || !!staticModel.value)
 const formSegments = computed(() => {
   const segments = [{ key: 'l2d', label: (activeEntry.value?.l2d ?? true) ? 'L2D' : 'ANI' }]
   if (isDual.value) segments.push({ key: 'ani', label: 'ANI' })
-  // 静态段：产物在盘即可切；未烘焙但目录标记 static 也可点（走拉取链补烘）
-  if (staticModel.value || activeEntry.value?.static) segments.push({ key: 'static', label: '静态' })
+  // 静态段：任一侧产物在盘即可切；未烘焙但目录标记 static 也可点（走拉取链补烘）
+  if (staticModel.value || staticOf(altModel.value?.id) || activeEntry.value?.static)
+    segments.push({ key: 'static', label: '静态' })
   return segments
 })
 const activeModel = computed(() => {
@@ -47,6 +55,7 @@ const activeModel = computed(() => {
 watch(activeId, () => {
   // 换皮肤一律回到 l2d 形态（游戏默认态；不跨会话记忆形态选择）
   activeForm.value = 'l2d'
+  staticSide.value = 'l2d'
 })
 
 /** 待拉取确认的皮肤条目（SkinTab 灰色条目/形态开关点击时设置，PullDialog 关闭时清空）；form 标记发起来源（'ani' = 形态开关的 spine 侧按需拉取） */
@@ -79,6 +88,9 @@ async function setForm(next) {
   if (switching.value || next === activeForm.value) return
   const entry = activeEntry.value
   if (!entry) return
+  // 静态段随发起侧选边：进动态形态时刷新记忆，进静态时按来源侧取对应退化立绘
+  if (next === 'l2d' || next === 'ani') staticSide.value = next
+  else if (next === 'static') staticSide.value = activeForm.value === 'ani' ? 'ani' : 'l2d'
   // spine 侧未烘焙：走按需拉取链，烘完 onBaked 接着走形态切换
   if (next === 'ani' && !altModel.value) {
     pullTarget.value = { id: entry.altPaintings[0], label: `${entry.name}（Ani 形态）`, form: 'ani' }
@@ -102,50 +114,50 @@ async function setForm(next) {
     } else {
       stageRef.value?.holdReveal()
       try {
-      // 换装转场覆盖层（change_skin.action 指名，如 jianwu 的 jianwu3c）：全屏 cutscene，
-      // 骨架事件 action=黑幕换挂时机、finish=换入动画时机；未烘焙退化为模型自身
-      // change_out 单发链。方向序取目标形态 painting 的配置——游戏 ChangeSkinMgr.play
-      // 传目标皮肤 id（切进谁的房间就放谁的 index，change_N 与之同源）
-      const targetPainting = next === 'ani' ? entry.altPaintings[0] : entry.painting
-      const cs = entry.changeSkins?.[targetPainting]
-      const fromPainting = activeForm.value === 'ani' ? entry.altPaintings[0] : entry.painting
-      const overlay = cs ? await stageRef.value?.playChangeSkin(cs.action, cs.index) : null
-      if (overlay) {
-        // 游戏语义（ChangeSkinMgr 事件驱动）：`action` 事件=黑幕换挂时机，`finish` 事件=
-        // 放换入动画（change_in 缺失回落 login），覆盖层在 finish 后再留一拍才拆。
-        // 揭幕即 login 会和转场后半段叠着播，故换入动画压在 finish 之后
-        activeForm.value = next
-        await overlay.swap
-        stageRef.value?.releaseReveal()
-        await overlay.finished
-        if (activeId.value === id) {
-          stageRef.value?.playChangeIn('change_in')
-          // 回填预热缓存：下次切换走反方向，预热来时形态的转场配置
-          const back = entry.changeSkins?.[fromPainting]
-          if (back) stageRef.value?.warmChangeSkin(back.action)
-        }
-      } else {
-        // playAndWait 捕获换出钩子须先于挂载链清钩子（mount 置空 _spineTransition 等），
-        // 所以先取 promise 再置 activeForm 开挂；watcher 是微任务，挂载同步段消费 _entryGroup
-        // 之前 setEntryGroup 一定已登记。
-        // 换入组按进侧类型：spine 侧游戏语义 change_in→login 两级（挂载链内置回落）——
-        // L2D→ANI 走 login（基线编排），ani↔ani 走 change_in（进侧是另一套 spine 皮肤）
-        const outDone = stageRef.value?.playAndWait('change_out')
-        stageRef.value?.setEntryGroup?.(
-          next === 'ani' && (activeEntry.value?.l2d ?? true) ? 'login' : 'change_in',
-        )
-        activeForm.value = next
-        if (await outDone) {
-          // 换出动画收尾即揭幕（闸门由 finally 放行）
+        // 换装转场覆盖层（change_skin.action 指名，如 jianwu 的 jianwu3c）：全屏 cutscene，
+        // 骨架事件 action=黑幕换挂时机、finish=换入动画时机；未烘焙退化为模型自身
+        // change_out 单发链。方向序取目标形态 painting 的配置——游戏 ChangeSkinMgr.play
+        // 传目标皮肤 id（切进谁的房间就放谁的 index，change_N 与之同源）
+        const targetPainting = next === 'ani' ? entry.altPaintings[0] : entry.painting
+        const cs = entry.changeSkins?.[targetPainting]
+        const fromPainting = activeForm.value === 'ani' ? entry.altPaintings[0] : entry.painting
+        const overlay = cs ? await stageRef.value?.playChangeSkin(cs.action, cs.index) : null
+        if (overlay) {
+          // 游戏语义（ChangeSkinMgr 事件驱动）：`action` 事件=黑幕换挂时机，`finish` 事件=
+          // 放换入动画（change_in 缺失回落 login），覆盖层在 finish 后再留一拍才拆。
+          // 揭幕即 login 会和转场后半段叠着播，故换入动画压在 finish 之后
+          activeForm.value = next
+          await overlay.swap
+          stageRef.value?.releaseReveal()
+          await overlay.finished
+          if (activeId.value === id) {
+            stageRef.value?.playChangeIn('change_in')
+            // 回填预热缓存：下次切换走反方向，预热来时形态的转场配置
+            const back = entry.changeSkins?.[fromPainting]
+            if (back) stageRef.value?.warmChangeSkin(back.action)
+          }
         } else {
-          // 换出动画缺失（如 yunlong_2→3）：黑幕亮起盖住换挂，对齐游戏对缺动画方向
-          // 的黑屏再亮起处理。闸门在 finally 放行，换挂发生在不透明黑幕后，挂载总入口
-          // 收场时撤幕；15s 兜底防挂载链异常滞留黑幕
-          stageRef.value?.curtain(true)
-          setTimeout(() => stageRef.value?.curtain(false), 15000)
-          await new Promise((r) => setTimeout(r, 300))
+          // playAndWait 捕获换出钩子须先于挂载链清钩子（mount 置空 _spineTransition 等），
+          // 所以先取 promise 再置 activeForm 开挂；watcher 是微任务，挂载同步段消费 _entryGroup
+          // 之前 setEntryGroup 一定已登记。
+          // 换入组按进侧类型：spine 侧游戏语义 change_in→login 两级（挂载链内置回落）——
+          // L2D→ANI 走 login（基线编排），ani↔ani 走 change_in（进侧是另一套 spine 皮肤）
+          const outDone = stageRef.value?.playAndWait('change_out')
+          stageRef.value?.setEntryGroup?.(
+            next === 'ani' && (activeEntry.value?.l2d ?? true) ? 'login' : 'change_in',
+          )
+          activeForm.value = next
+          if (await outDone) {
+            // 换出动画收尾即揭幕（闸门由 finally 放行）
+          } else {
+            // 换出动画缺失（如 yunlong_2→3）：黑幕亮起盖住换挂，对齐游戏对缺动画方向
+            // 的黑屏再亮起处理。闸门在 finally 放行，换挂发生在不透明黑幕后，挂载总入口
+            // 收场时撤幕；15s 兜底防挂载链异常滞留黑幕
+            stageRef.value?.curtain(true)
+            setTimeout(() => stageRef.value?.curtain(false), 15000)
+            await new Promise((r) => setTimeout(r, 300))
+          }
         }
-      }
       } finally {
         stageRef.value?.releaseReveal()
       }
@@ -224,12 +236,14 @@ const AMBIENT_GROUPS = new Set(['effect'])
 const triggerItems = computed(() => {
   if (profileEntries.value) {
     return profileEntries.value.map((e) => {
-      // Ex 差分动作组缺失时回落基础动作（游戏 checkActionExist 同语义）
+      // Ex 差分动作组缺失时回落基础动作（游戏 checkActionExist 同语义）；
+      // id 恒取词条原始动作名保持唯一（回落只影响实际播放——id 用 playable 时
+      // Ex 与基础词条同 id，高亮判据 item.id === active 会双双命中）
       const playable =
         e.ex && e.fallback && !triggers.value.includes(e.action)
           ? e.fallback
           : e.action
-      return { id: playable, raw: e.action, label: e.label, diff: e.diff }
+      return { id: e.action, play: playable, raw: e.action, label: e.label, diff: e.diff }
     })
   }
   const rank = (id) => {
@@ -244,7 +258,7 @@ const triggerItems = computed(() => {
 
 function playTrigger(item) {
   activeTrigger.value = item.id
-  stageRef.value?.play(item.id)
+  stageRef.value?.play(item.play ?? item.id)
 }
 </script>
 
