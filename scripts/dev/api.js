@@ -57,13 +57,40 @@ export function isAniPainting(catalog, painting) {
   return entry ? entry.painting !== painting || entry.l2d === false : false;
 }
 
+/** painting 名是否纯静态立绘（img 条目；远端是 painting/<名>_tex，本地按 <名> 落盘）。 */
+export function isImgPainting(catalog, painting) {
+  const entry = resolveCatalogEntry(catalog, painting);
+  return entry ? entry.img === true : false;
+}
+
+// img 条目的本地缓存名清单：prefab <名> + 散件包 parts（缺省回退 <名>_tex）
+// img 条目的本地缓存名清单：prefab <名> + 散件包 parts + 档案页背景包（可缺）
+// 返回 [{name, kind}]，kind 供远端大小查表分流（img=hashes-painting.csv / bg=hashes.csv）
+function imgBundleNames(catalog, painting) {
+  const entry = resolveCatalogEntry(catalog, painting);
+  const parts = entry
+    ? (entry.parts ?? entry.staticParts ?? [`${painting}_tex`])
+    : [`${painting}_tex`];
+  const names = [
+    { name: `${painting}_painting`, kind: "img" },
+    ...parts.map((name) => ({
+      name,
+      kind: "img",
+    })),
+  ];
+  if (entry?.bgBundle) names.push({ name: entry.bgBundle, kind: "bg" });
+  return names;
+}
+
 /** 待烘焙清单的 bundle 是否全部就绪（可跳过设备直接烘焙）。除存在性外还要与索引的
  * 远端大小一致——判据与 pull_bundles 的"大小一致即跳过"同源，否则设备侧重导过
  * （如 9.8 全量重导出）时本地旧包会以"在盘"名义混过烘焙（实测 aluomangshi_2 混版本，
  * parseSkel 头部即炸）。索引查不到远端大小时保守视为不就绪。
  * ani 特殊：9.8 重导出后骨架并入主包（单主包结构），_res 是旧结构依赖对——本地 _res
  * 必须与设备索引对账，索引无此条目而本地存在 = 设备侧已删除的过期残留（会毒化烘焙，
- * extract 优先读 _res），判不就绪交给拉取链清理。bundlesDir / remoteSizeOf 可注入（单测）。 */
+ * extract 优先读 _res），判不就绪交给拉取链清理。
+ * img 特殊：散件闭包整组对账（prefab <名> + parts 各散件包，本地/远端同名），缺一不就绪。
+ * bundlesDir / remoteSizeOf 可注入（单测）。 */
 export function bundlesReady(
   catalog,
   paintings,
@@ -71,16 +98,45 @@ export function bundlesReady(
   remoteSizeOf = bundleRemoteSize,
 ) {
   return paintings.every((painting) => {
+    const kind = isImgPainting(catalog, painting)
+      ? "img"
+      : isAniPainting(catalog, painting)
+        ? "ani"
+        : "l2d";
+    if (kind === "img") {
+      return imgBundleNames(catalog, painting).every(({ name, kind: k }) => {
+        const remote = remoteSizeOf(name, k);
+        const local = join(bundlesDir, name);
+        return (
+          remote != null && existsSync(local) && statSync(local).size === remote
+        );
+      });
+    }
     const local = join(bundlesDir, painting);
-    const remoteMain = remoteSizeOf(painting, false);
+    const remoteMain = remoteSizeOf(painting, kind);
     if (
       remoteMain == null ||
       !existsSync(local) ||
       statSync(local).size !== remoteMain
     )
       return false;
-    if (!isAniPainting(catalog, painting)) return true;
-    const remoteRes = remoteSizeOf(painting, true);
+    // 动态皮肤带静态退化（entry.static）：静态侧闭包一并就绪才算就绪
+    // （烘焙链静态侧随主形态一次产出）
+    const entry = resolveCatalogEntry(catalog, painting);
+    if (entry?.static) {
+      const staticOk = imgBundleNames(catalog, painting).every(
+        ({ name, kind: k }) => {
+          const remote = remoteSizeOf(name, k);
+          const local = join(bundlesDir, name);
+          return (
+            remote != null && existsSync(local) && statSync(local).size === remote
+          );
+        },
+      );
+      if (!staticOk) return false;
+    }
+    if (kind !== "ani") return true;
+    const remoteRes = remoteSizeOf(painting, "aniRes");
     const localRes = join(bundlesDir, `${painting}_res`);
     if (remoteRes != null)
       return existsSync(localRes) && statSync(localRes).size === remoteRes;
@@ -117,14 +173,51 @@ async function queryDevices() {
 // 单任务槽：同一时刻只跑一条"拉取 -> 烘焙"链，前端轮询 /api/job 展示进度。
 let job = null;
 
-/** bundle 索引里该 painting 的远端字节大小（live2d 走 hashes-live2d.csv；Ani 进度盯 _res 依赖对——骨架数据所在的大文件），查不到返回 null（pull 进度条退化为不定态）。 */
-function bundleRemoteSize(painting, ani = false) {
+/** bundle 索引里该 painting 的远端字节大小，查不到返回 null（pull 进度条退化为不定态）。
+ * kind: "l2d"=hashes-live2d.csv / "ani"=hashes.csv 的 spinepainting 主包 / "aniRes"=Ani 的
+ * _res 依赖对（骨架数据所在的大文件）/ "img"=hashes-painting.csv 的 painting/<名>
+ * （painting 参数即索引名：prefab 裸名或 <名>_tex 等散件包名，本地同名落盘）/
+ * "bg"=hashes.csv 的 bg/<名>（档案页背景包）。 */
+// hashes.csv 行清单（bg 等多类别查询共用）
+function readHashesLines() {
+  try {
+    return readFileSync(resolve(ROOT, ".tmp", "hashes.csv"), "utf8").split(
+      "\n",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function bundleRemoteSize(painting, kind = "l2d") {
+  if (kind === "bg") {
+    for (const line of readHashesLines()) {
+      if ((line.split(",")[0] ?? "") === `bg/${painting}`) {
+        return Number(line.split(",")[1]) || null;
+      }
+    }
+    return null;
+  }
+  if (kind === "img") {
+    try {
+      const name = `painting/${painting}`;
+      for (const line of readFileSync(
+        resolve(ROOT, ".tmp", "hashes-painting.csv"),
+        "utf8",
+      ).split("\n")) {
+        if ((line.split(",")[0] ?? "") === name) {
+          return Number(line.split(",")[1]) || null;
+        }
+      }
+    } catch {}
+    return null;
+  }
   for (const [file, prefix] of [
     ["hashes-live2d.csv", "live2d/"],
     ["hashes.csv", "spinepainting/"],
   ]) {
     try {
-      const name = ani ? `${painting}_res` : painting;
+      const name = kind === "aniRes" ? `${painting}_res` : painting;
       for (const line of readFileSync(
         resolve(ROOT, ".tmp", file),
         "utf8",
@@ -222,13 +315,37 @@ function startJob(paintings, catalog, serial = null) {
       : { percent: 2, label: "准备拉取" },
   };
   // pull 阶段进度：按本地 bundle 文件增长对比索引里的远端大小轮询（多 painting 求和）；
-  // 任一大小查不到则不定态。Ani 皮肤盯 _res 依赖对（骨架数据所在的大文件，主 bundle 只有几 KB 的 UI 预制体）
-  const targets = paintings.map((painting) => {
-    const isAni = isAniPainting(catalog, painting);
-    return {
-      localPath: join(BUNDLES_DIR, isAni ? `${painting}_res` : painting),
-      remoteSize: bundleRemoteSize(painting, isAni),
-    };
+  // 任一大小查不到则不定态。Ani 皮肤盯 _res 依赖对（骨架数据所在的大文件，主 bundle 只有
+  // 几 KB 的 UI 预制体）；img 皮肤盯散件闭包整组（prefab + parts + 背景包，逐包对账）
+  const targets = paintings.flatMap((painting) => {
+    if (isImgPainting(catalog, painting))
+      return imgBundleNames(catalog, painting).map(({ name, kind }) => ({
+        localPath: join(BUNDLES_DIR, name),
+        remoteSize: bundleRemoteSize(name, kind),
+      }));
+    const kind = isAniPainting(catalog, painting) ? "ani" : "l2d";
+    const out = [
+      {
+        localPath: join(
+          BUNDLES_DIR,
+          kind === "ani" ? `${painting}_res` : painting,
+        ),
+        remoteSize: bundleRemoteSize(
+          painting,
+          kind === "ani" ? "aniRes" : kind,
+        ),
+      },
+    ];
+    // 带静态退化的动态皮肤：静态侧闭包一并入进度对账
+    const entry = resolveCatalogEntry(catalog, painting);
+    if (entry?.static)
+      out.push(
+        ...imgBundleNames(catalog, painting).map(({ name, kind: k }) => ({
+          localPath: join(BUNDLES_DIR, name),
+          remoteSize: bundleRemoteSize(name, k),
+        })),
+      );
+    return out;
   });
   const totalSize = targets.reduce((s, t) => s + (t.remoteSize ?? 0), 0);
   const sizeKnown = targets.every((t) => t.remoteSize);
@@ -238,7 +355,7 @@ function startJob(paintings, catalog, serial = null) {
       for (const t of targets) {
         try {
           size += statSync(t.localPath).size;
-        } catch { }
+        } catch {}
       }
       job.progress =
         sizeKnown && totalSize
@@ -271,9 +388,11 @@ function startJob(paintings, catalog, serial = null) {
               const m = line.match(/^\[progress\] (\d+) (.+)$/);
               if (m)
                 job.progress = {
-                  percent: 40 + Math.round(
-                    (55 * (i + Number(m[1]) / 100)) / paintings.length,
-                  ),
+                  percent:
+                    40 +
+                    Math.round(
+                      (55 * (i + Number(m[1]) / 100)) / paintings.length,
+                    ),
                   label: m[2],
                 };
             },
@@ -345,7 +464,11 @@ function startCatalogJob(serial = null) {
   };
   const steps = [
     {
-      args: ["scripts/pull_bundles.js", "--index", ...(serial ? ["--serial", serial] : [])],
+      args: [
+        "scripts/pull_bundles.js",
+        "--index",
+        ...(serial ? ["--serial", serial] : []),
+      ],
       label: "刷新设备索引",
     },
     { args: ["scripts/gen_catalog.js"], label: "生成目录" },
@@ -444,7 +567,8 @@ export function catalogApi() {
             const catalog = readCatalog();
             if (!catalog)
               return json(res, 400, {
-                error: "皮肤目录未生成，请先在侧栏点「生成皮肤目录」（需 adb 设备）",
+                error:
+                  "皮肤目录未生成，请先在侧栏点「生成皮肤目录」（需 adb 设备）",
               });
             // 白名单含双形态条目的 altPaintings（spine 侧 bundle 名，形态开关按需拉取用）
             const entry = resolveCatalogEntry(catalog, painting);

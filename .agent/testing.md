@@ -4,6 +4,7 @@
 
 - 全量单测：`npm test`（node scripts/tests/run_all.mjs）。
 - 布局：unit/ 单测、probe/ 真引擎探针、helpers/ 公共件、asset/ 测试资产。
+- asset/test_engine_motion.mjs 会取 models/ 下第一套带 idle 的皮肤跑真引擎对照——models/ 为空时整支跳过，有真资产即激活。**已知未解**：suweiaitongmeng_3 的 idle16/Param45 在 1.5s+ 引擎恒锁曲线 t=0 值 -0.400（曲线 20s 线性段在推进；非物理目标、数据正常），引擎侧未推进原因待按差分审计排查。
 
 ## 排查纪律（全面差分审计先于修复）
 

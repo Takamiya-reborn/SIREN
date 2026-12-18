@@ -19,6 +19,12 @@ import {
 } from "./core/texture.js";
 import { readTemplateByPainting } from "../lua/lua.js";
 import { extractL2d } from "./l2d/extract.js";
+import {
+  isImageBundle,
+  isImagePrefab,
+  bakeImage,
+  bakeImageFromPrefab,
+} from "./image/bake.js";
 import { isSpineBundle, bakeSpine } from "./spine/bake.js";
 import { bakeSpineExpression, bakeSpineProfile } from "./spine/expression.js";
 
@@ -57,8 +63,8 @@ function makeEmitImage(textureMode, pngEncode) {
   };
 }
 
-// spine 皮肤的显示名：模板文本查 painting（bundle 名全小写），查不到回退空串由 bakeSpine 回退 painting 名
-function spineDisplayName(templateText, modelId) {
+// 皮肤显示名：模板文本查 painting（bundle 名全小写），查不到回退空串由各烘焙层回退 painting 名
+function displayNameFromTemplate(templateText, modelId) {
   if (!templateText) return "";
   try {
     return readTemplateByPainting(templateText, modelId).name;
@@ -68,7 +74,7 @@ function spineDisplayName(templateText, modelId) {
 }
 
 /**
- * 提取一个皮肤（L2D / ani spine / changeskin 转场三类自动分流）。
+ * 提取一个皮肤（L2D / ani spine / 纯静态立绘 / changeskin 转场四类自动分流）。
  * @param {object} opts
  *   id                皮肤 bundle 名（如 fulici_2；changeskin 转场即 action 名如 jianwu3c）
  *   mainBundleBytes   主 bundle 字节（精确大小 Uint8Array）
@@ -79,10 +85,13 @@ function spineDisplayName(templateText, modelId) {
  *   includeInventory  是否产出 <id>.inventory.json（逆向参考，移动端传 false）
  *   bundlePath        inventory.json 的 bundle 标注（来源路径记录，CLI 传相对路径）
  *   pngEncode         (rgba, width, height) => Uint8Array，textureMode png 时必填（Node 注入）
+ *   paintingParts     静态立绘散件包 [{name, bytes}]（prefab 依赖闭包的 <名>_tex 贴图包）；立绘 prefab 形态必填
+ *   faceBundleBytes   静态立绘的表情差分包 paintingface/<名> 字节；缺省无表情层
+ *   bgBundleBytes     静态立绘的档案页背景包 bg/star_level_bg_<bg> 字节；缺省无背景层
  *   sink              (dir, relPath, bytes) => void|Promise，dir 为产物目录、relPath 相对 dir
  *   onProgress        (pct: 0-100, label: string) => void
  *   warn / info       告警与摘要日志（CLI 注入 console 封装）
- * @returns meta { type: "l2d"|"spine"|"changeskin", dir, ...产物摘要 }
+ * @returns meta { type: "l2d"|"spine"|"image"|"changeskin", dir, ...产物摘要 }
  */
 export async function extractSkin(opts) {
   const {
@@ -95,6 +104,9 @@ export async function extractSkin(opts) {
     includeInventory = true,
     bundlePath = null,
     pngEncode = null,
+    paintingParts = null,
+    faceBundleBytes = null,
+    bgBundleBytes = null,
     sink,
     onProgress = () => {},
     warn = () => {},
@@ -158,7 +170,7 @@ export async function extractSkin(opts) {
         id,
         bundle,
         bundle,
-        spineDisplayName(lua?.shipSkinTemplate, id),
+        displayNameFromTemplate(lua?.shipSkinTemplate, id),
         {
           sink: (rel, bytes) => sink(dir, rel, bytes),
           emitImage,
@@ -187,7 +199,7 @@ export async function extractSkin(opts) {
       id,
       bundle,
       resBundle,
-      spineDisplayName(lua?.shipSkinTemplate, id),
+      displayNameFromTemplate(lua?.shipSkinTemplate, id),
       {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         emitImage,
@@ -211,6 +223,61 @@ export async function extractSkin(opts) {
       `spine 皮肤烘焙完成: ${meta.name}（${meta.variants.length} 个骨架变体）-> ${dir}`,
     );
     return { type: "spine", dir, meta };
+  }
+
+  // --- 纯静态立绘分支（散件拼装形态）：主包是 prefab（MeshImage 层级），贴图在
+  // paintingParts 依赖闭包（<名>_tex/<名>_rw_tex/...），表情差分在 paintingface/<名>
+  if (isImagePrefab(bundle)) {
+    if (!paintingParts?.length)
+      throw new Error(`缺少立绘贴图包（${id}_tex 等，随 prefab 依赖闭包拉取）`);
+    const partBundles = [];
+    for (const part of paintingParts)
+      partBundles.push({
+        name: part.name,
+        bundle: await loadBundleFromBytes(part.bytes),
+      });
+    const faceBundle = faceBundleBytes
+      ? await loadBundleFromBytes(faceBundleBytes)
+      : null;
+    const bgBundle = bgBundleBytes
+      ? await loadBundleFromBytes(bgBundleBytes)
+      : null;
+    const dir = `${charName(id)}/${id}`;
+    const meta = await bakeImageFromPrefab(
+      id,
+      bundle,
+      partBundles,
+      faceBundle,
+      bgBundle,
+      displayNameFromTemplate(lua?.shipSkinTemplate, id),
+      {
+        sink: (rel, bytes) => sink(dir, rel, bytes),
+        pngEncode,
+        onProgress,
+        info,
+        warn,
+      },
+    );
+    info(`静态立绘烘焙完成: ${meta.name} -> ${dir}`);
+    return { type: "image", dir, meta };
+  }
+
+  // --- 纯静态立绘分支（直出形态）：painting/<名>_tex bundle（整张贴图的 Sprite，无骨架无动作）
+  if (isImageBundle(bundle)) {
+    const dir = `${charName(id)}/${id}`;
+    const meta = await bakeImage(
+      id,
+      bundle,
+      displayNameFromTemplate(lua?.shipSkinTemplate, id),
+      {
+        sink: (rel, bytes) => sink(dir, rel, bytes),
+        emitImage,
+        onProgress,
+        info,
+      },
+    );
+    info(`静态立绘烘焙完成: ${meta.name} -> ${dir}`);
+    return { type: "image", dir, meta };
   }
 
   // --- L2D 分支

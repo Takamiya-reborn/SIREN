@@ -1,7 +1,8 @@
-// 碧蓝航线 L2D/Ani 资源 adb 拉取器：设备 files/AssetBundles/{live2d,spinepainting} -> .tmp/bundles/。
+// 碧蓝航线 L2D/Ani/静态立绘资源 adb 拉取器：设备 files/AssetBundles/{live2d,spinepainting,painting} -> .tmp/bundles/。
 //
 // 用法:
-//     node scripts/pull_bundles.js <skin_id>...   # 按皮肤 id 拉取（Ani 皮肤经 hashes.csv 解析到 spinepainting/ 目录）
+//     node scripts/pull_bundles.js <skin_id>...   # 按皮肤 id 拉取（Ani 皮肤经 hashes.csv 解析到 spinepainting/ 目录；
+//                                                 # 静态立绘皮肤经 hashes-painting.csv 解析到 painting/ 目录）
 //     ... --all                                   # 拉取全部 bundle（先预览总量，需确认）
 //     ... --list [关键词]                         # 只列出远端 bundle（可按关键词过滤）
 //     ... --index                                 # 只更新 .tmp/ 下的索引缓存
@@ -14,11 +15,12 @@
 //     --force         本地已存在也重拉（默认大小一致即跳过，可断点续传）
 //
 // 说明:
-//     - 索引文件 hashes-live2d.csv / version-live2d.txt / hashes.csv 随任何拉取动作一并更新到 .tmp/（--list 除外）；
-//       hashes.csv 是全类别总索引，spinepainting/ 前缀即 Ani（spine）皮肤名单。
+//     - 索引文件 hashes-live2d.csv / version-live2d.txt / hashes.csv / hashes-painting.csv 随任何拉取动作
+//       一并更新到 .tmp/（--list 除外）；hashes.csv 是全类别总索引，spinepainting/ 前缀即 Ani（spine）皮肤名单；
+//       hashes-painting.csv 是 painting/ 类别（静态立绘）的专属索引，hashes.csv 不含该前缀。
 //     - --index 另将 gen_catalog 的数据表（sharecfgdata/ 分类）拉回 .tmp/bundles/sharecfgdata/，
 //       供 gen_catalog.js 设备直解；拉取失败只警告不中止（gen_catalog 下一轮重跑补齐）。
-//     - 其他资源类别（语音、立绘等）同构清单换 --package 外的类别名不在本脚本范围，按 docs/azurlane.md 手动 pull 即可
+//     - 其他资源类别（语音、家具等）同构清单换 --package 外的类别名不在本脚本范围，按 docs/azurlane.md 手动 pull 即可
 //     - adb 命令统一走 scripts/adb/connect.js 连接层（设备发现、多端口同设备去重、serial 解析）
 //     - 未指定 --serial 且设备列表为空时自动扫描常见模拟器端口（AVD/LDPlayer 5555-5559、
 //       MuMu 7555/16384、Nox 62001/62025、逍遥 21503）并重查，模拟器开着即可直接跑
@@ -47,7 +49,21 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REMOTE_FILES_DIR = "files/AssetBundles/live2d";
 // spinepainting/ 是 Ani（spine）皮肤 bundle 目录，与 live2d/ 平级；按名拉取经 hashes.csv 前缀解析
 const REMOTE_SPINE_DIR = "files/AssetBundles/spinepainting";
-const INDEX_FILES = ["hashes-live2d.csv", "version-live2d.txt", "hashes.csv"];
+// painting/ 是纯静态立绘类别（skin 未配 L2D/spine 交互的皮肤本体 + 动态皮肤的静态退化图）；
+// <名> 裸名是摆放 prefab，<名>_tex/<名>_rw_tex 等是散件贴图包（9.8 起立绘按「散件装箱 +
+// mesh 归位」存储，贴图包清单经依赖表闭包解析）；按名拉取经 hashes-painting.csv + dependencies 解析
+const REMOTE_PAINTING_DIR = "files/AssetBundles/painting";
+// paintingface/ 是立绘表情差分包（paintingface/<名>，每皮肤 5 张小脸图）
+const REMOTE_FACE_DIR = "files/AssetBundles/paintingface";
+// bg/ 是档案页背景（模板 bg 字段经 star_level_bg_<id> 映射）
+const REMOTE_BG_DIR = "files/AssetBundles/bg";
+const INDEX_FILES = [
+  "hashes-live2d.csv",
+  "version-live2d.txt",
+  "hashes.csv",
+  "hashes-painting.csv",
+  "dependencies",
+];
 // --index 随索引拉回的数据表（sharecfgdata/ 分类，LuaJIT dump 格式，gen_catalog.js 直解用）；
 // 逐表落 .tmp/bundles/sharecfgdata/<表名>，镜像设备目录布局
 const REMOTE_SHARECFG_DIR = "files/AssetBundles/sharecfgdata";
@@ -164,11 +180,76 @@ function readSpineIndex(path) {
   return sizes;
 }
 
+// hashes-painting.csv 全部条目 -> Map<名, size>（<名> 裸名 prefab + <名>_tex/<名>_rw_tex
+// 等散件贴图包混在同一目录）；文件缺失返回空表。_hx 后缀和谐变体在拉取目标层被排除。
+function readPaintingIndex(path) {
+  const sizes = new Map();
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const m = line.match(/^painting\/([^,]+),(\d+)/);
+      if (m) sizes.set(m[1], Number(m[2]));
+    }
+  } catch {}
+  return sizes;
+}
+
+// hashes.csv 里 paintingface/<名> 条目 -> Map<名, size>；文件缺失返回空表
+// hashes.csv 里 bg/<名> 条目 -> Map<名, size>；文件缺失返回空表
+function readBgIndex(path) {
+  const sizes = new Map();
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const m = line.match(/^bg\/([^,]+),(\d+)/);
+      if (m) sizes.set(m[1], Number(m[2]));
+    }
+  } catch {}
+  return sizes;
+}
+
+function readFaceIndex(path) {
+  const sizes = new Map();
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const m = line.match(/^paintingface\/([^,]+),(\d+)/);
+      if (m) sizes.set(m[1], Number(m[2]));
+    }
+  } catch {}
+  return sizes;
+}
+
+// 设备依赖表（.tmp/dependencies，CompatibilityAssetBundleManifest）：bundle 名 -> 依赖
+// bundle 名数组。立绘散件贴图包清单从 `painting/<名>` 的依赖闭包取（painting/ 前缀项）。
+// 文件缺失/解析失败返回空表（散件闭包退化为只拉 <名>_tex）。gen_catalog 也消费（目录落 parts）。
+export async function readDependenciesManifest(tmp) {
+  try {
+    const { loadBundle } = await import("./extract/core/nodeIo.js");
+    const bundle = await loadBundle(resolve(tmp, "dependencies"));
+    const info = bundle.byClass("MonoBehaviour")[0];
+    if (!info) return new Map();
+    const tree = bundle.readTypetree(info);
+    const out = new Map();
+    for (let i = 0; i < (tree.m_Keys ?? []).length; i++)
+      out.set(tree.m_Keys[i], tree.m_Values[i]?.m_Dependencies ?? []);
+    return out;
+  } catch (err) {
+    console.error(
+      `警告: 依赖表解析失败（${err.message}），立绘散件闭包退化为只拉 <名>_tex`,
+    );
+    return new Map();
+  }
+}
+
 function syncIndex(serial, pkg, tmp) {
   for (const name of INDEX_FILES) {
     const local = resolve(tmp, name);
+    // dependencies 在 AssetBundles 根（其余索引在 files/ 根）；任一索引拉取失败只
+    // 警告不中止（旧客户端/缺失属正常态，绕过 adb() 的 die 语义直接走 adbRun）
+    const remote =
+      name === "dependencies"
+        ? `/sdcard/Android/data/${pkg}/files/AssetBundles/${name}`
+        : `/sdcard/Android/data/${pkg}/files/${name}`;
     try {
-      pullOne(`/sdcard/Android/data/${pkg}/files/${name}`, local, serial);
+      adbRun(["pull", remote, local], { serial });
       console.log(`索引 ${name} -> ${local}`);
     } catch {
       console.error(`警告: 索引 ${name} 拉取失败（可能设备上不存在），跳过`);
@@ -348,11 +429,29 @@ async function main() {
   }
 
   if (!args.index) {
+    // catalog（双形态展开与立绘背景包清单用）；缺失是正常态（各处按 null 降级）
+    let catalog = null;
+    try {
+      catalog = JSON.parse(
+        readFileSync(resolve(ROOT, "public", "catalog.json"), "utf8"),
+      );
+    } catch {}
     const bundles = listRemoteBundles(serial, pkg);
     const byName = new Map(bundles.map((b) => [b.name, b.size]));
     // spinepainting 名单来自本地 hashes.csv（syncIndex 已随历史拉取维护；首个 Ani 皮肤拉取前需先跑过一次 --index）
     const spineSizes = readSpineIndex(resolve(tmp, "hashes.csv"));
     const spineNames = new Set(spineSizes.keys());
+    // 静态立绘名单来自本地 hashes-painting.csv（syncIndex 随拉取维护；首个立绘皮肤拉取前需先跑过一次 --index）
+    const paintingSizes = readPaintingIndex(
+      resolve(tmp, "hashes-painting.csv"),
+    );
+    const paintingTexNames = new Set(
+      [...paintingSizes.keys()].filter((n) => n.endsWith("_tex")),
+    );
+    // 立绘散件闭包与表情差分名单：依赖表 + hashes.csv 的 paintingface/ 段
+    const depManifest = await readDependenciesManifest(tmp);
+    const faceSizes = readFaceIndex(resolve(tmp, "hashes.csv"));
+    const bgSizes = readBgIndex(resolve(tmp, "hashes.csv"));
     let targets;
     if (args.all) {
       targets = [...byName.keys()].sort();
@@ -374,17 +473,18 @@ async function main() {
     } else {
       // 双形态配对展开：点名任一侧即整组拉取（catalog.json 的 altPaintings 配对；
       // 目录是设备侧生成本地产物，缺失是正常态，仅双形态不展开配对）
-      let catalog = null;
-      try {
-        catalog = JSON.parse(
-          readFileSync(resolve(ROOT, "public/catalog.json"), "utf8"),
+      if (!catalog)
+        console.warn(
+          "警告: catalog.json 未生成，双形态不展开配对（先跑 npm run update）",
         );
-      } catch {
-        console.warn("警告: catalog.json 未生成，双形态不展开配对（先跑 npm run update）");
-      }
       const { ids, paired } = expandDualFormIds(args.skinIds, catalog);
       for (const line of paired) console.log(`双形态配对: ${line}（整组拉取）`);
-      const missing = ids.filter((n) => !byName.has(n) && !spineNames.has(n));
+      const missing = ids.filter(
+        (n) =>
+          !byName.has(n) &&
+          !spineNames.has(n) &&
+          !paintingTexNames.has(`${n}_tex`),
+      );
       if (missing.length)
         die(`远端不存在: [${missing.join(", ")}]（用 --list 查看可用皮肤 id）`);
       targets = ids;
@@ -396,7 +496,39 @@ async function main() {
     for (const name of targets) {
       // 每个 job = [远端目录, 远端名, 本地名, 远端大小]；spinepainting 皮肤连带 _res 依赖对一起拉
       const jobs = [];
+      // 动态皮肤带静态退化（catalog 条目 static 标记）：静态侧闭包与 img 条目同约定，
+      // prefab 本地名 <名>_painting 避免与动态主包 <名> 撞名
+      const entry = catalog?.entries?.find((e) => e.painting === name);
+      const addStaticJobs = () => {
+        if (!entry?.static) return;
+        jobs.push([
+          REMOTE_PAINTING_DIR,
+          name,
+          `${name}_painting`,
+          paintingSizes.get(name) ?? null,
+        ]);
+        for (const part of entry.staticParts ?? []) {
+          if (paintingSizes.has(part))
+            jobs.push([
+              REMOTE_PAINTING_DIR,
+              part,
+              part,
+              paintingSizes.get(part) ?? null,
+            ]);
+        }
+        if (faceSizes.has(name))
+          jobs.push([
+            REMOTE_FACE_DIR,
+            name,
+            `${name}_face`,
+            faceSizes.get(name) ?? null,
+          ]);
+        const bgName = entry.bgBundle;
+        if (bgName && bgSizes.has(bgName))
+          jobs.push([REMOTE_BG_DIR, bgName, bgName, bgSizes.get(bgName) ?? null]);
+      };
       if (spineNames.has(name)) {
+        addStaticJobs();
         const rsize = spineSizes.get(name) ?? null;
         if (!byName.has(name)) {
           jobs.push([REMOTE_SPINE_DIR, name, name, rsize]);
@@ -427,7 +559,45 @@ async function main() {
             spineSizes.get(`${name}_res`) ?? null,
           ]);
         }
+      } else if (!byName.has(name) && paintingTexNames.has(`${name}_tex`)) {
+        // 纯静态立绘（散件闭包整组拉取）：prefab <名>_painting + 依赖表闭包里的 painting/
+        // 贴图包（<名>_tex 必有；<名>_rw_tex 等散件层按闭包）+ 表情差分包 paintingface/<名>
+        jobs.push([
+          REMOTE_PAINTING_DIR,
+          name,
+          `${name}_painting`,
+          paintingSizes.get(name) ?? null,
+        ]);
+        const parts = (depManifest.get(`painting/${name}`) ?? []).filter(
+          (dep) =>
+            dep.startsWith("painting/") && paintingSizes.has(dep.slice(9)),
+        );
+        for (const part of parts)
+          jobs.push([
+            REMOTE_PAINTING_DIR,
+            part.slice(9),
+            part.slice(9),
+            paintingSizes.get(part.slice(9)) ?? null,
+          ]);
+        if (faceSizes.has(name))
+          jobs.push([
+            REMOTE_FACE_DIR,
+            name,
+            `${name}_face`,
+            faceSizes.get(name) ?? null,
+          ]);
+        // 档案页背景（catalog 条目 bgBundle = star_level_bg_<模板 bg>；catalog 缺失跳过）
+        const entry = catalog?.entries?.find((e) => e.painting === name);
+        const bgName = entry?.bgBundle;
+        if (bgName && bgSizes.has(bgName))
+          jobs.push([
+            REMOTE_BG_DIR,
+            bgName,
+            bgName,
+            bgSizes.get(bgName) ?? null,
+          ]);
       } else {
+        addStaticJobs();
         jobs.push([REMOTE_FILES_DIR, name, name, byName.get(name) ?? null]);
       }
       let allCached = true;

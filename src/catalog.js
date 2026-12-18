@@ -58,7 +58,6 @@ export async function loadCatalog() {
 
 /**
  * 阵营显示名，对齐游戏内皮肤筛选的叫法（键 = ship_data_statistics 的 nationality）。
- * 晶环联盟的码暂未出现在任何数据中，出现前归入"其他"。
  */
 export const CAMP_LABELS = {
   1: "白鹰",
@@ -71,6 +70,7 @@ export const CAMP_LABELS = {
   8: "自由鸢尾",
   9: "维希教廷",
   11: "郁金王国",
+  12: "晶环联盟",
   96: "飓风",
   97: "META",
 };

@@ -39,9 +39,10 @@ export function createCamera(ctx) {
     const model = ctx.model;
     const app = ctx.app;
     if (!model || !app) return;
-    // spine 皮肤（Ani 类）无 internalModel，取景走 mount/spineMount.js 留下的画布适配钩子
+    // spine 皮肤（Ani 类）与纯静态立绘均无 internalModel，取景走各自挂载链留下的
+    // 画布适配钩子（spineFit.js 的 hitArea 链 / imageMount.js 的 contain 拟合）
     if (!model.internalModel) {
-      ctx._spineFit?.();
+      (ctx._spineFit ?? ctx._imageFit)?.();
       return;
     }
     // 视口尺寸必须取 app.screen（CSS 像素）：模型坐标在 autoDensity 下与 CSS 像素同单位，而 renderer.width/height 是缓冲的物理像素（CSS 尺寸 × resolution），DPR ≠ 1 时（如 Windows 125% 缩放）会算出偏大 1.25 倍的 scale 且中心点偏移

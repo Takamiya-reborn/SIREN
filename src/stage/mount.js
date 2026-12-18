@@ -1,5 +1,6 @@
 /**
- * 模型挂载总入口：按 url 分流 L2D（l2dMount.js）与 Ani spine（spineMount.js）两条挂载链。
+ * 模型挂载总入口：按 url 分流 L2D（l2dMount.js）、Ani spine（spineMount.js）与
+ * 纯静态立绘（imageMount.js）三条挂载链，各链动态 import。
  * 复位缓动登记、Breath 移除、trackMotionStart 补账等装配语义见各链内注释；写回
  * ctx.model / ctx.runtime / ctx.orch / ctx.l2dOffset / ctx.fades。
  */
@@ -19,6 +20,11 @@ export async function mountModel(ctx, url) {
     if (url.endsWith(".spine.json")) {
       const { mountSpineModel } = await import("../spine/mount/spineMount.js");
       return await mountSpineModel(ctx, url);
+    }
+    // 纯静态立绘（image.json 元数据 + 贴图 PNG）：无动作无交互，极薄挂载链
+    if (url.endsWith(".image.json")) {
+      const { mountImageModel } = await import("../image/mount/imageMount.js");
+      return await mountImageModel(ctx, url);
     }
     const { mountL2dModel } = await import("../l2d/mount/l2dMount.js");
     ctx._mounting = true;

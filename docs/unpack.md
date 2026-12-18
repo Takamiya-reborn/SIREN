@@ -104,6 +104,16 @@ ani 皮肤产物与 L2D 皮肤同目录约定（见第 4 节）。
 - `covers`（extract/spine/geometry.js `cameraCoverRects()`）：转场骨架的镜头骨（如 jianwu3c 的 jingtou）被动画推拉，主画面四边形经镜头链全程变换的**时间交集矩形**按动画名归档（挂载本地 px，y-down）——查看器以 contain 语义贴合该矩形并附加 10% 安全余量，保证整段动画主画面恒覆盖视口（房间贴图边缘为羽化笔触，精确贴合会透底）；
 - 游戏端控制层为事件驱动：骨架事件 `action` = 换挂时机、`finish` = 换入动画时机（change_in 缺失回落 login）、finish 后延迟收覆盖层。查看器按此还原，但该链路整体处于探查阶段，实机对照与行为学挖掘未完成（详见仓库 `.agent/changeskin.md`，未定案）。
 
+### 3.6 纯静态立绘（painting 类别）
+
+没有 L2D/spine 交互的皮肤本体与动态皮肤的静态退化图存放在 `painting/` 类别，配套独立索引 `files/hashes-painting.csv`（`hashes.csv` 不含该前缀）。`ship_skin_template` 2929 条皮肤中 2828 条静态贴图在册（含 L2D/spine 皮肤的静态退化），仅 71 条初始舰默认立绘缺失（疑 APK 内置不进热更索引）。
+
+- bundle 结构：`painting/<名>` 为摆放 prefab（UGUI 层级，MeshImage 组件）；`painting/<名>_tex` 为贴图 bundle（ASTC，内含 Texture2D + Sprite）。9.8 起部分立绘按**散件拼装**存储：人物/背景切成多边形碎块散装在贴图里（省显存 + 供 mesh 呼吸形变），碎块归位坐标在 Mesh 顶点流里（单流交错 pos(3×f32)+uv(2×f32)，stride 20B，channel0=位置/channel4=UV，u16 索引，顶点 y-up，UV v=0 为贴图底行）；prefab 的 RectTransform 链给出各层矩形与合成几何。层构成词汇：`<名>_tex` 主图层、`<名>_rw_tex` 人物层（带 mesh 呼吸变形）、`<名>_bj<N>_tex` 背景变体、`_front/_middle/_shadow` 等；`touming_tex` 是 4×4 占位透明图。散件闭包从设备依赖表 `files/AssetBundles/dependencies`（CompatibilityAssetBundleManifest，m_Keys/m_Values 键值对）按 `painting/<名>` 的依赖解析；
+- 档案页背景：`ship_skin_template.bg`（数值 id）映射到 `bg/star_level_bg_<id>`（映射本体在 C# 侧，双锚点实证）；立绘在档案页垫于该背景之上；
+- 表情差分：`paintingface/<名>` bundle（paintingface 前缀走 `hashes.csv`），每皮肤 1..N 张小脸图（274×249 量级）；对位数据在立绘 prefab 的 `face` 节点（挂画面根 MeshImage 下的 RectTransform），矩形随父链真解到根本地系后映射画布（top-down 上缘 = 根矩形上缘 - 矩形上缘）；
+- 主包类型判定（extract/image/bake.js）：`isImagePrefab`（MeshImage 脚本在位、无 Cubism/SkeletonGraphic）走散件拼装；`isImageBundle`（Texture2D+Sprite 直出、无骨架脚本）为旧式单层。合成几何按 UGUI 父链真解（duwei_2/2b_2/suweiaitongmeng_3 三代实证）：根 MeshImage 挂外部场景，其 anchoredPosition/localScale 是档案页摆位（如 -403/0.72），不属于画面内容、烘焙不取；层矩形沿 m_Father 链逐级展开（尺寸 = 锚框尺寸 + sizeDelta ×自身 scale，pivot 落在锚点参考点 + anchoredPosition，分离锚点参考点取锚框中点），画布 = 根矩形（pivot 框架）∪ 各层内容包围盒；mesh 顶点相对节点矩形 min 角直出（×节点自身 scale 平移到矩形原点，**不做 AABB→矩形拉伸**——mesh 与矩形尺寸可大不相同，如 suweiaitongmeng_3 背景 mesh 2047×832 vs 矩形 3016×1834；旧代皮肤 AABB≈矩形且 min=(0,0)，直出与拉伸等价）；绘制序 = 根子树 m_Children DFS 先序（=UGUI 绘制序，后者在上）；采样用双线性（游戏 GPU 同款滤波）。对齐判据：表情贴图 vs 人物层栅格化结果在 face 槽位区域逐像素比对（吻合 ≈7 色差），根底图与覆盖层是不同渲染变体、不可作对齐基准；
+- 产物：`<id>.image.json` 元数据（type/name/file/width/height + faceSlot/faces）+ `<id>.image.png` 立绘图（含背景合成，alpha 裁切）+ `faces/<n>.png`。输出名带 `.image` 段：Windows 文件系统大小写不敏感，`<id>.png` 会与 spine 贴图 `<纹理名>.png` 互踩（2b_2 实证）。
+
 ## 4. 产物与用途
 
 ```text
@@ -138,6 +148,18 @@ ani（spine）皮肤的产物布局：
 └── <atlas 页名>.png       # 贴图（top-down 行序）
 ```
 
+纯静态立绘的产物布局：
+
+```text
+<out_dir>/
+├── <id>.image.json        # 元数据：type/name/file/width/height + faceSlot（表情槽位矩形）
+│                          #   与 faces（表情差分清单，含各自对位矩形）
+├── <id>.image.png         # 立绘图（散件拼装合成或直出，含档案页背景，alpha 裁切）
+└── faces/<n>.png          # 表情差分图（按槽位对位呈现，点击循环切换）
+```
+
+动态皮肤带静态退化时（目录条目 `static: true + staticParts`），静态产物与动态产物共存同一目录，查看器形态开关追加「静态」段供用户主动切换（默认仍动态，见 5 节）。
+
 这些文件的关系不是简单的格式转换：
 
 1. `model3.json`、`moc3`、纹理、物理和 `motions/` 组成可渲染的标准 Cubism 模型；
@@ -163,6 +185,7 @@ ani（spine）皮肤的产物布局：
 | `character_voice` 词条 × 台词数据 | 状态触发面板词条按钮（profile.json：游戏档案页同款滤网，主界面词数截断、好感度追加段与差分 Ex 按钮；解锁类门控全部放开，仅 `-1` 词条保留隐藏；Ex 动作缺失回落基础动作） |
 | SkeletonDataAsset / .skel / .atlas | ani 皮肤骨架动画（spine 4.3 → 4.1 JSON，pixi-spine all-4.1 加载；initialSkin 语义回落 skins[1]，变体切换重挂） |
 | `change_skin` 配置 + changeskin 转场骨架 | 双形态形态开关的全屏转场覆盖层（骨架事件 `action`/`finish` 驱动换挂与换入；探查阶段，见 3.5 节） |
+| MeshImage 散件立绘 + paintingface 脸图 + `bg` 背景 | 静态立绘形态（`src/image/` 挂载链：Sprite 呈现、contain 拟合、点击脸槽循环表情；形态开关「静态」段，默认仍动态） |
 
 因此，提取脚本的目标不是只生成一套静态模型，而是把渲染资源、动画路由、参数默认值和游戏控制层拆成可检查的文件，再由查看器重新组合成可交互模型。
 

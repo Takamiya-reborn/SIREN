@@ -34,11 +34,13 @@ async function loadChangeOverlay(action) {
   try {
     const spine = await new Promise((resolve, reject) => {
       const loader = new Loader();
-      loader.add("overlay", url + variant.skeleton, {
+      // loader id 用完整 URL：pixi 全局纹理缓存按 id 键控，短名（"overlay"）跨动作碰撞会互相污染
+      const skeletonUrl = url + variant.skeleton;
+      loader.add(skeletonUrl, skeletonUrl, {
         metadata: { spineSkeletonScale: SKELETON_SCALE },
       });
       loader.load((loaderRef, resources) => {
-        const res = resources.overlay;
+        const res = resources[skeletonUrl];
         if (!res?.spineData)
           return reject(
             new Error(res?.error?.message ?? "spine 转场资源解析失败"),

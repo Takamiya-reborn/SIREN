@@ -63,17 +63,18 @@ async function mountSpineInner(ctx, url, variantOverride) {
   // 同一资源跑两遍中间件，第二次 add 同名 atlas 资源时抛 "already exists" 打断加载链
   // 加载期收集全部图集页 baseTexture：揭幕闸门等待期逐帧预上传 GPU（见闸门循环）
   const atlasTextures = [];
-  const loadVariant = async (variant, resName) => {
+  const loadVariant = async (variant) => {
     const skeletonUrl = base + variant.skeleton;
     // 加载耗时埋点：含骨架 JSON 解析+全部图集页下载与解码（切换慢时对照此行定位）
     const t0 = performance.now();
     const model = await new Promise((resolve, reject) => {
       const loader = new Loader();
-      loader.add(resName, skeletonUrl, {
+      // loader id 用完整 URL：pixi 全局纹理缓存按 id 键控，短名（"spine"/分区名）跨皮肤碰撞会互相污染
+      loader.add(skeletonUrl, skeletonUrl, {
         metadata: { spineSkeletonScale: SKELETON_SCALE },
       });
       loader.load((loaderRef, resources) => {
-        const res = resources[resName];
+        const res = resources[skeletonUrl];
         if (!res?.spineData)
           return reject(new Error(res?.error?.message ?? "spine 资源解析失败"));
         // 官方运行时忽略嵌套 clip，pixi-spine 没有——剔除后再构造（原因见 nestedClips.js）；
@@ -144,7 +145,7 @@ async function mountSpineInner(ctx, url, variantOverride) {
     for (const name of meta.parts) {
       const variant = meta.variants.find((v) => v.variant === name);
       if (!variant) continue;
-      const part = await loadVariant(variant, name);
+      const part = await loadVariant(variant);
       if (stale()) {
         model.destroy({ children: true });
         return;
@@ -162,7 +163,7 @@ async function mountSpineInner(ctx, url, variantOverride) {
       meta.variants.find((v) => v.variant === variantOverride) ??
       meta.variants.find((v) => v.variant === meta.default) ??
       meta.variants[0];
-    model = await loadVariant(variant, "spine");
+    model = await loadVariant(variant);
     if (stale()) {
       model.destroy();
       return;

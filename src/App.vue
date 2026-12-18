@@ -25,12 +25,24 @@ const altModel = computed(() => MODELS.find((m) => m.id === activeEntry.value?.a
 const isDual = computed(() =>
   !!(activeEntry.value?.ani && activeEntry.value?.altPaintings?.length),
 )
-const formLabels = computed(() =>
-  activeEntry.value?.l2d ?? true ? ['L2D', 'ANI'] : ['ANI', 'ANI'],
-)
-const activeModel = computed(() =>
-  activeForm.value === 'ani' && altModel.value ? altModel.value : MODELS.find((m) => m.id === activeId.value),
-)
+/** 静态退化形态（可选，用户主动切）：动态皮肤的 models 目录里共存 <id>.image.json 时可用 */
+const staticModel = computed(() => {
+  const m = MODELS.find((m) => m.id === activeId.value)
+  return m?.staticUrl ? { id: m.id, name: m.name, url: m.staticUrl } : null
+})
+const isMulti = computed(() => isDual.value || !!staticModel.value)
+const formSegments = computed(() => {
+  const segments = [{ key: 'l2d', label: (activeEntry.value?.l2d ?? true) ? 'L2D' : 'ANI' }]
+  if (isDual.value) segments.push({ key: 'ani', label: 'ANI' })
+  // 静态段：产物在盘即可切；未烘焙但目录标记 static 也可点（走拉取链补烘）
+  if (staticModel.value || activeEntry.value?.static) segments.push({ key: 'static', label: '静态' })
+  return segments
+})
+const activeModel = computed(() => {
+  if (activeForm.value === 'static' && staticModel.value) return staticModel.value
+  if (activeForm.value === 'ani' && altModel.value) return altModel.value
+  return MODELS.find((m) => m.id === activeId.value)
+})
 
 watch(activeId, () => {
   // 换皮肤一律回到 l2d 形态（游戏默认态；不跨会话记忆形态选择）
@@ -72,11 +84,24 @@ async function setForm(next) {
     pullTarget.value = { id: entry.altPaintings[0], label: `${entry.name}（Ani 形态）`, form: 'ani' }
     return
   }
+  // 静态侧未烘焙：同样走按需拉取链（拉取闭包含静态侧，烘焙随主形态一次产出）
+  if (next === 'static' && !staticModel.value) {
+    pullTarget.value = { id: activeId.value, label: `${entry.name}（静态形态）`, form: 'static' }
+    return
+  }
   switching.value = true
   const id = activeId.value
   try {
-    stageRef.value?.holdReveal()
-    try {
+    // 静态侧无转场动画（双向均黑幕换挂）：换挂发生在不透明黑幕后，挂载总入口
+    // 收场撤幕（stage/mount.js settle），15s 兜底防挂载链异常滞留黑幕
+    if (next === 'static' || activeForm.value === 'static') {
+      stageRef.value?.curtain(true)
+      setTimeout(() => stageRef.value?.curtain(false), 15000)
+      await new Promise((r) => setTimeout(r, 300))
+      activeForm.value = next
+    } else {
+      stageRef.value?.holdReveal()
+      try {
       // 换装转场覆盖层（change_skin.action 指名，如 jianwu 的 jianwu3c）：全屏 cutscene，
       // 骨架事件 action=黑幕换挂时机、finish=换入动画时机；未烘焙退化为模型自身
       // change_out 单发链。方向序取目标形态 painting 的配置——游戏 ChangeSkinMgr.play
@@ -121,8 +146,9 @@ async function setForm(next) {
           await new Promise((r) => setTimeout(r, 300))
         }
       }
-    } finally {
-      stageRef.value?.releaseReveal()
+      } finally {
+        stageRef.value?.releaseReveal()
+      }
     }
     // 过渡播放期间用户可能已切走皮肤：丢弃本次切换（本挂载已被换肤挂载按序号令牌
     // 压过，闸门放行后自行销毁），不把形态写到别的皮肤头上
@@ -132,14 +158,16 @@ async function setForm(next) {
   }
 }
 
-/** 烘焙完成：刷新清单拿新皮肤的 url。侧栏发起的按 painting 选中加载；形态开关发起的（form:'ani'）按当前皮肤仍停留在这条 alt 上接着走 L2D→ANI 编排，停留处已换走则只刷新清单不选中 */
+/** 烘焙完成：刷新清单拿新皮肤的 url。侧栏发起的按 painting 选中加载；形态开关发起的
+ * （form:'ani'/'static'）按当前皮肤停留处接着走形态切换，停留处已换走则只刷新清单不选中 */
 async function onBaked(id) {
   await loadModels()
-  const fromForm = pullTarget.value?.form === 'ani'
+  const form = pullTarget.value?.form
   pullTarget.value = null
   const entry = CATALOG.entries.find((e) => e.painting === activeId.value)
-  if (fromForm && entry?.altPaintings?.includes(id)) await setForm('ani')
-  else if (!fromForm) activeId.value = id
+  if (form === 'ani' && entry?.altPaintings?.includes(id)) await setForm('ani')
+  else if (form === 'static' && id === activeId.value) await setForm('static')
+  else if (!form) activeId.value = id
 }
 
 /**
@@ -156,12 +184,13 @@ const tabs = computed(() =>
       label: e.name,
       state: bakedIds.value.has(e.painting) ? 'baked' : (e.state ?? 'remote'),
       camp: campLabel(e.camp),
-      // 形态标记：ani=有 spine 版本；l2d 缺省真（目录条目缺省来自 live2d 索引）；alt=spine 侧 bundle 名
+      // 形态标记：ani=有 spine 版本，img=纯静态立绘；l2d 缺省真（目录条目缺省来自 live2d 索引）；alt=双形态另一侧 bundle 名
       ani: e.ani ?? false,
       l2d: e.l2d ?? true,
+      img: e.img ?? false,
       alt: e.altPaintings?.[0] ?? null,
     }))
-    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', ani: false, l2d: true, alt: null })),
+    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', ani: false, l2d: true, img: m.type === 'image', alt: null })),
 )
 
 const stageRef = ref(null)
@@ -229,10 +258,10 @@ function playTrigger(item) {
       <h2>还没有任何皮肤</h2>
       <button type="button" @click="skinListOpen = true">打开皮肤列表</button>
     </div>
-    <FormToggle v-if="isDual && activeModel" :form="activeForm" :labels="formLabels" :switching="switching"
+    <FormToggle v-if="isMulti && activeModel" :form="activeForm" :segments="formSegments" :switching="switching"
       @change="setForm" />
-    <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表"
-      :catalog-missing="CATALOG.missing" @pull-request="pullTarget = $event" @generate="catalogDialog = true" />
+    <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表" :catalog-missing="CATALOG.missing"
+      @pull-request="pullTarget = $event" @generate="catalogDialog = true" />
     <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
     <PullDialog :target="pullTarget" :catalog="catalogDialog" @close="closePullDialog" @baked="onBaked"
       @catalog-generated="onCatalogGenerated" />

@@ -1,16 +1,16 @@
 <script setup>
 /**
- * 形态开关：双形态皮肤的形态切换胶囊，对齐游戏内同款控件；仅双形态条目渲染
- * （父层 v-if 控制）。段位文案随形态对类型变化：L2D↔spine 用 L2D/ANI，
- * spine↔spine（两套动态皮肤互切）两段都标 ANI。
+ * 形态开关：多形态皮肤的形态切换胶囊，对齐游戏内同款控件；多形态条目渲染
+ * （父层 v-if 控制）。段位由 segments 下发（key 承载形态语义、label 承载显示文案，
+ * 二者解耦——spine↔spine 双形态两段 label 都是 ANI 而 key 不同）。
  */
 defineProps({
-  /** 当前形态：'l2d' | 'ani'（基底侧恒记 'l2d'，spine↔spine 时指基底 spine 皮肤） */
+  /** 当前形态 key（'l2d' | 'ani' | 'static'，spine↔spine 时基底侧恒记 'l2d'） */
   form: { type: String, required: true },
   /** 切换过渡进行中禁点 */
   switching: { type: Boolean, default: false },
-  /** 两段位文案 [基底侧, alt 侧] */
-  labels: { type: Array, default: () => ['L2D', 'ANI'] },
+  /** 段位清单 [{key, label}]，如 L2D/ANI 双段或追加静态段 */
+  segments: { type: Array, default: () => [{ key: 'l2d', label: 'L2D' }, { key: 'ani', label: 'ANI' }] },
 })
 
 const emit = defineEmits(['change'])
@@ -18,19 +18,15 @@ const emit = defineEmits(['change'])
 
 <template>
   <div class="form-toggle" :class="{ switching }" role="radiogroup" aria-label="皮肤形态">
-    <button class="seg" :class="{ on: form === 'l2d' }" type="button" role="radio" :aria-checked="form === 'l2d'"
-      :title="labels[0]" @click="emit('change', 'l2d')">
-      {{ labels[0] }}
-    </button>
-    <button class="seg" :class="{ on: form === 'ani' }" type="button" role="radio" :aria-checked="form === 'ani'"
-      :title="labels[1]" @click="emit('change', 'ani')">
-      {{ labels[1] }}
+    <button v-for="seg in segments" :key="seg.key" class="seg" :class="{ on: form === seg.key }" type="button"
+      role="radio" :aria-checked="form === seg.key" @click="emit('change', seg.key)">
+      {{ seg.label }}
     </button>
   </div>
 </template>
 
 <style scoped>
-/* 骑在舞台右上角的胶囊：暗底两段式，选中段亮色填充，主题对齐 SkinTab chips；层级低于调试面板（z:6），面板展开时被盖住 */
+/* 骑在舞台右上角的胶囊：暗底多段式，选中段亮色填充，主题对齐 SkinTab chips；层级低于调试面板（z:6），面板展开时被盖住 */
 .form-toggle {
   position: absolute;
   top: 16px;

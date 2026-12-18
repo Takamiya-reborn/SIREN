@@ -85,13 +85,26 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   // 只传 skin_id/painting 时 bundle 与输出目录按固定约定推导；传完整路径则沿用旧用法。
+  // 主包按条目类型分流：img 条目主包 = <名>_painting（立绘 prefab）；动态条目主包 =
+  // <名>（l2d/spine 主包），静态侧由 <名>_painting 存在时的副烘补齐。
   let bundlePath = args.source;
-  if (!existsFile(bundlePath)) bundlePath = join(BUNDLE_DIR, args.source);
+  if (!existsFile(bundlePath)) {
+    const prefabPath = join(BUNDLE_DIR, `${args.source}_painting`);
+    const mainPath = join(BUNDLE_DIR, args.source);
+    bundlePath =
+      existsFile(prefabPath) && catalogEntryField(args.source, "img") === true
+        ? prefabPath
+        : existsFile(mainPath)
+          ? mainPath
+          : prefabPath;
+  }
   if (!existsFile(bundlePath)) {
     console.error(`bundle 不存在: ${bundlePath}`);
     process.exit(1);
   }
-  const modelId = basename(bundlePath).replace(/\.[^.]+$/, ""); // 如 fulici_2
+  const modelId = basename(bundlePath)
+    .replace(/_painting$/, "")
+    .replace(/\.[^.]+$/, ""); // 如 fulici_2 / duwei_2（_painting 后缀剥除）
   // 产物根：显式 out_dir 则皮肤产物平铺进该目录，缺省归 models/<角色>/<skin_id>/。
   // changeskin 转场始终归全局共享目录 models/changeskin/<action>/
   const argOutDir = args.outDir ? resolve(args.outDir) : null;
@@ -108,11 +121,35 @@ async function main() {
     ? bundlePath.slice(ROOT.length + 1).replaceAll("\\", "/")
     : bundlePath;
 
+  // 静态立绘散件包（prefab 形态）：贴图包清单来自 catalog 条目的 parts/staticParts
+  // （缺 catalog 回退同名 _tex），表情差分包 <名>_face 与档案页背景包可缺
+  let paintingParts = null;
+  let faceBundleBytes = null;
+  let bgBundleBytes = null;
+  const partNames = catalogPartNames(modelId);
+  if (partNames.length) {
+    paintingParts = partNames
+      .filter((name) => existsFile(join(BUNDLE_DIR, name)))
+      .map((name) => ({
+        name,
+        bytes: toU8(readFileSync(join(BUNDLE_DIR, name))),
+      }));
+    if (!paintingParts.length) paintingParts = null;
+  }
+  const facePath = join(BUNDLE_DIR, `${modelId}_face`);
+  if (existsFile(facePath)) faceBundleBytes = toU8(readFileSync(facePath));
+  const bgName = catalogEntryField(modelId, "bgBundle");
+  if (bgName && existsFile(join(BUNDLE_DIR, bgName)))
+    bgBundleBytes = toU8(readFileSync(join(BUNDLE_DIR, bgName)));
+
   const resPath = join(BUNDLE_DIR, `${modelId}_res`);
   await extractSkin({
     id: modelId,
     mainBundleBytes: toU8(readFileSync(bundlePath)),
     resBundleBytes: existsFile(resPath) ? toU8(readFileSync(resPath)) : null,
+    paintingParts,
+    faceBundleBytes,
+    bgBundleBytes,
     textureMode: "png",
     lua,
     skinRef: args.painting ?? (isFilePath(args.source) ? modelId : args.source),
@@ -132,11 +169,72 @@ async function main() {
     warn,
     info,
   });
+
+  // 带静态退化的动态皮肤：静态侧随主形态一次产出（<名>_painting prefab 存在且主包
+  // 不是它时副烘一次，产物落同一目录，scanModels 识别为 staticUrl 备用形态）
+  const paintingPrefabPath = join(BUNDLE_DIR, `${modelId}_painting`);
+  if (existsFile(paintingPrefabPath) && !sameFile(bundlePath, paintingPrefabPath)) {
+    info(`静态退化副烘: ${modelId}`);
+    await extractSkin({
+      id: modelId,
+      mainBundleBytes: toU8(readFileSync(paintingPrefabPath)),
+      paintingParts,
+      faceBundleBytes,
+      bgBundleBytes,
+      textureMode: "png",
+      lua,
+      skinRef: modelId,
+      pngEncode: encodePng,
+      sink: (dir, rel, bytes) => {
+        const dest =
+          argOutDir && !dir.startsWith("changeskin/")
+            ? join(argOutDir, rel)
+            : join(MODEL_ROOT, dir, rel);
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, bytes);
+      },
+      onProgress: progress,
+      warn,
+      info,
+    });
+  }
+}
+
+function sameFile(a, b) {
+  return resolve(a) === resolve(b);
 }
 
 // 模型 id -> 角色目录名：fulici_2 -> fulici，shengluyisi_2 -> shengluyisi
 function charName(modelId) {
   return modelId.replace(/_\d+$/, "");
+}
+
+// catalog 条目的立绘散件包清单（img 条目 parts / 动态皮肤 staticParts）；catalog 缺失回退空表
+function catalogPartNames(painting) {
+  try {
+    const catalog = JSON.parse(
+      readFileSync(join(ROOT, "public", "catalog.json"), "utf8"),
+    );
+    const entry = catalog.entries?.find((e) => e.painting === painting);
+    const parts = entry?.parts ?? entry?.staticParts;
+    return Array.isArray(parts) ? parts : [];
+  } catch {
+    return [];
+  }
+}
+
+// catalog 条目任意字段读取（bgBundle 等）；缺条目返回 null
+function catalogEntryField(painting, field) {
+  try {
+    const catalog = JSON.parse(
+      readFileSync(join(ROOT, "public", "catalog.json"), "utf8"),
+    );
+    return (
+      catalog.entries?.find((e) => e.painting === painting)?.[field] ?? null
+    );
+  } catch {
+    return null;
+  }
 }
 
 function existsFile(p) {
