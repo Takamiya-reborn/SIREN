@@ -67,7 +67,13 @@ const INDEX_FILES = [
 // --index 随索引拉回的数据表（sharecfgdata/ 分类，LuaJIT dump 格式，gen_catalog.js 直解用）；
 // 逐表落 .tmp/bundles/sharecfgdata/<表名>，镜像设备目录布局
 const REMOTE_SHARECFG_DIR = "files/AssetBundles/sharecfgdata";
-const SHARECFG_TABLES = ["ship_skin_template", "ship_data_statistics"];
+const SHARECFG_TABLES = [
+  "ship_skin_template",
+  "ship_data_statistics",
+  // 台词全文（profile.json 烘焙数据源；sharecfg 脚本侧同名文件是 __stream__ 偏移存根，
+  // 全量条目只在设备 sharecfgdata 分类）
+  "ship_skin_words",
+];
 // --index 另拉脚本侧主包 scripts64（加密的 luabuilds 容器，含 sharecfg/ 脚本侧表）；
 // 设备端文件名无扩展名，正文 = Scipio.www 加密的 UnityFS（scripts64.js 解包）
 const REMOTE_SCRIPTS64 = "files/AssetBundles/scripts64";
@@ -412,8 +418,13 @@ async function main() {
 
   // 索引刷新前置：显式按名拉取要靠 hashes.csv 解析 spinepainting 目录与远端大小
   syncIndex(serial, pkg, tmp);
-  if (args.index) syncSharecfg(serial, pkg, tmp, args.dest);
-  if (args.index) syncScripts64(serial, pkg, tmp, args.dest);
+  // --index 显式刷新；按名拉取/--all 也确保烘焙数据源在盘（缓存清空后单皮肤拉取若缺
+  // scripts64/sharecfgdata，烘焙会降级跳过 l2d.json/profile.json，取景与词条面板全丢），
+  // 对账一致即跳过，已是最新时零开销；裸 --list 查询保持轻量不补
+  if (args.index || args.skinIds.length || args.all) {
+    syncSharecfg(serial, pkg, tmp, args.dest);
+    syncScripts64(serial, pkg, tmp, args.dest);
+  }
 
   if (args.list !== null) {
     const bundles = listRemoteBundles(serial, pkg, args.list || null);
