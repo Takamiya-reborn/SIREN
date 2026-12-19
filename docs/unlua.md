@@ -205,6 +205,16 @@ C# `LuaConfDataReader`（dump.cs TypeDefIndex 1213）`ReadBufferFromCSharp` 裸�
 - il2cpp 字面量消费定位：字面量表项（VA）← reloc addend 反查 usage 槽 ← adrp+ldr 代码扫描（JS 位运算注意符号数：`(w>>>24)&0x9f===0x90` 而非 `w & 0x9f000000 === 0x90000000`——后者恒 false）
 - `probe_disasm_il2cpp.mjs`（dump.cs 符号表标注的小窗口反汇编）、`probe_scripts64_xref.mjs`、`probe_ys_header.mjs`、`probe_www_decrypt.mjs`、`probe_reconcile_l2d.mjs` 等探针在 `.tmp/probe_unlua/`（探针按纪律留在 .tmp，结论沉淀进正式模块）
 
+### 阶段五（2026-12-18）：view 脚本全量字节码反汇编（档案页语义还原）
+
+脚本侧 view 模块（class 装配 + 函数体，如 `ShipProfileScene`/`AssistantInfo`/`ShipWordHelper`）超出 12-op 数据子集，此前整体跳过。本阶段落地反汇编链路，档案页词条滤网语义全还原（结论见 .agent/profile.md）：
+
+- **探针** `scripts/tests/probe/lua_disasm.mjs`：记录流解析 + child proto 绑定 + 伪代码渲染。child proto = **裸 kgc tag-0 + LIFO 栈绑定**（流序 = 源码序，模块 top proto 恒最后一条；parent 的 tag-0 按 kgc 文件序从「未领取记录栈」弹出，栈顶 = 最近解析记录）。kgc 文件序 = 使用序倒序（`rev[D]` 取用，与 `kgc[-(B+1)]` 负索引同源——常量区内存布局 `[kgc 块][x20→kn 块]`，kgc 经 `mvn` 负向下寻址）。10/10 记录 size 对账通过。
+- **操作码语义**：libtolua.so（设备 APK `unzip -p` 流式提取）内 90 个解释器 handler 逐窗反汇编（`.tmp/rt/armdis.mjs` 自研 ARM64 反汇编器 + `dump_handlers.mjs` 窗口转储）。op 字节序 = handler 地址序 = 语义序。关键定案：比较族（0x18-0x23 ISLT~ISNEP）与 vanilla LuaJIT 同语义（条件成立 → 执行 JMP 槽）；**IST/ISF（0x02/0x03）是分支对**——IST 真值 → 执行 JMP、ISF 真值 → 跳过 JMP（nil/false 同为假值分界）；ISTC/ISFC（0x00/0x01）物化布尔。nil=-1/false=-2/true=-3（KPRI `~B`），int 值 `asr #7` 取出。剩余 op 家族（算术/表访问/CALL/UCLO 等）按 handler 结构 + 字节码上下文互证。
+- **产出**：档案页滤网双路径、按钮显隐闸、Ex 好感档位匹配等语义全部 handler 级实证（详见 .agent/profile.md）；方法名 ↔ 记录映射经 LIFO 绑定 + kgc 邻接配对双重验证。
+
+
+
 ## 进度
 
 - [x] 设备侧目标定位（sharecfgdata 分类、scripts64 形态）
@@ -213,4 +223,5 @@ C# `LuaConfDataReader`（dump.cs TypeDefIndex 1213）`ReadBufferFromCSharp` 裸�
 - [x] **阶段二核心收官（2026-12-17）**：bc = 运行时构造指令流（非静态表常量），12 个操作码经 handler 反汇编实证、kgc 反向索引定案；正式解码器 `scripts/lua/sharecfg.js` 落地，三张表全量对账参考明文通过（2907/2640/4174，零反向缺失）。剩余：gen_catalog 解析逻辑迁移二进制源
 - [x] **阶段三收官（2026-12-17）**：`pull_bundles.js --index` 拉回两张数据表到 `.tmp/bundles/sharecfgdata/`；`gen_catalog.js` 设备直解落地（`buildCatalog` 改收模板列表）；实测设备产物全面优于原快照（derived 10→1，滞后新皮肤全部转正）
 - [x] **阶段四收官（2026-12-17）**：scripts64 外层加密（Scipio.www）全量破译，luabuilds 47,153 资产解出，脚本侧表全量接入烘焙管线（设备直解渲染回规范文本，bake 层零改动）；对账 ship_l2d 4242/4033 全覆盖、烘焙产物逐字段零差异
-- [x] **社区依赖移除（2026-12-17）**：`pull_lua.js` 删除，`sources.js`/`gen_catalog.js`/`update.js`/`clear.js`/`extract.js` 全部去快照回落；`ship_skin_expression_ex` 接入设备直解（luabuilds 453 条目在盘可解）。**项目零 Lua 社区依赖达成**——已知遗留：spine 拖拽配置（SpinePaintingConst.lua 内嵌 `ship_drag_datas` 表随代码体编译，当前 12-op VM 不还原函数体记录）暂无设备直解源，spine 拖拽配置烘焙待自研解码链扩展
+- [x] **社区依赖移除（2026-12-17）**：`pull_lua.js` 删除，`sources.js`/`gen_catalog.js`/`update.js`/`clear.js`/`extract.js` 全部去快照回落；`ship_skin_expression_ex` 接入设备直解（luabuilds 453 条目在盘可解）。**项目零 Lua 社区依赖达成**——spine 拖拽配置（SpinePaintingConst.lua 内嵌 `ship_drag_datas`）随后经 decodeModuleRet 模块返回表路径直出（`sources.js spineDragConst`），遗留清零
+- [x] **阶段五收官（2026-12-18）**：view 脚本全量字节码反汇编落地（`scripts/tests/probe/lua_disasm.mjs` + libtolua handler 逐窗反汇编），child proto LIFO 绑定与 IST/ISF 分支对定案；档案页词条滤网语义全还原（.agent/profile.md）

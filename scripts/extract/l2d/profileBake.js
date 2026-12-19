@@ -24,6 +24,18 @@ import { resolveSkinRef } from "./l2dBake.js";
 //   - diff: 差分标记（游戏 tag_diff，ExistDifferentWord：非默认皮肤且本皮肤写了该词）
 //   - mainEx: 好感度追加主界面词（游戏 AddMainExBtn，插在普通触摸按钮之前）
 export function bakeProfileFromSources(sources, skinRef, log) {
+  return bakeProfileVariant(sources, skinRef, { plain: false });
+}
+
+// 非 L2D 白名单变体（静态立绘形态用）：游戏档案页非 L2D 路径（ShipWordHelper.GetCVList）
+// 是全词条白名单——只滤 unlock_condition[1] < 0 与 touch2 屏蔽（查看器放开），不查
+// l2d_action 空与 sp_trans 分支。动作名仍取 l2d_action 仅供前端显示，静态形态无可播
+// 动作，点击 no-op（游戏静态查看同款行为）
+export function bakePlainProfileFromSources(sources, skinRef, log) {
+  return bakeProfileVariant(sources, skinRef, { plain: true });
+}
+
+function bakeProfileVariant(sources, skinRef, { plain }) {
   if (!sources.characterVoice || !sources.skinWords)
     throw new Error("缺少 character_voice / ship_skin_words 数据源");
   const { skinId, painting, template } = resolveSkinRef(
@@ -93,10 +105,11 @@ export function bakeProfileFromSources(sources, skinRef, log) {
     }
 
     if (voice.unlock_condition[0] === -1) continue;
-    if (!voice.l2d_action || voice.l2d_action === "") continue;
-    // 混合形态皮肤（spine_use_live2d = 1）的 L2D 形态没有战斗状态族动作，游戏按
-    // sp_trans_l2d 标记在档案页隐藏这批词条
-    if (voice.sp_trans_l2d === 1 && spineUseL2d) continue;
+    // L2D 滤网独有：空 l2d_action 在档案页不出按钮；sp_trans_l2d = 0 的词条只在纯
+    // L2D 皮肤（spine_use_live2d = 0）收录（混合形态的 L2D 形态无战斗状态族动作，
+    // 游戏按 param = spine_use_live2d == 0 门控）。白名单变体两道全免
+    if (!plain && (!voice.l2d_action || voice.l2d_action === "")) continue;
+    if (!plain && voice.sp_trans_l2d === 0 && spineUseL2d) continue;
 
     const mainSlot =
       voice.key.startsWith("main") && /^main(\d+)$/.exec(voice.key)

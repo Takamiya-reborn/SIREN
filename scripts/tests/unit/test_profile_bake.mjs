@@ -268,10 +268,13 @@ section("混合形态 sp 滤网");
     info() {},
     warn() {},
   });
+  // 游戏语义（GetCVListForProfile param = spine_use_live2d == 0）：混合形态藏
+  // sp_trans_l2d = 0 的词条（主界面/触摸族），sp_trans_l2d = 1（失望/旗舰开战）恒收录；
+  // 获取（sp=1）仍被空 l2d_action 滤掉
   eq(
     "spine_use_live2d 皮肤隐藏战斗状态族",
     labels(p.entries),
-    "主界面1 | 主界面2Ex | 普通触摸 | 特殊触摸 | 摸头",
+    "主界面2Ex | 失望 | 旗舰开战",
   );
 }
 
@@ -291,7 +294,8 @@ section("台词数据回退默认皮肤");
     info() {},
     warn() {},
   });
-  eq("回退默认皮肤词数", labels(p.entries).includes("主界面3"), true);
+  // 回退计数的探针：混合形态藏 main 词条本体，但主界面 Ex 槽位号 = 回退词数（3 段）+ 1
+  eq("回退默认皮肤词数", labels(p.entries).includes("主界面4Ex"), true);
 }
 
 section("差分标记对默认皮肤恒关");

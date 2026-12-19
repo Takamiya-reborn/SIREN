@@ -154,6 +154,13 @@ export function createStageLifecycle(deps) {
       console.error("[stage] spine 交互清理失败", e);
     }
     ctx.spineInteract = null;
+    // 静态立绘的指针监听随舞台卸载收掉（face 点击循环的 DOM 侧清理）
+    try {
+      ctx._imageCleanup?.();
+    } catch (e) {
+      console.error("[stage] 立绘监听清理失败", e);
+    }
+    ctx._imageCleanup = null;
     // children:true 收掉 spine 分层壳的全部分区（pixi v6 裸 destroy 只摘离不销毁 children）。
     // 先摘离再销毁：destroy 中途抛错不许把半销毁对象留在渲染树里
     if (ctx.model && ctx.app) ctx.app.stage.removeChild(ctx.model);
