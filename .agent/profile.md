@@ -22,7 +22,7 @@
 - `bakeProfileVariant(sources, skinRef, {plain})`（extract/l2d/profileBake.js）：`bakeProfileFromSources` = L2D 滤网（①②③⑤，touch2/get 按用户定案放开）→ `<id>.profile.json`；`bakePlainProfileFromSources` = 白名单（仅①②）→ `<id>.profile.plain.json`（静态形态用，点击 no-op）。extract.js 的 L2D 链烘前者，api.js 静态立绘两分支（拼装/直出）烘后者。
 - spine 链 `bakeSpineProfile`（spine/expression.js）→ spine 皮肤自己的 `<id>.profile.json`（动作名落词条类别 kind，运行时按骨架 hasKind 剔死按钮）。
 - 前端：l2dMount 读 profile.json、imageMount 读 profile.plain.json、spineMount 读 profile.json（经 `metaSibling` —— 注意其正则须同时剥 `model3.json`/`spine.json` 入口，spine 链曾因只剥 model3 静默回退内置占位清单）。`Stage.play` 对纯静态立绘 no-op。
-- 双形态皮肤的静态段随发起侧选边（App.vue `staticSide`）：从 L2D 切入 = 基底侧 `<id>.image.json`，从 ANI 切入 = alt 侧 `<altId>.image.json`（游戏对每套动态形态各有一份静态退化）。
+- 双形态皮肤的静态侧随形态状态选边（App.vue `formSide` + `dynamicOn`，见 changeskin.md）：动态立绘关时展示当前形态侧的静态退化——基底侧 `<id>.image.json` / alt 侧 `<altId>.image.json`（游戏对每套动态形态各有一份静态退化）。静态形态词条点击 = 表情换脸（`meta.expressions`，见 static-image.md）。
 - Ex 差分角标近似：本仓查 `words[key_ex]`（应为 words_extra[key]）恒 false；main 差分未按槽位——已知待修。
 
 ## 已知近似 / 待实测

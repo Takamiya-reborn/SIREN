@@ -37,6 +37,7 @@ import process from "node:process";
 import { extractSkin } from "./extract/api.js";
 import { encodePng } from "./extract/core/png.js";
 import { loadLuaSources } from "./lua/sources.js";
+import { readTemplateByPainting } from "./lua/lua.js";
 import { toU8 } from "./extract/core/bytes.js";
 import { readDependenciesManifest } from "./pull_bundles.js";
 
@@ -153,9 +154,18 @@ async function main() {
   }
   const facePath = join(BUNDLE_DIR, `${modelId}_face`);
   if (existsFile(facePath)) faceBundleBytes = toU8(readFileSync(facePath));
-  const bgName = catalogEntryField(modelId, "bgBundle");
+  let bgName = catalogEntryField(modelId, "bgBundle");
+  if (!bgName && lua?.shipSkinTemplate) {
+    // alt 侧静态退化无 catalog 条目：bg 名回退模板 bg 字段（star_level_bg_<bg> 同构造）
+    try {
+      const bg = readTemplateByPainting(lua.shipSkinTemplate, modelId).bg;
+      if (bg) bgName = `star_level_bg_${bg}`;
+    } catch {}
+  }
   if (bgName && existsFile(join(BUNDLE_DIR, bgName)))
     bgBundleBytes = toU8(readFileSync(join(BUNDLE_DIR, bgName)));
+  else if (bgName)
+    warn(`背景包 ${bgName} 不在本地缓存，静态立绘背景层缺省（重拉该皮肤后重烘）`);
 
   const resPath = join(BUNDLE_DIR, `${modelId}_res`);
   await extractSkin({

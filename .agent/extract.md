@@ -41,12 +41,20 @@
 
 ## 纯静态立绘（painting 类别）
 
+- 表情映射与场景框随烘（imageBake.js）：`meta.expressions` = ship_skin_expression.kinds
+  （词条类别 → 脸名，静态形态词条点击换脸的数据源，复用 spine 链 bakeSpineExpression）；
+  `meta.frames` = prefab frameContain 的 14 个场景框（画布 top-down 像素框，PaintingScaler
+  帧机制裁切窗，运行时主路径不消费、留作场景复刻）。产物 `<id>.image.bg.png` = 档案页
+  背景**独立落盘**（`meta.bgFile`，运行时恒 cover 垫底、不吃注入）——不再合成进画布
+  （游戏内该背景是 staticBg 独立全屏层，画布外露出的正是它）。机制与运行时语义见
+  static-image.md。
+
 - 资源结构：`files/AssetBundles/painting/`（`<名>` 裸名 = 摆放 prefab，`<名>_tex`/`<名>_rw_tex` 等 = 散件贴图包），独立索引 `files/hashes-painting.csv`（`hashes.csv` 不含该前缀），`syncIndex()` 特判 AssetBundles 根。皮肤静态分类序 live2d → spinepainting → painting 去重（动态皮肤的静态退化不单独立目）。`char/` 前缀 9.8 后是 spine 已非静态图。
 - **9.8 散件拼装规格**（重点）：立绘按「散件装箱 + mesh 归位」存储——人物/背景切成多边形碎块散装（省显存 + 供呼吸形变），Mesh 顶点流 = 归位坐标（单流交错 pos(3×f32)+uv(2×f32) stride 20B，channel0=位置/channel4=UV，u16 索引，顶点 y-up 须翻转成 top-down 行序，UV v=0 为贴图底行）；MeshImage prefab 的 RectTransform 链给各层矩形与 face 槽位。层词汇：`_tex` 主图、`_rw` 人物（带 mesh）、`_bj<N>` 背景、`_front/_middle/_shadow`；`touming_tex` = 4×4 占位透明图。散件闭包解析 = 设备依赖表 `files/AssetBundles/dependencies`（CompatibilityAssetBundleManifest，m_Keys/m_Values；syncIndex 特判 AssetBundles 根）。CAB 名可从 bundle 头 1024 字节正则 `CAB-[0-9a-f]{32}` 提取用于依赖对位。
 - **渲染纪律**（duwei_2/2b_2/suweiaitongmeng_3 三代实证）：合成几何必须走 UGUI 父链真解——根 MeshImage 挂外部场景，其 anchoredPosition/localScale 是档案页摆位（如 -403/0.72），**不属于画面内容，烘焙不取**；层矩形沿 m_Father 链逐级展开（矩形尺寸 = 锚框尺寸 + sizeDelta ×自身 scale，pivot 落在锚点参考点 + anchoredPosition，分离锚点参考点取锚框中点），画布 = 根矩形（pivot 框架）∪ 各层内容包围盒。mesh 顶点相对节点矩形 min 角**直出**（×节点自身 scale 平移到矩形原点，**不做 AABB→矩形拉伸**——suweiaitongmeng_3 背景 mesh AABB 2047×832 vs 矩形 3016×1834，拉伸即错位；旧代皮肤 AABB≈矩形且 min=(0,0)，直出与拉伸等价，故旧烘焙未暴露）；绘制序 = 根子树 m_Children DFS 先序（=UGUI 绘制序，后者在上，suweiaitongmeng_3 layers 子序 [rw,bj] 即 bj 压 rw）。采样双线性（最近邻把贴图抗锯齿软边采成毛边）。对齐判据：表情贴图 vs rw 层栅格化结果在 face 槽位区域逐像素比（吻合≈7 色差；错位假设 17.9 直接排除）；根底图与覆盖层是不同渲染变体，**不可作对齐基准**。
 - **产物与命名**：`<id>.image.json`（type/name/file/width/height + faceSlot/faces）+ `<id>.image.png`（含 `bg/star_level_bg_<模板bg>` 背景 cover 铺底与 alpha 裁切）+ `faces/<n>.png`。输出名带 `.image` 段：Windows 大小写不敏感，`<id>.png` 会与 spine 贴图 `<纹理名>.png` 互踩（2b_2 实证）；立绘 prefab 本地缓存名 `<名>_painting`（与动态主包 `<名>` 隔离）。extract.js 主包按条目类型分流（img→_painting、动态→<名>；无条件优先 _painting 会把 L2D 皮肤的静态 prefab 当主包——suweiaitongmeng_3 实证），动态皮肤静态侧随主形态副烘一次产出。
-- **双形态两套静态退化**（suweiaitongmeng_3/4 实证，2026-12-18）：游戏对每套动态形态各烘一份退化立绘——alt 侧（如 `_4`）的 `painting/<名>` prefab + 散件 + `paintingface/<名>` 都在设备索引。alt 侧没有 catalog 条目（挂在基底条目 altPaintings 下）：pull_bundles `addStaticJobs` 对 alt 侧按设备索引数据驱动拉取（painting/<名> 在册即拉，散件/表情按依赖闭包）；extract.js 副烘的散件清单在 catalog 缺条目时回退依赖表闭包（`readDependenciesManifest`，painting/<id> 的 painting/ 依赖）。前端静态段随发起侧选边（App.vue `staticSide`）。
-- **表情差分**：`paintingface/<名>`（走 hashes.csv）→ 本地 `<名>_face`；每皮肤 1..N 张小脸图按 prefab `face` 节点对位（节点挂画面根 MeshImage 下，矩形随父链真解到根本地系再映射画布 top-down 上缘 = 根矩形上缘 - 矩形上缘，父子级是否贴图层不作要求）；2241 皮肤覆盖。挂载端点击脸槽循环切换（src/image/）。
+- **双形态两套静态退化**（suweiaitongmeng_3/4 实证，2026-12-18）：游戏对每套动态形态各烘一份退化立绘——alt 侧（如 `_4`）的 `painting/<名>` prefab + 散件 + `paintingface/<名>` 都在设备索引。alt 侧没有 catalog 条目（挂在基底条目 altPaintings 下）：pull_bundles `addStaticJobs` 对 alt 侧按设备索引数据驱动拉取（painting/<名> 在册即拉，散件/表情按依赖闭包）；extract.js 副烘的散件清单在 catalog 缺条目时回退依赖表闭包（`readDependenciesManifest`，painting/<id> 的 painting/ 依赖）。前端静态侧由形态状态选边（App.vue `formSide`，见 changeskin.md 动态立绘开关节）。
+- **表情差分**：`paintingface/<名>`（走 hashes.csv）→ 本地 `<名>_face`；每皮肤 1..N 张小脸图按 prefab `face` 节点对位（节点挂画面根 MeshImage 下，矩形随父链真解到根本地系再映射画布 top-down 上缘 = 根矩形上缘 - 矩形上缘，父子级是否贴图层不作要求）；2241 皮肤覆盖。挂载端点击脸槽循环切换（默认脸起步，默认→1..N→默认）；词条点击换脸走 `meta.expressions`（见上节），机制见 static-image.md。
 - 类型判定：`isImagePrefab`（MeshImage 脚本在位、无 Cubism/SkeletonGraphic）散件拼装 / `isImageBundle`（Texture2D+Sprite 直出）旧式单层。皮肤静态图分类只收录模板在册的 painting（索引混有大量非皮肤资源）。
 
 ## 皮肤目录（gen_catalog.js / update.js）

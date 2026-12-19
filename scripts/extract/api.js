@@ -74,6 +74,9 @@ function displayNameFromTemplate(templateText, modelId) {
   }
 }
 
+// 立绘偏移（模板 live2d_offset 前两位）的烘焙链已移除：查看器静态立绘刻意居中显示
+// （用户要求，与游戏内偏移定位不同），缩放档仍取根摆位 scale 对齐游戏画幅
+
 /**
  * 提取一个皮肤（L2D / ani spine / 纯静态立绘 / changeskin 转场四类自动分流）。
  * @param {object} opts
@@ -274,6 +277,12 @@ export async function extractSkin(opts) {
         onProgress,
         info,
         warn,
+        // ship_skin_expression 表情映射（词条类别 → 脸名）：静态形态词条点击换脸的数据源
+        expression:
+          bakeSpineExpression({
+            baseText: lua?.spineExpression ?? null,
+            painting: id,
+          })?.kinds ?? null,
       },
     );
     info(`静态立绘烘焙完成: ${meta.name} -> ${dir}`);

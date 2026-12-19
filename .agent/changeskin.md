@@ -82,3 +82,20 @@ change_out/change_in 模型动作链并存但语义不同。
   其中 changeblack 系即 suweiaitongmeng 的转场）——未拉 bundle 未实现，当前走退化链。
 - 专门测试与挖掘：完整行为学（其他皮肤、边界组合、实机对照）未验证；本文件所有时序/标定
   仅在 jianwu3c 单点上跑通。
+
+## 动态立绘开关（游戏语义与查看器移植，2026-12-19 实证）
+
+- **游戏端**：每舰 character setting 挂 `SHIP_FLAG_L2D`（动态立绘总开关）。反汇编实证
+  （PlayerVitaeLive2dBtn.OnSwitch 记录 11）：切开关写 `SHIP_FLAG_L2D`，且当前皮肤有
+  `change_skin` 配对数据时**连带写 `SHIP_FLAG_SP` 同值**——双形态两路动态由同一开关一体
+  控制。MainPaintingView 取景裁决（记录 41）按序：CG → L2D 开+live2d 资源在
+  （Live2dIsDownload + checkABExist）→ SP 开+spinepainting 资源在 → 静态立绘
+  （StaticGetPaintingName，取当前皮肤自己那份 painting）。
+- **形态切换只换皮肤 id**：`CHANGE_SKIN_TOGGLE` 把秘书舰皮肤 id 换到
+  `change_skin.next`（ShipSkin.GetChangeSkinNextId），显示层按开关重新裁决——开关关着
+  切形态 = 展示另一侧皮肤的静态退化立绘（游戏对每套动态形态各烘一份静态退化）。
+- **查看器移植**（src/App.vue + src/components/FormToggle.vue）：形态状态拆双正交量
+  `dynamicOn` + `formSide`；FormToggle = 形态段位（双形态才渲染）+「动态立绘」滑块。
+  动态开 = 原换装转场链（changeskin 覆盖层 / change_out）；动态关 = 两侧静态退化黑幕
+  互切；开关本身非换装，双向黑幕换挂不走转场动画链。动态关时切 alt 侧而其静态未副烘，
+  走按需拉取链补烘。静态立绘链见 static-image.md。

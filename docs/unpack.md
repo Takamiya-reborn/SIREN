@@ -112,7 +112,9 @@ ani 皮肤产物与 L2D 皮肤同目录约定（见第 4 节）。
 - 档案页背景：`ship_skin_template.bg`（数值 id）映射到 `bg/star_level_bg_<id>`（映射本体在 C# 侧，双锚点实证）；立绘在档案页垫于该背景之上；
 - 表情差分：`paintingface/<名>` bundle（paintingface 前缀走 `hashes.csv`），每皮肤 1..N 张小脸图（274×249 量级）；对位数据在立绘 prefab 的 `face` 节点（挂画面根 MeshImage 下的 RectTransform），矩形随父链真解到根本地系后映射画布（top-down 上缘 = 根矩形上缘 - 矩形上缘）；
 - 主包类型判定（extract/image/bake.js）：`isImagePrefab`（MeshImage 脚本在位、无 Cubism/SkeletonGraphic）走散件拼装；`isImageBundle`（Texture2D+Sprite 直出、无骨架脚本）为旧式单层。合成几何按 UGUI 父链真解（duwei_2/2b_2/suweiaitongmeng_3 三代实证）：根 MeshImage 挂外部场景，其 anchoredPosition/localScale 是档案页摆位（如 -403/0.72），不属于画面内容、烘焙不取；层矩形沿 m_Father 链逐级展开（尺寸 = 锚框尺寸 + sizeDelta ×自身 scale，pivot 落在锚点参考点 + anchoredPosition，分离锚点参考点取锚框中点），画布 = 根矩形（pivot 框架）∪ 各层内容包围盒；mesh 顶点相对节点矩形 min 角直出（×节点自身 scale 平移到矩形原点，**不做 AABB→矩形拉伸**——mesh 与矩形尺寸可大不相同，如 suweiaitongmeng_3 背景 mesh 2047×832 vs 矩形 3016×1834；旧代皮肤 AABB≈矩形且 min=(0,0)，直出与拉伸等价）；绘制序 = 根子树 m_Children DFS 先序（=UGUI 绘制序，后者在上）；采样用双线性（游戏 GPU 同款滤波）。对齐判据：表情贴图 vs 人物层栅格化结果在 face 槽位区域逐像素比对（吻合 ≈7 色差），根底图与覆盖层是不同渲染变体、不可作对齐基准；
-- 产物：`<id>.image.json` 元数据（type/name/file/width/height + faceSlot/faces）+ `<id>.image.png` 立绘图（含背景合成，alpha 裁切）+ `faces/<n>.png`。输出名带 `.image` 段：Windows 文件系统大小写不敏感，`<id>.png` 会与 spine 贴图 `<纹理名>.png` 互踩（2b_2 实证）。
+- 场景框（PaintingScaler 帧机制）：立绘 prefab 另有独立根 `frameContain`（恒等 Transform）挂 14 个场景框矩形（chuanwu/zhuangbei/mainnormal/mainfullscreen/kanban/jiesuan/huode/build/biandui/duihua/info/pifu/wedding/lihuisha），框 = 内容局部系裁切窗；C# PaintingScaler（ILayoutSelfController）按 `FrameName`（详情页非装备页 = chuanwu、装备页 = zhuangbei，ShipMainScene 反汇编实证）取框宽高比适配容器 AspectRatioFitter（m_tween 插值）、立绘随框映射。随烘进 `meta.frames`（画布 top-down 像素框），查看器主路径不消费、留作场景构图复刻；
+- 表情映射：`ship_skin_expression` 表（词条类别 → 脸名，空 = 默认脸）随烘进 `meta.expressions`（复用 spine 链 `bakeSpineExpression` 的 kinds），静态形态词条点击换脸的数据源；游戏端表情由台词/词条驱动（ShipExpressionHelper + 档案页 UpdatePaintingFace）；
+- 产物：`<id>.image.json` 元数据（type/name/file/width/height + faceSlot/faces + frames/expressions + frame 根摆位）+ `<id>.image.png` 立绘图（alpha 裁切，**不含背景**）+ `<id>.image.bg.png` 档案页背景独立层（`meta.bgFile`；游戏内是 staticBg 独立全屏层，合成进画布会把背景裁在画布框内，与游戏构图不符）+ `faces/<n>.png`。输出名带 `.image` 段：Windows 文件系统大小写不敏感，`<id>.png` 会与 spine 贴图 `<纹理名>.png` 互踩（2b_2 实证）。
 
 ## 4. 产物与用途
 
@@ -153,12 +155,15 @@ ani（spine）皮肤的产物布局：
 ```text
 <out_dir>/
 ├── <id>.image.json        # 元数据：type/name/file/width/height + faceSlot（表情槽位矩形）
-│                          #   与 faces（表情差分清单，含各自对位矩形）
-├── <id>.image.png         # 立绘图（散件拼装合成或直出，含档案页背景，alpha 裁切）
-└── faces/<n>.png          # 表情差分图（按槽位对位呈现，点击循环切换）
+│                          #   与 faces（表情差分清单，含各自对位矩形）+ frames（场景框表）
+│                          #   + expressions（词条类别 → 脸名映射）+ frame（根摆位：anchoredPosition/
+│                          #   localScale/pivot 与根矩形在画布内的像素框）
+├── <id>.image.png         # 立绘图（散件拼装合成或直出，不含背景，alpha 裁切）
+├── <id>.image.bg.png      # 档案页背景独立层（star_level_bg_<模板bg>，运行时恒 cover 垫底）
+└── faces/<n>.png          # 表情差分图（按槽位对位呈现；默认脸起步，脸槽点击循环，词条点击换脸）
 ```
 
-动态皮肤带静态退化时（目录条目 `static: true + staticParts`），静态产物与动态产物共存同一目录，查看器形态开关追加「静态」段供用户主动切换（默认仍动态，见 5 节）。
+动态皮肤带静态退化时（目录条目 `static: true + staticParts`），静态产物与动态产物共存同一目录，查看器以「动态立绘开关 + 形态段位」呈现（关 = 当前形态侧的静态退化，见 5 节）。
 
 这些文件的关系不是简单的格式转换：
 
@@ -185,7 +190,7 @@ ani（spine）皮肤的产物布局：
 | `character_voice` 词条 × 台词数据 | 状态触发面板词条按钮（profile.json：游戏档案页同款滤网，主界面词数截断、好感度追加段与差分 Ex 按钮；解锁类门控全部放开，仅 `-1` 词条保留隐藏；Ex 动作缺失回落基础动作） |
 | SkeletonDataAsset / .skel / .atlas | ani 皮肤骨架动画（spine 4.3 → 4.1 JSON，pixi-spine all-4.1 加载；initialSkin 语义回落 skins[1]，变体切换重挂） |
 | `change_skin` 配置 + changeskin 转场骨架 | 双形态形态开关的全屏转场覆盖层（骨架事件 `action`/`finish` 驱动换挂与换入；探查阶段，见 3.5 节） |
-| MeshImage 散件立绘 + paintingface 脸图 + `bg` 背景 | 静态立绘形态（`src/image/` 挂载链：Sprite 呈现、contain 拟合、点击脸槽循环表情；形态开关「静态」段，默认仍动态） |
+| MeshImage 散件立绘 + paintingface 脸图 + `bg` 背景 | 静态立绘形态（`src/image/` 挂载链：Sprite 呈现、根摆位缩放 + 居中取景、背景恒 cover 垫底不吃注入；表情 = 脸槽点击循环 + 状态面板词条按 `ship_skin_expression` 表换脸；动态立绘关时展示，默认仍动态） |
 
 因此，提取脚本的目标不是只生成一套静态模型，而是把渲染资源、动画路由、参数默认值和游戏控制层拆成可检查的文件，再由查看器重新组合成可交互模型。
 

@@ -71,7 +71,7 @@ src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目�
 
 ## 前端界面
 
-- App.vue 总入口（多形态形态开关：L2D/ANI/静态段由 entry.static + MODELS.staticUrl 装配，静态切换走黑幕换挂）；components/stage/（Stage.vue 多类型通用舞台壳 + stageContext.js ctx 工厂 + stageLifecycle.js pixi 装配/销毁 + usePersistedFlag.js 持久化开关）；components/FormToggle.vue 多段形态胶囊（segments key/label 解耦）；components/hud/（HudPanel.vue 面板壳 + Toolbar.vue 工具排 + GroupSection.vue 折叠组壳 + groups/ 六面板组 + panelGroups.js 分组开合持久化 + panel.css 共享样式）；components/sidebar/（SkinTab.vue 皮肤页 + useSkinFilters.js 筛选状态 + StateTab.vue 状态页 + ScrollBar.vue）；components/PullDialog.vue 拉取浮层。
+- App.vue 总入口（形态状态 = dynamicOn + formSide 双正交量，setDynamic/setSide/curtainSwap 编排：动态关走黑幕换挂，语义见 changeskin.md 动态立绘开关节）；components/stage/（Stage.vue 多类型通用舞台壳 + stageContext.js ctx 工厂 + stageLifecycle.js pixi 装配/销毁 + usePersistedFlag.js 持久化开关）；components/FormToggle.vue 形态段位 + 动态立绘滑块组合控件；components/hud/（HudPanel.vue 面板壳 + Toolbar.vue 工具排 + GroupSection.vue 折叠组壳 + groups/ 六面板组 + panelGroups.js 分组开合持久化 + panel.css 共享样式）；components/sidebar/（SkinTab.vue 皮肤页 + useSkinFilters.js 筛选状态 + StateTab.vue 状态页 + ScrollBar.vue）；components/PullDialog.vue 拉取浮层。
 
 ## 提取与工具链（scripts/）
 

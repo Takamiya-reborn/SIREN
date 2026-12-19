@@ -285,45 +285,6 @@ export function meshInCanvas(mesh, rect, kx, ky) {
   };
 }
 
-// 背景图 cover 拟合（居中裁切，双线性采样）：档案页背景铺满画布、立绘垫在其上
-function coverFit(tex, w, h) {
-  const out = new Uint8Array(w * h * 4);
-  const scale = Math.max(w / tex.w, h / tex.h);
-  const sx0 = (tex.w - w / scale) / 2;
-  const sy0 = (tex.h - h / scale) / 2;
-  const sample = (x, y, k) => {
-    const cx = Math.min(tex.w - 1, Math.max(0, x));
-    const cy = Math.min(tex.h - 1, Math.max(0, y));
-    return tex.rgba[(cy * tex.w + cx) * 4 + k];
-  };
-  for (let py = 0; py < h; py++) {
-    const fy = Math.min(
-      tex.h - 0.01,
-      Math.max(0, sy0 + (py + 0.5) / scale - 0.5),
-    );
-    const y0 = Math.floor(fy);
-    const wy = fy - y0;
-    for (let px = 0; px < w; px++) {
-      const fx = Math.min(
-        tex.w - 0.01,
-        Math.max(0, sx0 + (px + 0.5) / scale - 0.5),
-      );
-      const x0 = Math.floor(fx);
-      const wx = fx - x0;
-      const di = (py * w + px) * 4;
-      for (let k = 0; k < 4; k++) {
-        const v =
-          sample(x0, y0, k) * (1 - wx) * (1 - wy) +
-          sample(x0 + 1, y0, k) * wx * (1 - wy) +
-          sample(x0, y0 + 1, k) * (1 - wx) * wy +
-          sample(x0 + 1, y0 + 1, k) * wx * wy;
-        out[di + k] = Math.round(v);
-      }
-    }
-  }
-  return { w, h, rgba: out };
-}
-
 // 贴图双线性拉伸到目标尺寸（层矩形与贴图分辨率不一致时的直出层路径；游戏端同为双线性）
 function stretch(tex, w, h) {
   const out = new Uint8Array(w * h * 4);
@@ -408,7 +369,14 @@ export async function bakeImageFromPrefab(
   faceBundle,
   bgBundle,
   displayName,
-  { sink, pngEncode, onProgress = () => {}, info = () => {}, warn = () => {} },
+  {
+    sink,
+    pngEncode,
+    onProgress = () => {},
+    info = () => {},
+    warn = () => {},
+    expression = null,
+  },
 ) {
   // 各贴图包解码：贴图 + mesh（emitImage 的解码口径复用：经 bundle.manager 直解）
   const decoded = [];
@@ -504,15 +472,16 @@ export async function bakeImageFromPrefab(
     })),
   );
 
-  // 档案页背景（模板 bg 字段 -> bg/star_level_bg_<id>，双锚点实证）：cover 铺满画布垫底
+  // 档案页背景（模板 bg 字段 -> bg/star_level_bg_<id>）：不合成进画布，独立落盘
+  // （<id>.image.bg.png）。游戏档案页该背景是 staticBg 独立全屏层，铺满屏幕而非画布，
+  // 画布外露出的正是它；合成进画布会把背景裁在画布框内，与游戏构图不符
+  let bgFile = null;
   if (bgBundle) {
     const bgInfo = bgBundle.byClass("Texture2D")[0];
     if (bgInfo) {
       const bg = await decodeRgba(bgInfo, bgBundle);
-      composite = compositeLayers(W, H, [
-        { x: 0, y: 0, image: coverFit(bg, W, H) },
-        { x: 0, y: 0, image: composite },
-      ]);
+      bgFile = `${id}.image.bg.png`;
+      sink(bgFile, pngEncode(bg.rgba, bg.w, bg.h));
     } else {
       warn("背景包内无 Texture2D，背景跳过");
     }
@@ -530,12 +499,69 @@ export async function bakeImageFromPrefab(
     };
   }
 
+  // 根矩形 -> 画布像素（top-down）：游戏档案页摆位的锚框（运行时按根摆位映射视口用）
+  const rootRectCanvas = {
+    x: Math.round(parsed.rootRect.x0 - minX),
+    y: Math.round(maxY - parsed.rootRect.y1),
+    w: Math.round(parsed.rootRect.x1 - parsed.rootRect.x0),
+    h: Math.round(parsed.rootRect.y1 - parsed.rootRect.y0),
+  };
+
+  // 场景目标框（frameContain 子节点，内容局部系）：各场景显示时框选的裁切窗口。
+  // C# PaintingScaler 按框宽高比适配容器、立绘随框映射进视口（libil2cpp UpdatePaintings
+  // 反汇编实证）；运行时按框裁切取景对齐游戏侧构图。框判据 = 内容子树外、父为恒等
+  // 普通 Transform（frameContain）的矩形
+  const frames = [];
+  {
+    const subtree = new Set();
+    const walkSub = (pid) => {
+      if (subtree.has(pid)) return;
+      subtree.add(pid);
+      for (const c of parsed.rectByPid.get(pid)?.m_Children ?? []) {
+        const cPid = String(c.m_PathID);
+        if (parsed.rectByPid.has(cPid)) walkSub(cPid);
+      }
+    };
+    walkSub(parsed.rootPid);
+    for (const info of prefab.byClass("RectTransform")) {
+      const pid = String(info.pathID);
+      if (subtree.has(pid)) continue;
+      const t = prefab.readTypetree(info);
+      const father = String(t.m_Father?.m_PathID ?? "0");
+      if (father === "0" || parsed.rectByPid.has(father)) continue;
+      const name = (parsed.nameByGo.get(String(t.m_GameObject?.m_PathID)) || "").toLowerCase();
+      if (!name) continue;
+      const w = t.m_SizeDelta?.x ?? 0;
+      const h = t.m_SizeDelta?.y ?? 0;
+      if (Math.abs((t.m_LocalScale?.x ?? 1) - 1) > 0.01)
+        warn(`场景框 ${name} 带缩放，暂按无缩放处理`);
+      // 框矩形在根局部 y-up（原点=根 pivot）-> 画布 top-down
+      const px = t.m_Pivot?.x ?? 0.5;
+      const py = t.m_Pivot?.y ?? 0.5;
+      const cx = t.m_AnchoredPosition?.x ?? 0;
+      const cy = t.m_AnchoredPosition?.y ?? 0;
+      frames.push({
+        name,
+        x: Math.round(cx - px * w - minX),
+        y: Math.round(maxY - (cy + (1 - py) * h)),
+        w: Math.round(w),
+        h: Math.round(h),
+      });
+    }
+  }
+
   // alpha 裁切（去掉画布边缘的层矩形留白）+ face 坐标平移
   const cropped = cropAlpha(composite);
   if (!cropped) throw new Error("合成结果全透明");
   if (faceCanvas) {
     faceCanvas.x -= cropped.x;
     faceCanvas.y -= cropped.y;
+  }
+  rootRectCanvas.x -= cropped.x;
+  rootRectCanvas.y -= cropped.y;
+  for (const f of frames) {
+    f.x -= cropped.x;
+    f.y -= cropped.y;
   }
 
   // 落盘
@@ -551,6 +577,22 @@ export async function bakeImageFromPrefab(
     height: cropped.h,
   };
   if (faceCanvas) meta.faceSlot = faceCanvas;
+  // 游戏档案页摆位（根 RectTransform 原值）：ax/ay = anchoredPosition（UGUI 参考系，
+  // y-up），scale = localScale，pivot = 根 pivot；rect = 根矩形在合成画布内的 top-down
+  // 像素框（运行时把画布按摆位映射进视口）。无摆位数据的历史产物运行时退回 contain
+  {
+    const rootRt = parsed.rectByPid.get(parsed.rootPid);
+    meta.frame = {
+      ax: rootRt.m_AnchoredPosition?.x ?? 0,
+      ay: rootRt.m_AnchoredPosition?.y ?? 0,
+      scale: rootRt.m_LocalScale?.x ?? 1,
+      pivotX: rootRt.m_Pivot?.x ?? 0.5,
+      pivotY: rootRt.m_Pivot?.y ?? 0.5,
+      rect: rootRectCanvas,
+    };
+  }
+  if (bgFile) meta.bgFile = bgFile;
+  if (frames.length) meta.frames = frames;
   if (faceBundle && faceCanvas) {
     const faces = await bakeFaces(faceBundle, faceCanvas, {
       sink,
@@ -560,6 +602,8 @@ export async function bakeImageFromPrefab(
     });
     if (faces.length) meta.faces = faces;
   }
+  // 表情映射（ship_skin_expression.kinds，词条类别 → 脸名）：缺词条换不了脸，空映射不落字段
+  if (expression && Object.keys(expression).length) meta.expressions = expression;
   sink(`${id}.image.json`, jsonBytes(meta, null, 2));
   onProgress(100, "完成");
   info(
