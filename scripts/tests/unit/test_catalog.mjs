@@ -4,6 +4,7 @@ import { suite } from "../helpers/suite.mjs";
 import {
   buildCatalog,
   campsFromSharecfg,
+  charactersFromSharecfg,
   parseImagePaintings,
   parseLive2dNames,
   parseSpinePaintings,
@@ -135,12 +136,15 @@ const sharecfgMap = new Map([
   [805031, { name: "阵营船A", nationality: 1 }],
   [800001, { name: "阵营船B", nationality: 3 }],
   [800002, { name: "阵营船C", nationality: 5 }],
+  // 角色名同源表（ship_data_statistics）：先见改造条目（id%10!==1）后见基础条目，验基础优先
+  [910012, { name: "改造船名" }],
+  [910011, { name: "基础船名" }],
 ]);
 const binTemplates = templatesFromSharecfg(sharecfgMap);
 eq(
   "条目数与文件序",
   binTemplates.map((t) => t.id).join(","),
-  "201113,300001,300002,400001,805031,800001,800002",
+  "201113,300001,300002,400001,805031,800001,800002,910012,910011",
 );
 eq("change_skin 对象归一", binTemplates[1].change_skin, {
   action: "changeBlack",
@@ -151,6 +155,10 @@ eq("缺字段条目 change_skin 归 null", binTemplates[3].change_skin, null);
 const binCamps = campsFromSharecfg(sharecfgMap);
 eq("阵营按 group 归并取首见", [...binCamps.keys()].join(","), "80503,80000");
 eq("首见 nationality 生效", binCamps.get(80000), 3);
+const binCharacters = charactersFromSharecfg(sharecfgMap);
+eq("舰名按 group 归并", [...binCharacters.keys()].join(","), "20111,30000,40000,80503,80000,91001");
+eq("基础条目（id%10===1）优先于首见改造条目", binCharacters.get(91001), "基础船名");
+eq("单条目组取本名", binCharacters.get(80503), "阵营船A");
 check(
   "转换产物与 Lua 路径同构可直接喂 buildCatalog",
   buildCatalog(binTemplates, ["aersasi_3"], undefined, new Map(), binCamps)
@@ -210,6 +218,55 @@ check(
 );
 check("回退条目无 camp 不落字段", !("camp" in byPainting.z46_2));
 check("阵营表按 ship_group 命中", byPainting.ph_upper_2?.camp === 8);
+// 角色字段（舰名）：随 ship_group 命中，查不到不落字段（条目对照上面 aersasi_3 的全字段 eq，无 character）
+const characters = new Map([
+  [80503, "阿萨斯"],
+  [40000, "基础舰"],
+  [70000, "大写舰"],
+]);
+const charCatalog = buildCatalog(
+  templates,
+  bundles,
+  undefined,
+  nameCodes,
+  camps,
+  new Set(),
+  new Set(),
+  new Map(),
+  characters,
+);
+const charByPainting = Object.fromEntries(
+  charCatalog.entries.map((e) => [e.painting, e]),
+);
+check("模板条目落角色（舰名）", charByPainting.aersasi_3?.character === "阿萨斯");
+check("派生条目继承基础条目角色", charByPainting.basis_2?.character === "基础舰");
+check("角色查不到不落字段", !("character" in charByPainting.z46_2));
+check("大写 painting 条目角色命中", charByPainting.ph_upper_2?.character === "大写舰");
+// 舰种字段（type 码）：随 ship_group 命中，查不到不落字段（显示名映射在前端 typeLabel 常量表）
+const types = new Map([
+  [80503, 4],
+  [40000, 5],
+  [70000, 2],
+]);
+const typeCatalog = buildCatalog(
+  templates,
+  bundles,
+  undefined,
+  nameCodes,
+  camps,
+  new Set(),
+  new Set(),
+  new Map(),
+  characters,
+  new Set(),
+  types,
+);
+const typeByPainting = Object.fromEntries(
+  typeCatalog.entries.map((e) => [e.painting, e]),
+);
+check("模板条目落舰种 type 码", typeByPainting.aersasi_3?.type === 4);
+check("派生条目继承基础条目舰种", typeByPainting.basis_2?.type === 5);
+check("舰种查不到不落字段", !("type" in typeByPainting.z46_2));
 // 同名皮肤=同一皮肤的两种资源形态（动态皮肤两条独立模板两个 bundle），合并为单条目
 const dupEntry = catalog.entries.find((e) => e.name === "同名");
 check(
@@ -368,6 +425,100 @@ eq(
   "aersasi_3,basis_1",
 );
 eq("无 live2d 段返回空名单", parseLive2dNames("spinepainting/x,1,ab").length, 0);
+
+// dock 判据：statistics 在册 group 才收录（NPC 立绘/CG 用图/老版本遗留模板整层剔除）。
+// 合成模板：NPC twin 先于真身（复现文件序陷阱），同 painting 撞名时在册条目优先。
+const dockText = [
+  "_G.pg.base.ship_skin_template[900001] = {",
+  '\tname = "NPC苝",',
+  '\tpainting = "twin_p",',
+  "\tship_group = 90001,",
+  "\tid = 900001",
+  "}",
+  "_G.pg.base.ship_skin_template[399001] = {",
+  '\tname = "真身舰",',
+  '\tpainting = "twin_p",',
+  "\tship_group = 39900,",
+  "\tid = 399001",
+  "}",
+  "_G.pg.base.ship_skin_template[900002] = {",
+  '\tname = "CG用图",',
+  '\tpainting = "cg_p",',
+  "\tship_group = 90002,",
+  "\tid = 900002",
+  "}",
+  "_G.pg.base.ship_skin_template[990001] = {",
+  '\tname = "遗留模型",',
+  '\tpainting = "legacy_p",',
+  "\tship_group = 99000,",
+  "\tid = 990001",
+  "}",
+  "_G.pg.base.ship_skin_template[399002] = {",
+  '\tname = "真身舰",',
+  '\tpainting = "suffixed",',
+  "\tship_group = 39900,",
+  "\tid = 399002",
+  "}",
+].join("\n");
+const dockTemplates = readAllSkinTemplates(dockText);
+const dockGroups = new Set([39900]);
+const dockCatalog = buildCatalog(
+  dockTemplates,
+  ["twin_p", "legacy_p", "suffixed_2", "orphan_p"],
+  undefined,
+  new Map(),
+  new Map(),
+  new Set(["legacy_p"]),
+  new Set(["cg_p"]),
+  new Map(),
+  new Map([[39900, "真身舰名"]]),
+  dockGroups,
+);
+const dockByName = Object.fromEntries(
+  dockCatalog.entries.map((e) => [e.painting, e]),
+);
+check(
+  "同 painting NPC twin 与真身撞名时取在册条目",
+  dockByName.twin_p?.skin_id === 399001 &&
+    dockByName.twin_p?.name === "真身舰",
+);
+check("撞名条目落角色（舰名）", dockByName.twin_p?.character === "真身舰名");
+check(
+  "NPC 专属 painting 整层剔除",
+  dockByName.cg_p === undefined &&
+    !dockCatalog.entries.some((e) => e.ship_group === 90001),
+);
+check(
+  "老版本遗留 spine 模型（statistics 不在册）剔除",
+  dockByName.legacy_p === undefined,
+);
+check(
+  "数字后缀派生条目在册 group 收录",
+  dockByName.suffixed_2?.name === "真身舰（改造）" &&
+    dockByName.suffixed_2?.character === "真身舰名",
+);
+check("查无模板的散件 bundle 剔除", dockByName.orphan_p === undefined);
+// statistics bundle 缺席（空集）时判据旁路：撞名回退文件序首条、NPC 条目保持收录
+const noDockCatalog = buildCatalog(
+  dockTemplates,
+  ["twin_p", "cg_p"],
+  undefined,
+  new Map(),
+  new Map(),
+  new Set(),
+  new Set(),
+  new Map(),
+  new Map(),
+  new Set(),
+);
+const noDockByName = Object.fromEntries(
+  noDockCatalog.entries.map((e) => [e.painting, e]),
+);
+check(
+  "判据旁路时撞名回退文件序首条",
+  noDockByName.twin_p?.name === "NPC苝",
+);
+check("判据旁路时 NPC 条目保持收录", noDockByName.cg_p?.name === "CG用图");
 
 section("classifyState");
 const baked = new Set(["baked_p"]);

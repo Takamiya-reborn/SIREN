@@ -17,24 +17,29 @@
 //     node scripts/pull_bundles.js --index     # .tmp/hashes-live2d.csv、.tmp/version-live2d.txt、.tmp/hashes.csv、.tmp/hashes-painting.csv
 //
 // 过滤判据是 painting 与设备侧 bundle 索引精确全等（skin_type 语义混杂不承担判别）；
-// Ani 判据 = hashes.csv 的 spinepainting/ 名单（与 live2d 索引天然不相交）；
+// dock 判据 = 模板 ship_group 在 ship_data_statistics 在册（游戏换装 UI 锚定 dock 船只展示，
+// NPC 立绘/CG 用图/老版本遗留模板的 group 不在 statistics，整层剔除；同 painting 的 NPC twin
+// 与真身撞名时优先在册条目）；Ani 判据 = hashes.csv 的 spinepainting/ 名单（与 live2d 索引天然不相交）；
 // 静态立绘判据 = hashes-painting.csv 的 <painting>_tex 贴图 bundle（专用索引，hashes.csv 不含 painting/ 前缀），
 // 且只收录皮肤模板在册的 painting——painting/ 索引混有大量非皮肤资源（记忆立绘/NPC/_n/_rw），不收敛会灌爆目录。
 // 游戏版本更新后通常经 scripts/update.js（npm run update）一键重跑全链路；单独重排目录时直接跑本脚本。
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import process from "node:process";
 
 import {
   buildCatalog,
   campsFromSharecfg,
+  charactersFromSharecfg,
+  dockGroupsFromSharecfg,
   parseImagePaintings,
   parseSpinePaintings,
   readBundleNames,
   readNameCodes,
   templatesFromSharecfg,
+  typesFromSharecfg,
 } from "./catalog_core.js";
 import { readDependenciesManifest } from "./pull_bundles.js";
 import { loadDeviceLuaTexts } from "./lua/sources.js";
@@ -107,19 +112,28 @@ async function main() {
     );
   let templates;
   let camps;
+  let characters;
+  let dockGroups;
+  let types;
   try {
     templates = templatesFromSharecfg(
       decodeSharecfg(readFileSync(BUNDLE_TEMPLATE_PATH)),
     );
-    camps = existsSync(BUNDLE_STATISTICS_PATH)
-      ? campsFromSharecfg(decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH)))
-      : new Map();
+    // statistics 一次解码四用：nationality 管阵营、name 管舰名（皮肤所属角色）、
+    // type 管舰种、group 全集管 dock 可停靠判据（NPC/CG/遗留模板剔除）
+    const statistics = existsSync(BUNDLE_STATISTICS_PATH)
+      ? decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH))
+      : null;
+    camps = statistics ? campsFromSharecfg(statistics) : new Map();
+    characters = statistics ? charactersFromSharecfg(statistics) : new Map();
+    dockGroups = statistics ? dockGroupsFromSharecfg(statistics) : new Set();
+    types = statistics ? typesFromSharecfg(statistics) : new Map();
     console.log(
-      `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
+      `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组，舰名 ${characters.size} 组，舰种 ${types.size} 组，dock ${dockGroups.size} 组）`,
     );
     if (!existsSync(BUNDLE_STATISTICS_PATH))
       console.warn(
-        `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营字段本轮不落（跑 pull_bundles.js --index 补齐）`,
+        `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营/角色/舰种字段本轮不落（跑 pull_bundles.js --index 补齐）`,
       );
   } catch (err) {
     die(
@@ -142,6 +156,9 @@ async function main() {
     readSpinePaintings(HASHES_ALL_PATH),
     readImagePaintings(HASHES_PAINTING_PATH),
     await imagePartsFromManifest(),
+    characters,
+    dockGroups,
+    types,
   );
   writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2));
   console.log(

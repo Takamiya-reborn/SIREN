@@ -1,19 +1,18 @@
 // scripts64 view 脚本字节码反汇编探针（诊断 CLI，不进测试入口）。
 // 用法: node scripts/tests/probe/lua_disasm.mjs <luabuilds 资产名> [模式]
-//   模式 struct = 记录流结构解析 + child proto 布局裁决 + 操作码直方图
-//   模式 disasm = 伪代码渲染（后续阶段）
-// 记录流格式见 scripts/lua/sharecfg.js 头注释（已全量实证）；child proto 布局
-// 由本探针以 size 自对账裁决，不预设假设。
+//   模式 struct = 记录流结构解析 + 操作码直方图
+//   模式 render = 伪代码渲染
+// 记录流格式见 scripts/lua/sharecfg.js 头注释与 docs/unlua.md 阶段五（已全量实证）；
+// child proto = 裸 kgc tag-0 无负载（child 是独立流记录，按 LIFO 栈绑定 parent）。
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const asset = process.argv[2];
 const mode = process.argv[3] || "struct";
-const CHILD_MODE = Number(process.env.CHILD_MODE || 3);
 if (!asset) {
   console.error(
-    "用法: node scripts/tests/probe/lua_disasm.mjs <资产名> [struct|disasm]",
+    "用法: node scripts/tests/probe/lua_disasm.mjs <资产名> [struct|render]",
   );
   process.exit(1);
 }
@@ -47,16 +46,18 @@ class Rd {
       if (s > 35) throw new Error(`uleb 溢出 @0x${(this.p - 1).toString(16)}`);
     }
   }
-  str(n) {
+  str(n, end) {
+    if (n > this.bin.length - this.p || this.p + n > end)
+      throw new Error(`字符串长度越界 len=${n} @0x${this.p.toString(16)}`);
     const out = Buffer.alloc(n);
     for (let i = 0; i < n; i++) out[i] = ~(this.bin[this.p + i] ^ i) & 0xff;
     this.p += n;
     return out.toString("utf8");
   }
-  scalar() {
+  scalar(end) {
     // value 编码（kgc 表项元素 / kn 复用同族）
     const tag = this.uleb();
-    if (tag >= 5) return { t: "s", v: this.str(tag - 5) };
+    if (tag >= 5) return { t: "s", v: this.str(tag - 5, end) };
     if (tag === 0) return { t: "nil" };
     if (tag === 1) return { t: "b", v: false };
     if (tag === 2) return { t: "b", v: true };
@@ -95,9 +96,10 @@ const KNOWN_OPS = {
   0x25: "CALL",
 };
 
-// struct 模式：解析一条 proto 记录体（不含 size 前缀）。childCount 统计闭包数，
-// ops 收集操作码直方图。返回后代 proto 列表（含自身）。
-function parseProto(rd, depth, stats) {
+// 解析一条 proto 记录体（不含 size 前缀），end = 本记录字节边界（越界即误解析，快速失败）。
+// child 引用 = 裸 tag 0 无负载（child 是独立流记录，绑定在记录遍历后按 LIFO 栈做）。
+function parseProto(rd, stats, end) {
+  const start = rd.p;
   // 4B 前缀异或头：flags/numparams/framesize/sizeuv
   const r0 = rd.bin[rd.p];
   const r1 = rd.bin[rd.p + 1];
@@ -108,67 +110,43 @@ function parseProto(rd, depth, stats) {
   const framesize = r0 ^ r1 ^ r2;
   const sizeuv = r0 ^ r1 ^ r2 ^ r3;
   rd.p += 4;
-  return parseProtoBody(rd, depth, stats, {
-    flags,
-    numparams,
-    framesize,
-    sizeuv,
-  });
-}
-
-// 无 4B 头的 proto 体（头字段由调用方传入，child 内联形态用）
-function parseProtoBody(rd, depth, stats, head = {}) {
-  const start = rd.p;
-  const flags = head.flags ?? 0;
-  const numparams = head.numparams ?? 0;
-  const framesize = head.framesize ?? 0;
-  const sizeuv = head.sizeuv ?? 0;
   const sizekn = rd.uleb();
   const sizekgc = rd.uleb();
   const sizebc = rd.uleb();
+  if (sizebc > (end - rd.p) / 4)
+    throw new Error(`sizebc 越界 ${sizebc} @0x${rd.p.toString(16)}`);
+  if (sizeuv > (end - rd.p) / 2)
+    throw new Error(`sizeuv 越界 ${sizeuv} @0x${rd.p.toString(16)}`);
+  if (sizekn > end - rd.p)
+    throw new Error(`sizekn 越界 ${sizekn} @0x${rd.p.toString(16)}`);
   const bcStart = rd.p;
   rd.p += sizebc * 4; // bc 段
   rd.p += sizeuv * 2; // uv 段
+  if (sizekn > end - rd.p)
+    throw new Error(`sizekn 越界 ${sizekn} @0x${rd.p.toString(16)}`);
   const kn = [];
   for (let i = 0; i < sizekn; i++) kn.push(readKn(rd));
   const kgc = [];
-  const children = [];
+  if (sizekgc > end - rd.p)
+    throw new Error(`sizekgc 越界 ${sizekgc} @0x${rd.p.toString(16)}`);
   for (let i = 0; i < sizekgc; i++) {
     const tag = rd.uleb();
     if (tag === 0) {
-      // child 引用：布局待裁决（CLI 传 CHILD_MODE 切换假设）
-      let ref;
-      if (CHILD_MODE === 1) {
-        // H3：裸 tag 0，无负载（引用序由流序隐含）
-        ref = children.length;
-      } else if (CHILD_MODE === 2) {
-        // H2：tag 0 后跟 uleb 引用索引
-        ref = rd.uleb();
-      } else if (CHILD_MODE === 3) {
-        // H1：tag 0 后紧跟同构 proto 记录体（含 4B 头），递归解析
-        const child = parseProto(rd, depth + 1, stats);
-        children.push(child);
-        kgc.push({ t: "child", proto: true });
-        continue;
-      } else if (CHILD_MODE === 4) {
-        // H1b：tag 0 后紧跟 proto 体（无 4B 头，直接 sizekn/sizekgc/sizebc 起）
-        const child = parseProtoBody(rd, depth + 1, stats);
-        children.push(child);
-        kgc.push({ t: "child", proto: true });
-        continue;
-      }
-      children.push(ref);
-      kgc.push({ t: "child", ref });
+      // child 引用：裸 tag 0，无负载（引用序由流序隐含，LIFO 绑定在遍历后做）
+      kgc.push({ t: "child" });
     } else if (tag === 1) {
       const nhash = rd.uleb();
       const narray = rd.uleb();
+      // 每个 value 至少 1 字节，超界即误解析
+      if (narray + nhash > end - rd.p)
+        throw new Error(`tab 计数越界 narray=${narray} nhash=${nhash} @0x${rd.p.toString(16)}`);
       const arr = [];
-      for (let j = 0; j < narray; j++) arr.push(rd.scalar());
+      for (let j = 0; j < narray; j++) arr.push(rd.scalar(end));
       const hash = [];
-      for (let j = 0; j < nhash; j++) hash.push([rd.scalar(), rd.scalar()]);
+      for (let j = 0; j < nhash; j++) hash.push([rd.scalar(end), rd.scalar(end)]);
       kgc.push({ t: "tab", arr, hash });
     } else if (tag >= 5) {
-      kgc.push({ t: "s", v: rd.str(tag - 5) });
+      kgc.push({ t: "s", v: rd.str(tag - 5, end) });
     } else if (tag === 2 || tag === 3) {
       kgc.push({ t: "i64", a: rd.uleb(), b: rd.uleb() });
     } else if (tag === 4) {
@@ -197,7 +175,7 @@ function parseProtoBody(rd, depth, stats, head = {}) {
     if (!(b0 in KNOWN_OPS)) stats.unknownOps.add(b0);
   }
   const proto = {
-    depth,
+    depth: 0,
     flags,
     numparams,
     framesize,
@@ -205,7 +183,6 @@ function parseProtoBody(rd, depth, stats, head = {}) {
     kn,
     kgc,
     bc,
-    children,
     bytes: rd.p - start,
   };
   stats.protoCount++;
@@ -235,7 +212,7 @@ if (bin[0] !== 0x1b || bin[1] !== 0x4c || bin[2] !== 0x4a || bin[3] !== 2) {
   console.error("缺少 LuaJIT dump 魔数");
   process.exit(1);
 }
-console.log(`dumpflags = 0x${bin[4].toString(16)}  CHILD_MODE=${CHILD_MODE}`);
+console.log(`dumpflags = 0x${bin[4].toString(16)}`);
 const rd = new Rd(bin, 5);
 const stats = { ops: new Map(), unknownOps: new Set(), protoCount: 0 };
 let recIdx = 0;
@@ -245,7 +222,7 @@ for (;;) {
   if (size === 0) break;
   const start = rd.p;
   try {
-    const proto = parseProto(rd, 0, stats);
+    const proto = parseProto(rd, stats, start + size);
     const consumed = rd.p - start;
     records.push({ idx: recIdx, size, consumed, proto });
     if (consumed !== size) {
@@ -290,7 +267,7 @@ console.log("\n顶层 proto 概览:");
 for (const r of records) {
   const p = r.proto;
   console.log(
-    `  记录${r.idx}: flags=0x${p.flags.toString(16)} numparams=${p.numparams} framesize=${p.framesize} sizeuv=${p.sizeuv} sizebc=${p.bc.length} sizekn=${p.kn.length} sizekgc=${p.kgc.length} children=${p.children.length}`,
+    `  记录${r.idx}: flags=0x${p.flags.toString(16)} numparams=${p.numparams} framesize=${p.framesize} sizeuv=${p.sizeuv} sizebc=${p.bc.length} sizekn=${p.kn.length} sizekgc=${p.kgc.length} children=${p.kgc.filter((k) => k.t === "child").length}`,
   );
 }
 
@@ -311,7 +288,7 @@ for (const r of records) {
     console.log(`  记录${r.idx}: ${r.proto.kn.join(", ")}`);
 }
 
-// ============ disasm 模式：伪代码渲染 ============
+// ============ render 模式：伪代码渲染 ============
 if (mode === "render") {
   // child 绑定：LIFO 栈。记录按流序压栈；parent 的 tag-0（kgc 文件序）逐个弹栈。
   const stack = [];

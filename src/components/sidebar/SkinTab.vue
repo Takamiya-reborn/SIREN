@@ -1,11 +1,11 @@
 <script setup>
 import { toRef } from 'vue'
-import { ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
+import { ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
 
 const props = defineProps({
-  /** [{ id, label, state, camp }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名 */
+  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
   tabs: { type: Array, required: true },
   /** v-model：当前选中项 id */
   modelValue: { type: String, default: '' },
@@ -35,6 +35,32 @@ const {
   showFilters,
   filterActive,
 } = useSkinFilters(toRef(props, 'tabs'))
+
+// 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画
+function checkRoll(el) {
+  const over = el.scrollWidth - el.clientWidth
+  if (over > 1) {
+    el.classList.add('overflowing')
+    el.style.setProperty('--roll-shift', `${-over - 6}px`)
+  } else {
+    el.classList.remove('overflowing')
+  }
+}
+
+const rollObserver = new ResizeObserver((entries) => {
+  for (const entry of entries) checkRoll(entry.target)
+})
+
+const vRoll = {
+  mounted(el) {
+    checkRoll(el)
+    rollObserver.observe(el)
+  },
+  updated: checkRoll,
+  unmounted(el) {
+    rollObserver.unobserve(el)
+  },
+}
 </script>
 
 <template>
@@ -97,11 +123,18 @@ const {
         <ul v-if="filtered.length" class="list">
           <li v-for="tab in filtered" :key="tab.id">
             <slot name="item" :tab="tab" :active="tab.id === modelValue">
-              <button class="card" :class="{ active: tab.id === modelValue, baked: (tab.state ?? 'baked') === 'baked' }"
-                type="button" :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
+              <button class="card" :class="{ active: tab.id === modelValue }" type="button"
+                :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
-                <span class="label">{{ tab.label ?? tab.id }}</span>
-                <i v-if="tab.state" class="dot" :class="tab.state" />
+                <span class="portrait">
+                  <img v-if="tab.thumb" class="thumb" :src="tab.thumb" alt="" loading="lazy" />
+                  <ImageOff v-else class="no-thumb" :size="26" />
+                  <i v-if="tab.state" class="dot" :class="tab.state" />
+                  <span class="label-wrap">
+                    <span class="label" v-roll><span class="roll">{{ tab.label ?? tab.id }}</span></span>
+                    <span v-if="tab.character" class="character" v-roll><span class="roll">{{ tab.character }}{{ tab.typeLabel ? `（${tab.typeLabel}）` : '' }}</span></span>
+                  </span>
+                </span>
               </button>
             </slot>
           </li>
@@ -430,55 +463,132 @@ const {
   border: 1.5px solid #55555e;
 }
 
-/* 卡片网格：列数随面板宽度自适应，列下限随视口收缩（手机横屏约 146px、桌面保持 180px），样式对齐右侧 StateTab */
+/* 卡片网格：竖版立绘卡（对齐游戏换装列表），列数随面板宽度自适应，
+   列下限随视口收缩（手机横屏约 146px、桌面保持 180px）且不超出容器宽 */
 .list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(clamp(140px, 16vw, 180px), 1fr));
-  gap: 10px;
-  padding: 4px 20px 24px;
+  grid-template-columns: repeat(auto-fill, minmax(min(clamp(140px, 16vw, 180px), 100%), 1fr));
+  gap: 0.75rem;
+  padding: 0.25rem 1.25rem 1.5rem;
   list-style: none;
 }
 
 .card {
-  display: flex;
-  align-items: center;
+  display: block;
   width: 100%;
-  padding: 10px 14px;
+  padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+  background: #1c1c23;
   color: #8a8a93;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .card:hover {
   border-color: rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.06);
-  color: #c8c8d0;
 }
 
+/* 选中档：主题色描边 + 淡绿外发光，实底状态由立绘与名字条承载 */
 .card.active {
   border-color: #4fc08d;
-  background: rgba(79, 192, 141, 0.1);
-  color: #e8e8ee;
+  box-shadow: 0 0 0 1px #4fc08d;
 }
 
-/* 已烘焙资源在盘的条目标绿（写在 .card:hover 后使 hover 也保持绿、.card.active 后使选中态优先） */
-.card.baked {
-  color: #197a30;
+/* 立绘位：游戏 dock 卡 ship_icon 视口同比例（216:289，缩略图 320×428 烘焙盒 =
+   脸槽位锚定取景窗，整窗恰好放满；无脸槽位条目由烘焙端回退场景框/整幅，cover 兜底）；
+   无缩略图条目居中 image-off 占位 */
+.portrait {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 216 / 289;
+  background: #1c1c23;
 }
 
-/* 状态圆点贴卡片右缘，与名字之间留白 */
+.thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.no-thumb {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  color: #4a4a52;
+}
+
+/* 状态圆点叠在立绘右上角，垫深底保证绿/灰圆点在亮立绘上可辨 */
 .card .dot {
-  margin-left: auto;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  box-shadow: 0 0 0 3px rgba(16, 16, 20, 0.55);
+}
+
+/* 名字条压图底（游戏同款）：上淡下深的渐变垫，中段先起底色保证亮立绘上文字可辨 */
+.label-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 30px 10px 8px;
+  background: linear-gradient(rgba(16, 16, 20, 0),
+      rgba(16, 16, 20, 0.78) 45%,
+      rgba(16, 16, 20, 0.98));
 }
 
 .label {
   overflow: hidden;
-  font: 600 15px/1.3 system-ui, sans-serif;
+  color: #e8e8ee;
+  font: 600 14px/1.3 system-ui, sans-serif;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* 角色小字：皮肤所属舰名，弱化灰阶但带投影保证亮立绘上可辨 */
+.character {
+  overflow: hidden;
+  color: #a8a8b2;
+  font: 500 12px/1.4 system-ui, sans-serif;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* 超宽名字来回滚动：位移量是 v-roll 实测的溢出值，端点各停留一段便于读全名；
+   内层 .roll 承担位移（外层 transform 会连裁剪框一起搬走），滚动态关掉省略号 */
+.label.overflowing,
+.character.overflowing {
+  text-overflow: clip;
+}
+
+.overflowing .roll {
+  display: inline-block;
+  animation: roll 9s ease-in-out infinite;
+}
+
+@keyframes roll {
+  0%, 20% {
+    transform: translateX(0);
+  }
+
+  45%, 65% {
+    transform: translateX(var(--roll-shift, 0px));
+  }
+
+  90%, 100% {
+    transform: translateX(0);
+  }
 }
 </style>
