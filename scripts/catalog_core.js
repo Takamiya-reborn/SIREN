@@ -84,6 +84,55 @@ export function readCamps(text) {
   return camps;
 }
 
+// 设备直解语义的 Lua 文本版（App 内目录重排路径）：statistics 是「阵营/舰名/舰种/dock 判据」
+// 四用的同一数据源，decodeSharecfg 二进制路径见各 *FromSharecfg。
+// 解析策略同 readCamps：条目头切块，块内正则取字段。字符串值需反转义（\" 与 \\）。
+
+/** 解析舰名（name）-> 按 ship_group 归并的查询表。语义与 charactersFromSharecfg 对齐：
+ *  同组多条取基础条目（id % 10 === 1），无基础条目取首见；无名条目跳过。 */
+export function readCharacters(text) {
+  const matches = [...text.matchAll(STATISTICS_HEAD_RE)];
+  const characters = new Map();
+  for (let i = 0; i < matches.length; i++) {
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    const name = text
+      .slice(matches[i].index, end)
+      .match(/\bname = "((?:[^"\\]|\\.)*)"/);
+    if (!name) continue;
+    const id = parseInt(matches[i][1]);
+    const group = Math.floor(id / 10);
+    if (id % 10 === 1 || !characters.has(group))
+      characters.set(group, name[1].replace(/\\(["\\])/g, "$1"));
+  }
+  return characters;
+}
+
+/** 解析舰种（type 码）-> 按 ship_group 归并的查询表。语义与 typesFromSharecfg 对齐：
+ *  同组多条取基础条目（id % 10 === 1），无基础条目取首见；无 type 条目跳过。
+ *  \b 保证不误配 _type 后缀字段（assault_type 等是单词字符相连，无词边界）。 */
+export function readTypes(text) {
+  const matches = [...text.matchAll(STATISTICS_HEAD_RE)];
+  const types = new Map();
+  for (let i = 0; i < matches.length; i++) {
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    const type = text.slice(matches[i].index, end).match(/\btype = (\d+)/);
+    if (!type) continue;
+    const id = parseInt(matches[i][1]);
+    const group = Math.floor(id / 10);
+    if (id % 10 === 1 || !types.has(group)) types.set(group, parseInt(type[1]));
+  }
+  return types;
+}
+
+/** 解析舰船 group 全集（dock 可停靠判据）。语义与 dockGroupsFromSharecfg 对齐：
+ *  statistics 在册条目的 group 全集，NPC 立绘/CG 用图/老版本遗留模板的 group 不在其中。 */
+export function readDockGroups(text) {
+  const groups = new Set();
+  for (const [, id] of text.matchAll(STATISTICS_HEAD_RE))
+    groups.add(Math.floor(parseInt(id) / 10));
+  return groups;
+}
+
 // 模板外 bundle 的派生显示名（大小写不敏感匹配后仍查不到的少数条目才走这里）：
 // 先试原样、再剥 _数字，命中模板条目即借它的名字加（改造）后缀；全不命中回退 painting 本名。
 function deriveName(painting, byPainting) {

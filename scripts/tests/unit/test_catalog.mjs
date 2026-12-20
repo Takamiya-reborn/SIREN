@@ -8,6 +8,10 @@ import {
   parseImagePaintings,
   parseLive2dNames,
   parseSpinePaintings,
+  readCamps,
+  readCharacters,
+  readDockGroups,
+  readTypes,
   templatesFromSharecfg,
 } from "../../catalog_core.js";
 import {
@@ -163,6 +167,43 @@ check(
   "转换产物与 Lua 路径同构可直接喂 buildCatalog",
   buildCatalog(binTemplates, ["aersasi_3"], undefined, new Map(), binCamps)
     .entries[0].camp === 1,
+);
+
+// statistics Lua 文本解析（App 内目录重排路径，readCamps 同款条目头切块）：
+// 合成文本覆盖转义引号舰名、_type 后缀字段不误配、基础条目优先
+section("statistics Lua 文本解析");
+const STATS_TEXT = [
+  "_G.pg.base.ship_data_statistics[920012] = {",
+  '\tassault_type = 9,',
+  '\tname = "改造\\"船\\"名",',
+  '\tnationality = 7,',
+  "\ttype = 2,",
+  "}",
+  "_G.pg.base.ship_data_statistics[920011] = {",
+  '\tname = "基础船名",',
+  "\ttype = 8,",
+  "}",
+  "_G.pg.base.ship_data_statistics[930001] = {",
+  '\tname = "单条目船",',
+  "}",
+  "_G.pg.base.ship_data_statistics[940001] = {",
+  '\tname = "含\\"转义\\"的舰名",',
+  "\ttype = 6,",
+  "}",
+].join("\n");
+eq("Lua 文本阵营解析", readCamps(STATS_TEXT).get(92001), 7);
+eq(
+  "Lua 文本舰名解析（基础条目优先于首见改造条目）",
+  readCharacters(STATS_TEXT).get(92001),
+  "基础船名",
+);
+eq("Lua 文本舰名转义引号反转义", readCharacters(STATS_TEXT).get(94000), '含"转义"的舰名');
+eq("Lua 文本舰种解析（\\b 不误配 assault_type）", readTypes(STATS_TEXT).get(92001), 8);
+eq("无 type 条目跳过", readTypes(STATS_TEXT).has(93000), false);
+eq(
+  "Lua 文本 dock 判据 group 全集",
+  [...readDockGroups(STATS_TEXT)].join(","),
+  "92001,93000,94000",
 );
 
 section("buildCatalog");

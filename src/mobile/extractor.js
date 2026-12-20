@@ -119,6 +119,8 @@ export async function ensureSkin(
               ? "l2d"
               : "image",
           image: hasImage,
+          // 侧栏缩略图（静态立绘烘焙随产物落 <id>.thumb.png，缓存命中路径同在）
+          thumb: fileStore.sessionHasFile(hit, `${id}.thumb.png`),
         },
       };
     }
@@ -221,7 +223,12 @@ export async function ensureSkin(
   return {
     sessionId,
     virtualRoot: sessionUrl(sessionId, dir),
-    meta: { ...meta, image: meta.type === "image" || sideBaked },
+    meta: {
+      ...meta,
+      image: meta.type === "image" || sideBaked,
+      // 侧栏缩略图（主形态或静态退化副烘产出 <id>.thumb.png 即登记）
+      thumb: fileStore.sessionHasFile(sessionId, `${id}.thumb.png`),
+    },
   };
 }
 

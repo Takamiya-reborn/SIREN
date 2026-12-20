@@ -225,11 +225,13 @@ async function pullMobile(target) {
       extractMsg.value = `${label} ${pct}%`
     })
     // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）；
-    // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）
+    // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）；
+    // 侧栏缩略图在会话内时随条目登记 thumb（SkinTab 竖版卡立绘位）
     const entryFile = meta.type === 'spine' ? `${id}.spine.json`
       : meta.type === 'image' ? `${id}.image.json` : `${id}.model3.json`
     markReady(id, target.label ?? id, `${virtualRoot}${entryFile}`,
-      meta.image && meta.type !== 'image' ? `${virtualRoot}${id}.image.json` : null)
+      meta.image && meta.type !== 'image' ? `${virtualRoot}${id}.image.json` : null,
+      meta.thumb ? `${virtualRoot}${id}.thumb.png` : null)
     pullTarget.value = null
     // 形态开关发起的拉取（form:'ani'=切 alt 侧 / form:'static'=关动态立绘）按当前皮肤
     // 停留处接着走，停留处已换走则只登记不切

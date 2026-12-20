@@ -9,16 +9,19 @@ import { reactive } from "vue";
 import {
   buildCatalog,
   readCamps,
+  readCharacters,
+  readDockGroups,
   readNameCodes,
+  readTypes,
 } from "../../scripts/catalog_core.js";
 import { readAllSkinTemplates } from "../../scripts/lua/lua.js";
 import { idbGet, idbPut, loadCatalogLua } from "./lua.js";
 
 const CATALOG_KEY = "catalogJson";
 const META_KEY = "catalogMeta";
-// 目录形态版本：buildCatalog 入参形态变更（落 img/static/bgBundle 等新字段）时递增，
-// 对账不一致即重排——否则游戏未更新（CRC/版本串不变）时旧形态目录会被一直复用
-const CATALOG_SHAPE = 2;
+// 目录形态版本：buildCatalog 入参形态变更（落 img/static/bgBundle/character/type 等新字段）
+// 时递增，对账不一致即重排——否则游戏未更新（CRC/版本串不变）时旧形态目录会被一直复用
+const CATALOG_SHAPE = 3;
 
 /** 目录重排状态（App.vue 居中蒙版）：active 时全屏阻断操作，failed 时蒙版给出
  * 「仍要继续」出口（保留旧目录可用，不把离线用户锁死在启动屏） */
@@ -60,15 +63,21 @@ export async function regenCatalog(index) {
     const lua = await loadCatalogLua();
     if (!lua.shipSkinTemplate)
       throw new Error("皮肤模板表不可得（网络与缓存均失败）");
+    // statistics 一次解码四用（与桌面管线同语义）：nationality 管阵营、name 管舰名、
+    // type 管舰种、group 全集管 dock 判据；缺表时对应字段不落、判据旁路
+    const statistics = lua.shipDataStatistics ?? null;
     const catalog = buildCatalog(
       readAllSkinTemplates(lua.shipSkinTemplate),
       index.live2dNames,
       index.version,
       lua.nameCode ? readNameCodes(lua.nameCode) : new Map(),
-      lua.shipDataStatistics ? readCamps(lua.shipDataStatistics) : new Map(),
+      statistics ? readCamps(statistics) : new Map(),
       index.spinePaintings,
       index.imagePaintings ?? new Set(),
       index.imageParts ?? new Map(),
+      statistics ? readCharacters(statistics) : new Map(),
+      statistics ? readDockGroups(statistics) : new Set(),
+      statistics ? readTypes(statistics) : new Map(),
     );
     await idbPut(CATALOG_KEY, catalog);
     await idbPut(META_KEY, {

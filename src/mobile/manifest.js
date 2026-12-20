@@ -218,10 +218,12 @@ export async function initManifest() {
 }
 
 /** 产物就绪登记：提取/水合完成后把条目转入 MODELS（侧栏转绿可加载）。静态退化产物
- * 在盘时随条目登记 staticUrl（App.vue 的动态立绘开关据此挂当前侧静态立绘） */
-export function markReady(id, name, url, staticUrl = null) {
+ * 在盘时随条目登记 staticUrl（App.vue 的动态立绘开关据此挂当前侧静态立绘）；侧栏
+ * 缩略图在盘时随条目登记 thumb（SkinTab 竖版卡立绘位，缺省退占位块） */
+export function markReady(id, name, url, staticUrl = null, thumb = null) {
   const entry = { id, name, url };
   if (staticUrl) entry.staticUrl = staticUrl;
+  if (thumb) entry.thumb = thumb;
   const i = MODELS.findIndex((m) => m.id === id);
   if (i >= 0) MODELS.splice(i, 1, entry);
   else MODELS.push(entry);
