@@ -224,14 +224,18 @@ async function pullMobile(target) {
     const { virtualRoot, meta } = await ensureSkin(id, ctx, (pct, label) => {
       extractMsg.value = `${label} ${pct}%`
     })
-    // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）
+    // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）；
+    // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）
     const entryFile = meta.type === 'spine' ? `${id}.spine.json`
       : meta.type === 'image' ? `${id}.image.json` : `${id}.model3.json`
-    markReady(id, target.label ?? id, `${virtualRoot}${entryFile}`)
+    markReady(id, target.label ?? id, `${virtualRoot}${entryFile}`,
+      meta.image && meta.type !== 'image' ? `${virtualRoot}${id}.image.json` : null)
     pullTarget.value = null
-    // 形态开关发起的拉取（form:'ani'=切 alt 侧）按当前皮肤停留处接着走，停留处已换走则只登记不切
+    // 形态开关发起的拉取（form:'ani'=切 alt 侧 / form:'static'=关动态立绘）按当前皮肤
+    // 停留处接着走，停留处已换走则只登记不切
     const entry = CATALOG.entries.find((e) => e.painting === activeId.value)
     if (form === 'ani' && entry?.altPaintings?.includes(id)) await setSide('ani')
+    else if (form === 'static' && (id === activeId.value || entry?.altPaintings?.includes(id))) await setDynamic(false)
     else if (!form) activeId.value = id
   } catch (e) {
     console.error('[pull] 提取失败', e?.message ?? e, e?.stack ?? '')

@@ -155,6 +155,8 @@ export function readAllSkinTemplates(text) {
       painting: template.painting,
       ship_group: template.ship_group,
       skin_type: template.skin_type,
+      // 档案页背景 id（数值；0/缺省 = 无）——静态立绘副烘的 bg/star_level_bg_<bg> 资源名源
+      bg: template.bg ? parseInt(template.bg, 10) || null : null,
       // 换装形态开关配置：action 指名 changeskin/<action> 转场 bundle，index 是方向序（与
       // 转场骨架动画名 change_N 同源）；普通皮肤该字段是空串，归一为 null
       change_skin:

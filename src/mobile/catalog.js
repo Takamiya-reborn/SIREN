@@ -16,6 +16,9 @@ import { idbGet, idbPut, loadCatalogLua } from "./lua.js";
 
 const CATALOG_KEY = "catalogJson";
 const META_KEY = "catalogMeta";
+// 目录形态版本：buildCatalog 入参形态变更（落 img/static/bgBundle 等新字段）时递增，
+// 对账不一致即重排——否则游戏未更新（CRC/版本串不变）时旧形态目录会被一直复用
+const CATALOG_SHAPE = 2;
 
 /** 目录重排状态（App.vue 居中蒙版）：active 时全屏阻断操作，failed 时蒙版给出
  * 「仍要继续」出口（保留旧目录可用，不把离线用户锁死在启动屏） */
@@ -25,6 +28,7 @@ export const catalogStatus = reactive({ active: false, msg: "", failed: false })
 // version-live2d.txt 单独变更，两者任一不同即视为游戏更新过
 const metaMatches = (meta, index) =>
   !!meta &&
+  (meta.shape ?? 1) === CATALOG_SHAPE &&
   meta.crc32 === index.crc32 &&
   (meta.version ?? "") === (index.version ?? "");
 
@@ -63,9 +67,12 @@ export async function regenCatalog(index) {
       lua.nameCode ? readNameCodes(lua.nameCode) : new Map(),
       lua.shipDataStatistics ? readCamps(lua.shipDataStatistics) : new Map(),
       index.spinePaintings,
+      index.imagePaintings ?? new Set(),
+      index.imageParts ?? new Map(),
     );
     await idbPut(CATALOG_KEY, catalog);
     await idbPut(META_KEY, {
+      shape: CATALOG_SHAPE,
       crc32: index.crc32,
       version: index.version,
       generatedAt: Date.now(),

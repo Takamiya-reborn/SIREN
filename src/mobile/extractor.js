@@ -4,11 +4,13 @@
 // 桥无关：bundle 字节经 readBundle 流式回调拼接，上游换成内嵌 adb 桥时本模块不动。
 
 import { extractSkin } from "../../scripts/extract/api.js";
+import { readTemplateByPainting } from "../../scripts/lua/lua.js";
 import { readBundle, sizeOf } from "./shizuku.js";
 import { pngEncode } from "./pngEncode.js";
 import { fileStore, sessionUrl } from "./fileStore.js";
 import { loadLuaSources } from "./lua.js";
 import { detectAstcSupport } from "./astcTexture.js";
+import { CATALOG } from "../catalog.js";
 
 // 模型 id -> 角色目录名（与 api.js 同规则）
 const charName = (id) => id.replace(/_\d+$/, "");
@@ -27,21 +29,73 @@ const readWhole = async (path, onProgress) => {
   return out;
 };
 
+// 静态立绘散件包清单（设备依赖表闭包，与桌面 extract.js 同源）；闭包缺失回退
+// 同名 _tex（单层皮肤等价）。paintingSizes 为设备侧在盘对账（_hx 沿管线约定剔除）
+function staticPartsFor(id, depManifest, paintingSizes) {
+  const deps = depManifest.get(`painting/${id}`) ?? [];
+  const parts = deps
+    .filter(
+      (d) =>
+        d.startsWith("painting/") &&
+        !d.includes("_hx") &&
+        paintingSizes.has(d.slice(9)),
+    )
+    .map((d) => d.slice(9));
+  return parts.length ? parts : [`${id}_tex`];
+}
+
+// 档案页背景包名：目录条目 bgBundle 优先（img 条目/基底条目），双形态 alt 侧无
+// catalog 条目回退模板 bg 字段（star_level_bg_<bg> 同构造，与桌面 extract.js 同源）
+function resolveBgName(id, lua) {
+  let bgName =
+    CATALOG.entries.find((e) => e.painting === id)?.bgBundle ?? null;
+  if (!bgName && lua?.shipSkinTemplate) {
+    try {
+      const bg = readTemplateByPainting(lua.shipSkinTemplate, id)?.bg;
+      if (bg) bgName = `star_level_bg_${bg}`;
+    } catch {}
+  }
+  return bgName;
+}
+
 /**
  * 确保一个皮肤的产物就绪并返回挂载入口。
  * @param {string} id 皮肤 bundle 名（changeskin 转场即 action 名）
- * @param {object} ctx 设备侧资源上下文（manifest.js 提供）：{ gameRoot, bundles: Map<名, {size, dir}> }
+ * @param {object} ctx 设备侧资源上下文（manifest.js 提供）：{ gameRoot,
+ *   bundles: Map<名, {size, dir}>, paintingSizes/faceSizes/bgSizes: Map<名, size>,
+ *   depManifest: Map<"painting/<名>", 依赖名[]> }
  * @param {fn} onProgress (pct, label) 进度回调
- * @returns { sessionId, virtualRoot, meta } virtualRoot 供挂载层作 model URL 基座
+ * @returns { sessionId, virtualRoot, meta } virtualRoot 供挂载层作 model URL 基座；
+ *   meta.image = 静态立绘产物是否在会话内（动态皮肤的静态退化 / img 条目本体）
  */
-export async function ensureSkin(id, { gameRoot, bundles }, onProgress) {
+export async function ensureSkin(
+  id,
+  {
+    gameRoot,
+    bundles,
+    paintingSizes = new Map(),
+    faceSizes = new Map(),
+    bgSizes = new Map(),
+    depManifest = new Map(),
+  },
+  onProgress,
+) {
   const dir = id.startsWith("changeskin") ? id : `${charName(id)}/${id}`;
   const entry = bundles.get(id);
-  const bundleSize = entry?.size ?? 0;
+  // 纯静态立绘（img 条目）：设备无动态主包、painting/ 索引有裸名 prefab——主包即
+  // prefab，贴图在散件闭包。静态链恒 png（桌面 extract.js 同约定，不涉 ASTC 直通）
+  const isImageSkin = !entry && paintingSizes.has(id);
+  const bundleSize = isImageSkin
+    ? (paintingSizes.get(id) ?? 0)
+    : (entry?.size ?? 0);
   // ASTC 直通按运行时能力翻转（P2a）：支持则贴图不解码直接喂 GPU，提取零 wasm；
   // 不支持（模拟器等）回退 png 模式。pngEncode 恒传：spine 分支贴图固定 png
-  // （atlas 页名由 .png 键承载），ASTC 页需它解码
-  const textureMode = detectAstcSupport() ? "astc" : "png";
+  // （atlas 页名由 .png 键承载），ASTC 页需它解码；静态立绘恒 png
+  const textureMode = isImageSkin
+    ? "png"
+    : detectAstcSupport()
+      ? "astc"
+      : "png";
 
   // 1) cacheDir 命中：直接水合（跳过提取，消除冷启动卡顿）。
   //    缓存可挂载性：astc 产物仅在支持直通的运行时可挂，不支持则弃缓存重提取
@@ -51,7 +105,9 @@ export async function ensureSkin(id, { gameRoot, bundles }, onProgress) {
     if (textureMode === "astc" || !fileStore.hasAstcTextures(hit)) {
       console.info(`[extract] 缓存命中 ${dir}（${fileStore.sessionFileCount(hit)} 个产物）`);
       // meta 形态与实时提取路径对齐（App.vue 读 meta.type 选入口文件）：缓存路径
-      // 无提取 meta，按产物文件名判别（spine 皮肤的入口是 <id>.spine.json）
+      // 无提取 meta，按产物文件名判别（spine 入口 <id>.spine.json、L2D 入口
+      // <id>.model3.json、静态立绘入口 <id>.image.json）；image 标记静态退化在会话
+      const hasImage = fileStore.sessionHasFile(hit, `${id}.image.json`);
       return {
         sessionId: hit,
         virtualRoot: sessionUrl(hit, dir),
@@ -59,7 +115,10 @@ export async function ensureSkin(id, { gameRoot, bundles }, onProgress) {
         meta: {
           type: fileStore.sessionHasFile(hit, `${id}.spine.json`)
             ? "spine"
-            : "l2d",
+            : fileStore.sessionHasFile(hit, `${id}.model3.json`)
+              ? "l2d"
+              : "image",
+          image: hasImage,
         },
       };
     }
@@ -73,8 +132,10 @@ export async function ensureSkin(id, { gameRoot, bundles }, onProgress) {
   console.info(
     `[extract] 开始 ${id}（主 bundle ${Math.round(bundleSize / 1024 / 1024)}MB，textureMode ${textureMode}）`,
   );
-  const mainBundleBytes = await readWhole(`${gameRoot}/${entry.dir}/${id}`);
-  const resBundleBytes = resEntry
+  let mainBundleBytes = isImageSkin
+    ? await readWhole(`${gameRoot}/AssetBundles/painting/${id}`)
+    : await readWhole(`${gameRoot}/${entry.dir}/${id}`);
+  let resBundleBytes = resEntry
     ? await readWhole(`${gameRoot}/${resEntry.dir}/${id}_res`)
     : null;
   // lua 烘焙源不分形态加载：spine 的显示名与 dragData 也走 ship_skin_template/spinepaintingconst
@@ -91,15 +152,77 @@ export async function ensureSkin(id, { gameRoot, bundles }, onProgress) {
     lua,
     includeInventory: false,
     pngEncode,
-    bundlePath: `${gameRoot}/${entry.dir}/${id}`,
+    bundlePath: isImageSkin
+      ? `${gameRoot}/AssetBundles/painting/${id}`
+      : `${gameRoot}/${entry.dir}/${id}`,
     sink,
     onProgress: progress,
     warn: (msg) => console.warn(`[extract] ${msg}`),
     info: (msg) => console.info(`[extract] ${msg}`),
   });
+  // 主包字节即刻释放（置空解引用）：静态侧副烘只驻留立绘闭包字节（峰值内存两段错开）
+  mainBundleBytes = null;
+  resBundleBytes = null;
+
+  // 带静态退化的动态皮肤：静态侧随主形态一次产出（painting/<id> prefab 在设备索引
+  // 即副烘一次，产物落同一目录——数据驱动，双形态 alt 侧没有 catalog 条目也覆盖）。
+  // img 条目主包即 prefab，不重烘。副烘失败不拖垮主形态（动态产物已就绪，仅静态缺）
+  let sideBaked = false;
+  if (!isImageSkin && !id.startsWith("changeskin") && paintingSizes.has(id)) {
+    try {
+      onProgress?.(2, "静态立绘");
+      const paintingParts = [];
+      for (const part of staticPartsFor(id, depManifest, paintingSizes)) {
+        paintingParts.push({
+          name: part,
+          bytes: await readWhole(`${gameRoot}/AssetBundles/painting/${part}`, (p) =>
+            onProgress?.(Math.round(p.pct * 0.4), `静态立绘·${part}`),
+          ),
+        });
+      }
+      const faceBundleBytes = faceSizes.has(id)
+        ? await readWhole(`${gameRoot}/AssetBundles/paintingface/${id}`)
+        : null;
+      const bgName = resolveBgName(id, lua);
+      const bgBundleBytes =
+        bgName && bgSizes.has(bgName)
+          ? await readWhole(`${gameRoot}/AssetBundles/bg/${bgName}`)
+          : null;
+      if (!paintingParts.length)
+        throw new Error(`缺少立绘贴图包（${id}_tex 等）`);
+      await extractSkin({
+        id,
+        mainBundleBytes: await readWhole(
+          `${gameRoot}/AssetBundles/painting/${id}`,
+          (p) => onProgress?.(Math.round(40 + p.pct * 0.2), "静态立绘·prefab"),
+        ),
+        paintingParts,
+        faceBundleBytes,
+        bgBundleBytes,
+        textureMode: "png",
+        lua,
+        skinRef: id,
+        pngEncode,
+        bundlePath: `${gameRoot}/AssetBundles/painting/${id}`,
+        sink,
+        onProgress: (pct, label) => onProgress?.(pct, `静态立绘·${label}`),
+        warn: (msg) => console.warn(`[extract] ${msg}`),
+        info: (msg) => console.info(`[extract] ${msg}`),
+      });
+      sideBaked = true;
+      console.info(`[extract] 静态退化副烘完成: ${id}`);
+    } catch (e) {
+      console.warn(`[extract] 静态退化副烘失败（动态形态不受影响）: ${e?.message ?? e}`);
+    }
+  }
+
   // bundle 字节在函数返回后由 GC 回收（产物已入 Blob，无需显式释放手段）
   await fileStore.seal(sessionId);
-  return { sessionId, virtualRoot: sessionUrl(sessionId, dir), meta };
+  return {
+    sessionId,
+    virtualRoot: sessionUrl(sessionId, dir),
+    meta: { ...meta, image: meta.type === "image" || sideBaked },
+  };
 }
 
 /** 旧会话回收（换挂揭幕完成后调用）：只动 blob，不动引擎对象 */

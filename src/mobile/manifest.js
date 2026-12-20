@@ -8,35 +8,105 @@
 
 import { Capacitor } from "@capacitor/core";
 import { CATALOG, MODELS } from "../catalog.js";
-import { parseLive2dNames, parseSpinePaintings, readBundleNames } from "../../scripts/catalog_core.js";
+import {
+  parseImagePaintings,
+  parseLive2dNames,
+  parseSpinePaintings,
+  readBundleNames,
+} from "../../scripts/catalog_core.js";
 import { resolveCatalog, regenCatalog } from "./catalog.js";
-import { findGameRoot, listDir, readGameIndex, readIndexText, readText } from "./shizuku.js";
+import {
+  findGameRoot,
+  listDir,
+  readFileBytes,
+  readGameIndex,
+  readIndexText,
+  readText,
+} from "./shizuku.js";
 
-
-/** 设备侧资源上下文（提取编排消费）：{ gameRoot, bundles: Map<名, {size, dir}>, spineIndex: Map } */
+/** 设备侧资源上下文（提取编排消费）：{ gameRoot, bundles: Map<名, {size, dir}>,
+ * paintingSizes/faceSizes/bgSizes: Map<名, size>, depManifest: Map<"painting/<名>", 依赖名[]> } */
 let deviceCtx = null;
 
 export function getDeviceContext() {
   return deviceCtx;
 }
 
+// hashes.csv 行匹配：paintingface/<名> 与 bg/<名> 段（与桌面 pull_bundles.js readFaceIndex/
+// readBgIndex 同语义）；hashes.csv 不含 painting/ 段，静态立绘主索引在 hashes-painting.csv
+const parseFaceIndex = (csv) => parseIndexRows(csv, "paintingface");
+const parseBgIndex = (csv) => parseIndexRows(csv, "bg");
+
+function parseIndexRows(csv, prefix) {
+  const sizes = new Map();
+  for (const line of csv.split("\n")) {
+    const m = line.match(new RegExp(`^${prefix}/([^,]+),(\\d+)`));
+    if (m) sizes.set(m[1], Number(m[2]));
+  }
+  return sizes;
+}
+
+// hashes-painting.csv 全部条目 -> Map<名, size>（<名> 裸名 prefab + <名>_tex/<名>_rw_tex
+// 等散件贴图包混在同一目录；与桌面 pull_bundles.js readPaintingIndex 同语义）
+function parsePaintingIndex(csv) {
+  return parseIndexRows(csv, "painting");
+}
+
 /** 目录对象落 CATALOG：state 按设备 bundle 现状合并。首灌清空 MODELS 重填（就绪
  * 条目由 markReady 注入）；重排重灌传 resetReady=false——期间用户可能已拉取皮肤，
  * markReady 登记的就绪条目不得被清掉 */
-function applyCatalog(catalog, bundles, resetReady = true) {
+function applyCatalog(catalog, bundles, index, resetReady = true) {
   CATALOG.version = catalog?.version ?? "";
   if (resetReady) MODELS.splice(0, MODELS.length);
   CATALOG.entries = (catalog?.entries ?? []).map((e) => ({
     ...e,
-    state: bundles.has(e.painting) ? "cached" : "remote",
+    state: resourceState(e, bundles, index),
   }));
 }
 
+// 设备资源在盘判定（对齐桌面 classifyState 的 cached 语义）：
+// 动态条目看主 bundle（live2d/spinepainting 目录名）；img 条目看静态侧闭包
+// （painting prefab + 散件贴图包 + 档案页背景包，与桌面 bundlesReady 的 img 闭包同约定）
+function resourceState(entry, bundles, index) {
+  if (bundles.has(entry.painting)) return "cached";
+  if (!entry.img) return "remote";
+  const { paintingSizes, bgSizes, depManifest } = index;
+  if (!paintingSizes?.has(entry.painting)) return "remote";
+  const parts = depManifest?.get(`painting/${entry.painting}`) ?? [];
+  const texParts = parts.length
+    ? parts.filter((d) => d.startsWith("painting/") && !d.includes("_hx"))
+    : [`${entry.painting}_tex`];
+  if (texParts.some((d) => !paintingSizes.has(d.slice(9)))) return "remote";
+  if (entry.bgBundle && !bgSizes?.has(entry.bgBundle)) return "remote";
+  return "cached";
+}
+
+// 设备依赖表（AssetBundles/dependencies，CompatibilityAssetBundleManifest）：bundle 名 ->
+// 依赖 bundle 名数组。字节进内存解析（与桌面 readDependenciesManifest 同构，浏览器侧无
+// node:fs，走 loadBundleFromBytes）。文件缺失/解析失败返回空表（散件闭包退化为只拉 <名>_tex）。
+async function readDependencyManifest(gameRoot) {
+  try {
+    const { loadBundleFromBytes } = await import("../../scripts/extract/core/bundle.js");
+    const bytes = await readFileBytes(`${gameRoot}/AssetBundles/dependencies`);
+    const bundle = await loadBundleFromBytes(bytes);
+    const info = bundle.byClass("MonoBehaviour")[0];
+    if (!info) return new Map();
+    const tree = bundle.readTypetree(info);
+    const out = new Map();
+    for (let i = 0; i < (tree.m_Keys ?? []).length; i++)
+      out.set(tree.m_Keys[i], tree.m_Values[i]?.m_Dependencies ?? []);
+    return out;
+  } catch (e) {
+    console.warn(`[manifest] 依赖表解析失败（${e.message}），散件闭包退化`, e);
+    return new Map();
+  }
+}
+
 /**
- * 初始化设备清单：探测游戏目录 + 列 bundle + hashes.csv 一次读全（CRC 对账信号 +
- * live2d/spinepainting 名单段），经目录同步层决议目录来源并填充 CATALOG.entries
- * （state: cached/remote）。对账不一致（首启/换机/游戏更新过）时重排目录：首启
- * 阻塞蒙版（regenCatalog 内部走 catalogStatus），更新走后台重排不阻塞挂载。
+ * 初始化设备清单：探测游戏目录 + 列 bundle + 索引一次读全（CRC 对账信号 +
+ * live2d/spinepainting 名单段 + 静态立绘索引 + 依赖表），经目录同步层决议目录来源并
+ * 填充 CATALOG.entries（state: cached/remote）。对账不一致（首启/换机/游戏更新过）时
+ * 重排目录：首启阻塞蒙版（regenCatalog 内部走 catalogStatus），更新走后台重排不阻塞挂载。
  * 失败时 entries 为空（侧栏空渲染）。
  */
 export async function initManifest() {
@@ -47,7 +117,9 @@ export async function initManifest() {
     return;
   }
   // 设备侧 bundle 双目录：L2D 在 AssetBundles/live2d/、spine 在 AssetBundles/spinepainting/
-  //（含 <painting>_res 依赖对）。bundles: Map<名字, {size, dir}>，提取编排按 dir 拼路径
+  //（含 <painting>_res 依赖对）。bundles: Map<名字, {size, dir}>，提取编排按 dir 拼路径。
+  // 静态立绘 bundle（painting/paintingface/bg 三目录）不进本表：裸名 prefab 与动态主包
+  // 撞名，改由索引 Maps（paintingSizes 等）承载，提取编排按固定目录拼路径
   const bundles = new Map();
   for (const [dir, entries] of [
     ["AssetBundles/live2d", await listDir(`${root.root}/AssetBundles/live2d`)],
@@ -58,14 +130,19 @@ export async function initManifest() {
         bundles.set(e.name, { size: e.size, dir });
     }
   }
-  // hashes.csv 数 MB 级，一次读全：CRC 对账 + spine 名单。L2D 名单走
+  // hashes.csv 数 MB 级，一次读全：CRC 对账 + spine/face/bg 名单段。L2D 名单走
   // hashes-live2d.csv（与桌面 pull_bundles --index 同款类别索引；实测 0.0.1620 设备的
   // hashes.csv 总索引不含 live2d/ 段），文件缺失再兜底解析总索引的 live2d/ 行
   let deviceIndex = null;
   let spineIndex = new Map();
+  let paintingSizes = new Map();
+  let faceSizes = new Map();
+  let bgSizes = new Map();
   try {
     const { text, crc32, spineIndex: names } = await readGameIndex(root.root);
     spineIndex = names;
+    faceSizes = parseFaceIndex(text);
+    bgSizes = parseBgIndex(text);
     let live2dNames = [];
     try {
       live2dNames = readBundleNames(await readIndexText(`${root.root}/hashes-live2d.csv`));
@@ -83,6 +160,32 @@ export async function initManifest() {
   } catch (e) {
     console.warn("[manifest] hashes.csv 读取失败（spine 名单与目录对账缺失）", e);
   }
+  // 静态立绘索引（painting/ 类别专属索引，缺失 = 老客户端，静态形态整体不落）
+  let imagePaintings = new Set();
+  if (deviceIndex) {
+    try {
+      const paintingCsv = await readIndexText(`${root.root}/hashes-painting.csv`);
+      paintingSizes = parsePaintingIndex(paintingCsv);
+      imagePaintings = parseImagePaintings(paintingCsv);
+    } catch {
+      console.info("[manifest] hashes-painting.csv 缺失，静态立绘条目不落");
+    }
+  }
+  // 依赖表（散件闭包源）：目录重排的 parts 字段与提取编排共用；失败退化空表
+  const depManifest = await readDependencyManifest(root.root);
+  // imageParts：painting/<名> 的依赖闭包（剥前缀、剔 _hx），静态立绘散件清单
+  const imageParts = new Map();
+  for (const [key, deps] of depManifest) {
+    if (!key.startsWith("painting/")) continue;
+    const list = deps
+      .filter((d) => d.startsWith("painting/") && !d.includes("_hx"))
+      .map((d) => d.slice(9));
+    if (list.length) imageParts.set(key.slice(9), list);
+  }
+  if (deviceIndex) {
+    deviceIndex.imagePaintings = imagePaintings;
+    deviceIndex.imageParts = imageParts;
+  }
   // 版本串（Live2D 资源版本，桌面管线同款 version-live2d.txt）；缺失按未知处理
   if (deviceIndex) {
     try {
@@ -91,31 +194,35 @@ export async function initManifest() {
       deviceIndex.version = "";
     }
   }
-  deviceCtx = { gameRoot: root.root, bundles, spineIndex };
+  deviceCtx = { gameRoot: root.root, bundles, spineIndex, paintingSizes, faceSizes, bgSizes, depManifest };
+  const indexCtx = { paintingSizes, bgSizes, depManifest };
 
   if (deviceIndex) {
     const { catalog, needsRegen } = await resolveCatalog(deviceIndex);
-    applyCatalog(catalog, bundles);
+    applyCatalog(catalog, bundles, indexCtx);
     console.info(
-      `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
+      `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}，painting 索引 ${paintingSizes.size}），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
     );
     // 后台重排：重排完成把新目录重灌 CATALOG（MODELS 就绪条目保留，state 重算）
     if (needsRegen) {
       regenCatalog(deviceIndex).then((next) => {
-        if (next) applyCatalog(next, bundles, false);
+        if (next) applyCatalog(next, bundles, indexCtx, false);
       });
     }
   } else {
-    applyCatalog(null, bundles);
+    applyCatalog(null, bundles, indexCtx);
     console.info(
       `[manifest] 设备 bundle ${bundles.size} 个，目录不可用（无对账信号，侧栏空）`,
     );
   }
 }
 
-/** 产物就绪登记：提取/水合完成后把条目转入 MODELS（侧栏转绿可加载） */
-export function markReady(id, name, url) {
+/** 产物就绪登记：提取/水合完成后把条目转入 MODELS（侧栏转绿可加载）。静态退化产物
+ * 在盘时随条目登记 staticUrl（App.vue 的动态立绘开关据此挂当前侧静态立绘） */
+export function markReady(id, name, url, staticUrl = null) {
+  const entry = { id, name, url };
+  if (staticUrl) entry.staticUrl = staticUrl;
   const i = MODELS.findIndex((m) => m.id === id);
-  if (i >= 0) MODELS.splice(i, 1, { id, name, url });
-  else MODELS.push({ id, name, url });
+  if (i >= 0) MODELS.splice(i, 1, entry);
+  else MODELS.push(entry);
 }

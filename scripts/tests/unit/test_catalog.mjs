@@ -29,6 +29,7 @@ const TEMPLATE_TEXT = [
   '\tpainting = "aersasi_3",',
   "\tship_group = 80503,",
   "\tskin_type = 4,",
+  "\tbg = 109101,",
   "\tid = 201113",
   "}",
   "_G.pg.base.ship_skin_template[300001] = {",
@@ -103,6 +104,7 @@ const templates = readAllSkinTemplates(TEMPLATE_TEXT);
 eq("条目数", templates.length, 10);
 eq("文件序首条 id", templates[0].id, 201113);
 eq("name 字段", templates[0].name, "圣宵之鬼的微醺");
+eq("bg 字段归一数值（0/缺省 = null）", templates[0].bg, 109101);
 check("含转义引号条目正常解析不崩", templates[0].painting === "aersasi_3");
 eq("空 painting 保留待过滤", templates[6].painting, "");
 
@@ -184,6 +186,7 @@ eq("交集条目全字段", byPainting.aersasi_3, {
   ship_group: 80503,
   skin_id: 201113,
   camp: 1,
+  bgBundle: "star_level_bg_109101",
 });
 check(
   "同 painting 取文件序首条",

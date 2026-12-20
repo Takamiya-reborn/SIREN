@@ -13,7 +13,7 @@
 | 动作播放、挂载、交互、物理、视线等运行时行为 | [runtime.md](runtime.md) |
 | 静态立绘运行时（取景、背景 cover、表情换脸、注入语义） | [static-image.md](static-image.md) |
 | 皮肤小游戏（type 13 从动轮 / 15/16 下棋 / 棋盘清盘 / C# 参数覆盖语义） | [minigames.md](minigames.md) |
-| mobile 分支（Android 壳、提取后端、Shizuku 桥、目录自动重排等移动端任务） | [mobile.md](mobile.md) |
+| mobile 分支（Android 壳、提取后端、Shizuku 桥、目录自动重排、静态形态链等移动端任务） | [mobile.md](mobile.md) |
 | 已知根因对照（现象 → 机制） | [traps.md](traps.md) |
 | 测试命令、布局与编写要求 | [testing.md](testing.md) |
 | 代码风格、资产边界、提交消息（CM）、分支工作流（main/mobile 铁律）等项目约定 | [conventions.md](conventions.md) |

@@ -97,7 +97,8 @@ function parseSpineIndex(csv) {
 }
 
 // hashes.csv 数 MB 级，binder 事务有 ~1MB 缓冲上限，必须走分块 readChunk 拼装，不能用 readText
-async function readFileBytes(path) {
+// （dependencies 等二进制索引文件也走这里，导出供清单层消费）
+export async function readFileBytes(path) {
   const chunks = [];
   await readBundle(path, { onChunk: (bytes) => chunks.push(bytes) });
   const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));

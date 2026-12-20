@@ -1,7 +1,8 @@
 # 静态立绘运行时（取景、背景、表情、注入）
 
 纯静态立绘（painting 散件拼装）的查看器运行时链（`src/image/mount/imageMount.js`）与
-游戏端对应机制。烘焙产物格式见 extract.md「纯静态立绘」节，资源结构见 docs/unpack.md 3.6。
+游戏端对应机制。烘焙产物格式见 extract.md「纯静态立绘」节，资源结构见 docs/unpack.md 3.6；
+mobile 分支的提取编排/目录接入见 mobile.md「静态形态链」。
 
 ## 取景定案（2026-12-19 用户定稿）
 
