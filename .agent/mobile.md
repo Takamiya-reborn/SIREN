@@ -12,9 +12,10 @@
 
 ## 目录自动重排（游戏更新适配）
 
-- 启动对账（src/mobile/manifest.js）：`readGameIndex` 一次读全设备 hashes.csv（text + crc32 + spine 名单），以 **CRC32 + version-live2d.txt 版本串 + CATALOG_SHAPE** 三元对账 IndexedDB（siren-lua 库 files store，键 `catalogJson`/`catalogMeta`，src/mobile/catalog.js `resolveCatalog`）。CATALOG_SHAPE 是目录形态版本（buildCatalog 落 img/static/bgBundle 等新字段时递增）——游戏未更新而 APK 更新过时，旧形态 IDB 目录也强制重排一次。一致零开销零重排；不一致或无产物 → `regenCatalog`（首启/换机 = 阻塞蒙版重排，游戏更新 = 后台重排不阻塞挂载）。
+- 启动对账（src/mobile/manifest.js）：`readGameIndex` 一次读全设备 hashes.csv（text + crc32 + spine 名单），以 **CRC32 + version-live2d.txt 版本串 + CATALOG_SHAPE** 三元对账 IndexedDB（siren-lua 库 files store，键 `catalogJson`/`catalogMeta`，src/mobile/catalog.js `resolveCatalog`）。CATALOG_SHAPE 是目录形态版本（buildCatalog 落 img/static/bgBundle/character/type 等新字段时递增，现值 3）——游戏未更新而 APK 更新过时，旧形态 IDB 目录也强制重排一次。一致零开销零重排；不一致或无产物 → `regenCatalog`（首启/换机 = 阻塞蒙版重排，游戏更新 = 后台重排不阻塞挂载）。
 - **L2D 名单源 = hashes-live2d.csv**（桌面 pull_bundles --index 同款类别索引，shizuku.js `readIndexText` 分块读）；设备 hashes.csv 总索引**不含 live2d/ 段**（0.0.1620 实测 0 行），总索引 live2d 段只作兜底。spine 名单 = 总索引 spinepainting/ 段（parseSpinePaintings 剔 _res/_asmr）。
-- 静态形态目录源（initManifest 增读，缺任一按空表退化）：hashes-painting.csv 全条目 → paintingSizes（裸名 prefab + `<名>_tex` 散件混在同一目录）；hashes.csv 的 paintingface//bg/ 段 → faceSizes/bgSizes；**AssetBundles/dependencies 依赖表**（Shizuku 分块读字节 → `loadBundleFromBytes` + `readTypetree` m_Keys/m_Values，浏览器侧无 node:fs、与桌面 readDependenciesManifest 同构）→ depManifest。imagePaintings/imageParts 进 buildCatalog 8 参，条目落 static/staticParts/img/parts/bgBundle（lua.js readAllSkinTemplates 补采模板 bg 字段，App 侧 bgBundle 有源）。
+- 静态形态目录源（initManifest 增读，缺任一按空表退化）：hashes-painting.csv 全条目 → paintingSizes（裸名 prefab + `<名>_tex` 散件混在同一目录）；hashes.csv 的 paintingface//bg/ 段 → faceSizes/bgSizes；**AssetBundles/dependencies 依赖表**（Shizuku 分块读字节 → `loadBundleFromBytes` + `readTypetree` m_Keys/m_Values，浏览器侧无 node:fs、与桌面 readDependenciesManifest 同构）→ depManifest。imagePaintings/imageParts 进 buildCatalog，条目落 static/staticParts/img/parts/bgBundle（lua.js readAllSkinTemplates 补采模板 bg 字段，App 侧 bgBundle 有源）。
+- **目录字段与桌面同语义**（2026-12-21 接入）：regenCatalog 把 shipDataStatistics Lua 文本经 catalog_core.js `readCharacters`/`readTypes`/`readDockGroups`（与 `readCamps` 同款条目头切块）解析出舰名/舰种/dock 判据三表喂 buildCatalog——侧栏卡片落 character/type 标注（舰名搜索同源生效）、NPC 立绘/CG/遗留模板按 dock 判据剔除，与桌面 decodeSharecfg 直解路径（`charactersFromSharecfg` 等四函数）语义逐一对齐；statistics 表缺失按空表降级、判据旁路。
 - 重排 = 居中蒙版阻断（App.vue `catalog-mask`，发起于挂载前故首帧即盖，重排期间禁止操作）：网络优先拉 Lua 三表（lua.js `loadCatalogLua`：网络 → IDB → 随包三层回退）→ `scripts/catalog_core.js` `buildCatalog`（纯函数，gen_catalog.js 同源下沉、无 node:*，compareSkinNames 也迁此，dev/models.js re-export 兼容）→ 产物进 IDB。成功展示 1.5s 放行；失败蒙版出「仍要继续」出口（防离线锁死），元数据不写、下次启动自愈重试。
 - 目录不随包（与桌面端「目录设备侧生成」定案对齐，public/catalog.json 已出库）：`resolveCatalog` 简化为 IDB 产物 → 无产物即重排；新装/换机首启在启动准备窗口（initManifest 采集版本串 + CRC 对账之后）阻塞完成一次本地重排，随包 Lua 基线（public/lua/）+ 设备 bundle 名单即可离线完成，不依赖网络。
 - 边界定案：重排重灌 `applyCatalog(resetReady=false)` 保 MODELS 就绪条目（重排期间拉取的皮肤不得被清，清了已挂载皮肤会从侧栏消失）；重排单飞（唯一入口 initManifest）；catalogJson/meta 分两条写，被杀缺 meta 下次自动重排。
@@ -25,8 +26,8 @@
 ## 静态形态链（2026-12-20 适配，待实机复测）
 
 - 提取编排（extractor.js `ensureSkin`）三分支：img 条目（设备无动态主包且 paintingSizes 有裸名 prefab）主包 = `AssetBundles/painting/<id>`、textureMode 恒 png（静态链与桌面 extract.js 同约定，不涉 ASTC 直通）；动态皮肤在 `paintingSizes.has(id)` 时主提取后**副烘**静态退化——第二次 extractSkin（prefab 作主包、散件闭包 = depManifest `painting/<id>` painting/ 前缀项剔 _hx 缺省回退 `<名>_tex`、face/bg 按索引在盘判定、bgBundle 名 catalog 优先模板 bg 字段回退），产物 sink 进同一会话目录；changeskin 不副烘。副烘失败仅 warn，动态形态产物已就绪不受影响。
-- 缓存水合（cacheDir 命中路径）按产物文件名判型补全：spine.json → model3.json → image.json 三级，`meta.image` 标记静态退化产物在会话（动态皮肤与 image.json 共存时 type 仍按动态入口）。
-- App 接线（App.vue `pullMobile`）：markReady 对动态形态登记 staticUrl（img 条目不登记——对齐桌面 scanModels，避免 img 条目冒出多余动态开关）；`form:'ani'` 烘完接 setSide('ani')、`form:'static'` 接 setDynamic(false)，均带 altPaintings 归属校验（提取期间切走皮肤不串写）。
+- 缓存水合（cacheDir 命中路径）按产物文件名判型补全：spine.json → model3.json → image.json 三级，`meta.image` 标记静态退化产物在会话（动态皮肤与 image.json 共存时 type 仍按动态入口）、`meta.thumb` 标记缩略图在会话（与实时提取路径对齐）。
+- App 接线（App.vue `pullMobile`）：markReady 对动态形态登记 staticUrl（img 条目不登记——对齐桌面 scanModels，避免 img 条目冒出多余动态开关）+ 侧栏缩略图 thumb（extractor 两条返回路径 `fileStore.sessionHasFile(<会话>, '<id>.thumb.png')` 探测后随 meta 带出，静态立绘卡片立绘位接通）；`form:'ani'` 烘完接 setSide('ani')、`form:'static'` 接 setDynamic(false)，均带 altPaintings 归属校验（提取期间切走皮肤不串写）。
 - 内存注意：静态侧闭包字节（prefab+散件+face+bg）整读同驻内存，主包字节在副烘前置空解引用使峰值两段错开；闭包总和大的皮肤（rw 多层）对主进程 Java 堆 256MB 有 OOM 距离，真机峰值未实测。
 - 老客户端旁路：hashes-painting.csv 缺失时 paintingSizes 为空表 → 目录无 static/img 条目、副烘判定恒假，行为与静态功能合入前一致。
 
