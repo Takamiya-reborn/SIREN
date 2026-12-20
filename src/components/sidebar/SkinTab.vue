@@ -35,6 +35,32 @@ const {
   showFilters,
   filterActive,
 } = useSkinFilters(toRef(props, 'tabs'))
+
+// 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画
+function checkRoll(el) {
+  const over = el.scrollWidth - el.clientWidth
+  if (over > 1) {
+    el.classList.add('overflowing')
+    el.style.setProperty('--roll-shift', `${-over - 6}px`)
+  } else {
+    el.classList.remove('overflowing')
+  }
+}
+
+const rollObserver = new ResizeObserver((entries) => {
+  for (const entry of entries) checkRoll(entry.target)
+})
+
+const vRoll = {
+  mounted(el) {
+    checkRoll(el)
+    rollObserver.observe(el)
+  },
+  updated: checkRoll,
+  unmounted(el) {
+    rollObserver.unobserve(el)
+  },
+}
 </script>
 
 <template>
@@ -105,8 +131,8 @@ const {
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">
-                    <span class="label">{{ tab.label ?? tab.id }}</span>
-                    <span v-if="tab.character" class="character">{{ tab.character }}</span>
+                    <span class="label" v-roll><span class="roll">{{ tab.label ?? tab.id }}</span></span>
+                    <span v-if="tab.character" class="character" v-roll><span class="roll">{{ tab.character }}</span></span>
                   </span>
                 </span>
               </button>
@@ -537,5 +563,31 @@ const {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* 超宽名字来回滚动：位移量是 v-roll 实测的溢出值，端点各停留一段便于读全名；
+   内层 .roll 承担位移（外层 transform 会连裁剪框一起搬走），滚动态关掉省略号 */
+.label.overflowing,
+.character.overflowing {
+  text-overflow: clip;
+}
+
+.overflowing .roll {
+  display: inline-block;
+  animation: roll 9s ease-in-out infinite;
+}
+
+@keyframes roll {
+  0%, 20% {
+    transform: translateX(0);
+  }
+
+  45%, 65% {
+    transform: translateX(var(--roll-shift, 0px));
+  }
+
+  90%, 100% {
+    transform: translateX(0);
+  }
 }
 </style>
