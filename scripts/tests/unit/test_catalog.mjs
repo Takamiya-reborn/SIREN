@@ -4,6 +4,7 @@ import { suite } from "../helpers/suite.mjs";
 import {
   buildCatalog,
   campsFromSharecfg,
+  parseImagePaintings,
   parseLive2dNames,
   parseSpinePaintings,
   templatesFromSharecfg,
@@ -12,6 +13,7 @@ import {
   bundlesReady,
   classifyState,
   isAniPainting,
+  isImgPainting,
   pullPaintings,
   resolveCatalogEntry,
 } from "../../dev/api.js";
@@ -74,6 +76,12 @@ const TEMPLATE_TEXT = [
   "\tship_group = 70000,",
   "\tid = 700001",
   "}",
+  "_G.pg.base.ship_skin_template[900001] = {",
+  '\tname = "？？？",',
+  '\tpainting = "special_p",',
+  "\tship_group = 90000,",
+  "\tid = 900001",
+  "}",
 ].join("\n");
 
 // 对齐 scripts/dev/models.js nameClass 的首字符类别（测试自足，不依赖私有实现）
@@ -92,7 +100,7 @@ function classOf(ch) {
 
 section("readAllSkinTemplates");
 const templates = readAllSkinTemplates(TEMPLATE_TEXT);
-eq("条目数", templates.length, 9);
+eq("条目数", templates.length, 10);
 eq("文件序首条 id", templates[0].id, 201113);
 eq("name 字段", templates[0].name, "圣宵之鬼的微醺");
 check("含转义引号条目正常解析不崩", templates[0].painting === "aersasi_3");
@@ -226,6 +234,12 @@ check(
   "无版本号时省略 version 字段",
   !("version" in buildCatalog(templates, bundles, undefined)),
 );
+check(
+  "特殊条目（skin_id>=900000，未实装占位/NPC）整层剔除",
+  buildCatalog(templates, ["aersasi_3", "special_p"], undefined).entries.every(
+    (e) => e.painting !== "special_p",
+  ),
+);
 // spinepainting 名单与 live2d 索引可能重合（两栖皮肤）：单条目兼落 ani，l2d 形态来自 live2d 收录
 const spineCatalog = buildCatalog(
   templates,
@@ -260,6 +274,79 @@ check(
   "spinepainting 剔除 _res/_asmr、忽略跨目录（_hx 由 buildCatalog 层剔除）",
   spineSet.size === 2 && spineSet.has("ph_ship") && spineSet.has("ph_ship_hx"),
 );
+
+// 静态立绘名单（hashes-painting.csv 的 <名>_tex；裸名 prefab 与 _n/_rw 辅助资源不收录）
+const imageSet = parseImagePaintings(
+  "painting/img_p_tex,2322142,ab\npainting/img_p,7666,ab\npainting/img_n,7304,ab\npainting/img_p_rw_tex,1745841,ab\npainting/2b_2_tex,2322142,ab\n",
+);
+check(
+  "painting 名单只取 _tex 贴图 bundle、剥后缀（_rw 等非皮肤名由 buildCatalog 模板命中过滤）",
+  imageSet.size === 3 &&
+    imageSet.has("img_p") &&
+    imageSet.has("img_p_rw") &&
+    imageSet.has("2b_2") &&
+    !imageSet.has("img_n"),
+);
+const imgCatalog = buildCatalog(
+  templates,
+  ["aersasi_3", "img_dyn"],
+  undefined,
+  new Map(),
+  new Map(),
+  new Set(["img_dyn"]),
+  new Set(["basis", "img_dyn", "img_no_tpl"]),
+);
+const imgByName = Object.fromEntries(
+  imgCatalog.entries.map((e) => [e.painting, e]),
+);
+check(
+  "painting 名单条目落 img 标记且 l2d:false",
+  imgByName.basis?.img === true && imgByName.basis?.l2d === false,
+);
+check(
+  "img 条目 parts 缺省回退 <名>_tex",
+  JSON.stringify(imgByName.basis?.parts) === JSON.stringify(["basis_tex"]),
+);
+const partsCatalog = buildCatalog(
+  templates,
+  ["aersasi_3"],
+  undefined,
+  new Map(),
+  new Map(),
+  new Set(),
+  new Set(["basis"]),
+  new Map([["basis", ["basis_tex", "basis_rw_tex"]]]),
+);
+check(
+  "img 条目 parts 取依赖闭包清单",
+  JSON.stringify(
+    partsCatalog.entries.find((e) => e.painting === "basis")?.parts,
+  ) === JSON.stringify(["basis_tex", "basis_rw_tex"]),
+);
+check(
+  "动态皮肤的静态退化图不单独立目",
+  imgCatalog.entries.filter((e) => e.painting === "img_dyn").length === 1 &&
+    imgByName.img_dyn?.ani === true &&
+    imgByName.img_dyn?.img === undefined,
+);
+check("模板不在册的 painting 不收录", imgByName.img_no_tpl === undefined);
+check("非皮肤 painting（无模板命中）不收录", !("2b_2" in imgByName));
+// 同名条目：静态立绘不并入动态条目（形态开关/拉取路径按 ani 语义装配）
+const crossCatalog2 = buildCatalog(
+  templates,
+  ["dup_1"],
+  undefined,
+  new Map(),
+  new Map(),
+  new Set(),
+  new Set(["dup_2"]),
+);
+check(
+  "同名静态立绘与动态条目不合并",
+  crossCatalog2.entries.filter((e) => e.name === "同名").length === 2 &&
+    crossCatalog2.entries.find((e) => e.painting === "dup_2")?.img === true,
+);
+
 const firstChars = catalog.entries.map((e) => e.name[0]);
 check(
   "首字符类别单调不减（符号→数字→字母→汉字）",
@@ -292,6 +379,22 @@ const formCatalog = {
     { painting: "skin_l", name: "双形态", ani: true, altPaintings: ["skin_s"] },
     { painting: "skin_ani", name: "纯 ani", ani: true, l2d: false },
     { painting: "skin_only", name: "纯 l2d" },
+    {
+      painting: "skin_img",
+      name: "纯立绘",
+      img: true,
+      l2d: false,
+      parts: ["skin_img_tex"],
+      bgBundle: "skin_img_bg",
+    },
+    {
+      painting: "skin_dyn",
+      name: "ani带静态",
+      ani: true,
+      l2d: false,
+      static: true,
+      staticParts: ["skin_dyn_tex"],
+    },
   ],
 };
 eq("基底名命中", resolveCatalogEntry(formCatalog, "skin_l")?.name, "双形态");
@@ -319,9 +422,18 @@ check(
   isAniPainting(formCatalog, "ghost") === false,
 );
 
+// 静态立绘拉取路径判定：img 条目走 painting/<名>_tex
+check(
+  "img 条目走 painting 拉取",
+  isImgPainting(formCatalog, "skin_img") === true,
+);
+check("l2d 条目非 img", isImgPainting(formCatalog, "skin_only") === false);
+check("不在目录非 img", isImgPainting(formCatalog, "ghost") === false);
+
 section("bundlesReady");
-// 临时目录注入 + 远端大小 stub：l2d 只查主 bundle，ani 需主 bundle + _res 依赖对，
+// 临时目录注入 + 远端大小 stub：l2d/img 只查主 bundle，ani 需主 bundle + _res 依赖对，
 // 且本地字节数必须与索引远端大小一致（设备侧重导过时本地旧包不得以"在盘"名义混过）
+// kind 约定与 api.js 一致："l2d"/"ani"=主包、"aniRes"=spine 的 _res、"img"=静态立绘贴图包
 const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 const { join } = await import("node:path");
@@ -331,15 +443,56 @@ const SIZES = {
   skin_s: 200,
   skin_s_res: 2000,
   skin_ani_res: 3000,
+  skin_img_painting: 500,
+  skin_img_tex: 500,
+  skin_img_bg: 400,
+  skin_dyn: 600,
+  skin_dyn_painting: 500,
+  skin_dyn_tex: 500,
 };
 for (const [f, size] of Object.entries(SIZES))
   writeFileSync(join(bundlesDir, f), Buffer.alloc(size));
-const sizeOf = (painting, res) =>
-  SIZES[res ? `${painting}_res` : painting] ?? null;
+const sizeOf = (painting, kind) =>
+  kind === "aniRes"
+    ? (SIZES[`${painting}_res`] ?? null)
+    : (SIZES[painting] ?? null);
 eq(
   "l2d 主 bundle 在盘且大小一致即就绪",
   bundlesReady(formCatalog, ["skin_only"], bundlesDir, sizeOf),
   true,
+);
+check(
+  "ani 新结构 + 静态侧闭包齐全即就绪",
+  bundlesReady(formCatalog, ["skin_dyn"], bundlesDir, sizeOf) === true,
+);
+rmSync(join(bundlesDir, "skin_dyn_painting"));
+check(
+  "ani 新结构缺静态侧闭包不就绪",
+  bundlesReady(formCatalog, ["skin_dyn"], bundlesDir, sizeOf) === false,
+);
+writeFileSync(join(bundlesDir, "skin_dyn_painting"), Buffer.alloc(500));
+check(
+  "img 散件闭包（prefab+parts+背景包）全部在盘且大小一致即就绪",
+  bundlesReady(formCatalog, ["skin_img"], bundlesDir, sizeOf) === true,
+);
+writeFileSync(join(bundlesDir, "skin_img_bg"), Buffer.alloc(399));
+check(
+  "img 背景包大小与索引不符不就绪",
+  bundlesReady(formCatalog, ["skin_img"], bundlesDir, sizeOf) === false,
+);
+writeFileSync(join(bundlesDir, "skin_img_bg"), Buffer.alloc(400));
+writeFileSync(join(bundlesDir, "skin_img_tex"), Buffer.alloc(499));
+check(
+  "img 散件包大小与索引不符不就绪",
+  bundlesReady(formCatalog, ["skin_img"], bundlesDir, sizeOf) === false,
+);
+writeFileSync(join(bundlesDir, "skin_img_tex"), Buffer.alloc(500));
+// 索引查不到散件包大小（保守不就绪）
+check(
+  "img 散件包索引缺失不就绪",
+  bundlesReady(formCatalog, ["skin_img"], bundlesDir, (p, k) =>
+    k === "img" && p === "skin_img_tex" ? null : sizeOf(p, k),
+  ) === false,
 );
 check(
   "缺 bundle 不就绪",
@@ -365,7 +518,8 @@ check(
 );
 // 9.8 新结构：索引无 _res 条目（骨架并入主包）且本地无 _res → 就绪
 rmSync(join(bundlesDir, "skin_s_res"));
-const sizeOfNew = (painting, res) => (res ? null : (SIZES[painting] ?? null));
+const sizeOfNew = (painting, kind) =>
+  kind === "aniRes" ? null : (SIZES[painting] ?? null);
 check(
   "ani 新结构（索引无 _res、本地无 _res）就绪",
   bundlesReady(formCatalog, ["skin_s"], bundlesDir, sizeOfNew) === true,
@@ -402,6 +556,11 @@ eq(
   "纯 ani 条目只拉基底",
   pullPaintings(formCatalog.entries[1], none).join(","),
   "skin_ani",
+);
+eq(
+  "纯立绘条目只拉基底",
+  pullPaintings(formCatalog.entries[3], none).join(","),
+  "skin_img",
 );
 eq(
   "已烘焙的侧跳过（形态开关补拉 alt 时基底不重拉）",

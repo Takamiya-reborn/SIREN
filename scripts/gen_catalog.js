@@ -1,5 +1,5 @@
 // 皮肤目录生成：ship_skin_template 与 hashes-live2d.csv（L2D）+ hashes.csv 的
-// spinepainting/ 名单（Ani）取交集 -> public/catalog.json
+// spinepainting/ 名单（Ani）+ hashes-painting.csv 的 <名>_tex 名单（静态立绘）取交集 -> public/catalog.json
 // （显示名 -> bundle 名映射，设备侧生成的本地产物，不入库；供前端目录列表与拉取白名单使用）。
 // 构建语义在 catalog_core.js（纯函数，App 内目录重排共用），本文件只做 fs 读取与落盘。
 //
@@ -14,10 +14,12 @@
 // 缺脚本包时占位符保留原样。
 //
 // 其余前置:
-//     node scripts/pull_bundles.js --index     # .tmp/hashes-live2d.csv、.tmp/version-live2d.txt、.tmp/hashes.csv
+//     node scripts/pull_bundles.js --index     # .tmp/hashes-live2d.csv、.tmp/version-live2d.txt、.tmp/hashes.csv、.tmp/hashes-painting.csv
 //
 // 过滤判据是 painting 与设备侧 bundle 索引精确全等（skin_type 语义混杂不承担判别）；
-// Ani 判据 = hashes.csv 的 spinepainting/ 名单（与 live2d 索引天然不相交）。
+// Ani 判据 = hashes.csv 的 spinepainting/ 名单（与 live2d 索引天然不相交）；
+// 静态立绘判据 = hashes-painting.csv 的 <painting>_tex 贴图 bundle（专用索引，hashes.csv 不含 painting/ 前缀），
+// 且只收录皮肤模板在册的 painting——painting/ 索引混有大量非皮肤资源（记忆立绘/NPC/_n/_rw），不收敛会灌爆目录。
 // 游戏版本更新后通常经 scripts/update.js（npm run update）一键重跑全链路；单独重排目录时直接跑本脚本。
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -28,11 +30,13 @@ import process from "node:process";
 import {
   buildCatalog,
   campsFromSharecfg,
+  parseImagePaintings,
   parseSpinePaintings,
   readBundleNames,
   readNameCodes,
   templatesFromSharecfg,
 } from "./catalog_core.js";
+import { readDependenciesManifest } from "./pull_bundles.js";
 import { loadDeviceLuaTexts } from "./lua/sources.js";
 import { decodeSharecfg } from "./lua/sharecfg.js";
 
@@ -54,6 +58,7 @@ const BUNDLE_STATISTICS_PATH = resolve(
 );
 const HASHES_PATH = resolve(ROOT, ".tmp", "hashes-live2d.csv");
 const HASHES_ALL_PATH = resolve(ROOT, ".tmp", "hashes.csv");
+const HASHES_PAINTING_PATH = resolve(ROOT, ".tmp", "hashes-painting.csv");
 const VERSION_PATH = resolve(ROOT, ".tmp", "version-live2d.txt");
 const CATALOG_PATH = resolve(ROOT, "public", "catalog.json");
 
@@ -67,7 +72,27 @@ function readSpinePaintings(path) {
   return parseSpinePaintings(readFileSync(path, "utf8"));
 }
 
-function main() {
+function readImagePaintings(path) {
+  if (!existsSync(path)) return new Set();
+  return parseImagePaintings(readFileSync(path, "utf8"));
+}
+
+// 立绘散件包清单（设备依赖表闭包）：painting -> painting/ 前缀依赖（剥前缀）；
+// 依赖表缺失返回空 Map（条目 parts 回退 [<名>_tex]，单层皮肤等价）
+async function imagePartsFromManifest() {
+  const manifest = await readDependenciesManifest(resolve(ROOT, ".tmp"));
+  const parts = new Map();
+  for (const [key, deps] of manifest) {
+    if (!key.startsWith("painting/")) continue;
+    const list = deps
+      .filter((d) => d.startsWith("painting/") && !d.includes("_hx"))
+      .map((d) => d.slice(9));
+    if (list.length) parts.set(key.slice(9), list);
+  }
+  return parts;
+}
+
+async function main() {
   if (!existsSync(HASHES_PATH))
     die(`缺少 ${HASHES_PATH}，先跑 node scripts/pull_bundles.js --index`);
   // name_code 设备直解文本（scripts64 luabuilds 缓存渲染；无脚本包时为 null）
@@ -104,6 +129,10 @@ function main() {
   const version = existsSync(VERSION_PATH)
     ? readFileSync(VERSION_PATH, "utf8").trim()
     : undefined;
+  if (!existsSync(HASHES_PAINTING_PATH))
+    console.warn(
+      `警告: 缺 ${HASHES_PAINTING_PATH}，静态立绘条目本轮不落（跑 pull_bundles.js --index 补齐）`,
+    );
   const catalog = buildCatalog(
     templates,
     readBundleNames(readFileSync(HASHES_PATH, "utf8")),
@@ -111,6 +140,8 @@ function main() {
     readNameCodes(deviceTexts?.nameCode ?? null),
     camps,
     readSpinePaintings(HASHES_ALL_PATH),
+    readImagePaintings(HASHES_PAINTING_PATH),
+    await imagePartsFromManifest(),
   );
   writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2));
   console.log(
@@ -118,4 +149,6 @@ function main() {
   );
 }
 
-main();
+// 允许单测 import buildCatalog 而不触发落盘
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  void main();

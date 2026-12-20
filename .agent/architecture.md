@@ -6,16 +6,16 @@
 
 ## 查看器运行时（src/stage/ + src/l2d/ + src/spine/）
 
-src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目录；src/l2d/ 与 src/spine/ 是两条平行的皮肤链（mesh 命中由 l2d 挂载链经 ctx.meshHitTest 注入给手势层，spine 走 ctx.spineInteract 分支）。
+src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目录；src/l2d/、src/spine/ 与 src/image/ 是三条平行的皮肤链（mesh 命中由 l2d 挂载链经 ctx.meshHitTest 注入给手势层，spine 走 ctx.spineInteract 分支，image 无交互全旁路）。
 
 **舞台共享层（src/stage/）**
 
 | 逻辑 | 位置 |
 |---|---|
-| 挂载总入口（url 以 .spine.json 结尾分流 spine 链，两条链均动态 import） | mount.js `mountModel()` |
+| 挂载总入口（url 后缀分流：.spine.json→spine 链、.image.json→静态立绘链，三条链均动态 import） | mount.js `mountModel()` |
 | 揭幕时序（形态切换闸门等待循环 + 两帧后揭幕序列，两链共用） | reveal.js `waitRevealGate()` / `scheduleReveal()` |
 | 拖拽视线跟随与手势分发（mesh 命中消费 ctx.meshHitTest 注入） | gestures.js `createGestures()` → `followGaze()` / `resetGaze()` / `machineZonesAt()` |
-| 相机取景与锚点（游戏三层取景链 + 按宽适配 + userView 三轴、spine 分支转发，语义见 runtime.md 取景节） | camera.js `createCamera()` → `fitModel()` / `measureScene()` / `pickAnchorX()` |
+| 相机取景与锚点（游戏三层取景链 + 按宽适配 + userView 三轴、spine/image 分支转发，语义见 runtime.md 取景节） | camera.js `createCamera()` → `fitModel()` / `measureScene()` / `pickAnchorX()` |
 | 触点涟漪（游戏 ui/clickeffect 同构，类型无关） | clickEffect.js `createClickEffect()` → `spawn()` / `updateParticle()` |
 
 **L2D 皮肤链（src/l2d/）**
@@ -40,6 +40,12 @@ src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目�
 | spine 取景几何（hitArea 优先 → 内容分位数框 → 全包围盒） | mount/spineFit.js `fitSpine()` / `attachmentBoxes()` |
 | 挂载内嵌诊断（停格取证看门狗） | mount/diagnostics.js `installSpineFreezeWatchdog()` |
 
+**静态立绘链（src/image/）**
+
+| 逻辑 | 位置 |
+|---|---|
+| 纯静态立绘挂载（Sprite 呈现、contain 拟合、表情叠层与点击循环、ctx._imageFit 登记、换挂帧杀手纪律） | mount/imageMount.js `mountImageModel()` / `fitImage()` / `installFaceCycle()` |
+
 ## 交互层（src/l2d/dragmachine/ + src/l2d/interaction/）
 
 | 逻辑 | 位置 |
@@ -61,11 +67,11 @@ src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目�
 | 提示点路由（命中胜者、露出点重定位） | interaction/hints/route.js `routeWinner()` / `resolveRoute()`；几何件 hints/geometry.js；标签 hints/labels.js |
 | 判定引导环（type 11 扫描动效） | interaction/hints/judgeRings.js `createJudgeRings()` |
 | 锚点元凶扫描（诊断） | interaction/hints/anchorSweep.js `anchorCulpritSweep()` |
-| 皮肤目录与模型清单（唯一 Vue 依赖模块） | src/catalog.js `MODELS` / `CATALOG` / `loadCatalog()` / `CAMP_LABELS` / `TRIGGER_LABELS` |
+| 皮肤目录与模型清单（唯一 Vue 依赖模块；MODELS 条目 staticUrl = 动态皮肤共存的静态产物 url） | src/catalog.js `MODELS` / `CATALOG` / `loadCatalog()` / `CAMP_LABELS` / `TRIGGER_LABELS` |
 
 ## 前端界面
 
-- App.vue 总入口；components/stage/（Stage.vue 双类型通用舞台壳 + stageContext.js ctx 工厂 + stageLifecycle.js pixi 装配/销毁 + usePersistedFlag.js 持久化开关）；components/hud/（HudPanel.vue 面板壳 + Toolbar.vue 工具排 + GroupSection.vue 折叠组壳 + groups/ 六面板组 + panelGroups.js 分组开合持久化 + panel.css 共享样式）；components/sidebar/（SkinTab.vue 皮肤页 + useSkinFilters.js 筛选状态 + StateTab.vue 状态页 + ScrollBar.vue）；components/PullDialog.vue 拉取浮层。
+- App.vue 总入口（形态状态 = dynamicOn + formSide 双正交量，setDynamic/setSide/curtainSwap 编排：动态关走黑幕换挂，语义见 changeskin.md 动态立绘开关节）；components/stage/（Stage.vue 多类型通用舞台壳 + stageContext.js ctx 工厂 + stageLifecycle.js pixi 装配/销毁 + usePersistedFlag.js 持久化开关）；components/FormToggle.vue 形态段位 + 动态立绘滑块组合控件；components/hud/（HudPanel.vue 面板壳 + Toolbar.vue 工具排 + GroupSection.vue 折叠组壳 + groups/ 六面板组 + panelGroups.js 分组开合持久化 + panel.css 共享样式）；components/sidebar/（SkinTab.vue 皮肤页 + useSkinFilters.js 筛选状态 + StateTab.vue 状态页 + ScrollBar.vue）；components/PullDialog.vue 拉取浮层。
 
 ## 提取与工具链（scripts/）
 
@@ -80,6 +86,7 @@ src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目�
 | ASTC 直解与 PNG 编码（flip 选项定翻转口径） | scripts/extract/core/texture.js `decodeAstcTexture()` / scripts/extract/core/png.js `encodePng()` |
 | spine .skel 二进制解析与 4.1 JSON 转换（方言与修补见 spine.md） | 读取原语 scripts/extract/spine/skel/reader.js `SkelReader()`；骨架结构段 spine/skel/parse.js `parseSkel()`；动画时间轴段 spine/skel/animation.js `readAnimation()`；JSON 转换 spine/skel/json41.js `toSpine41Json()` / `weightedJson()` / `describeSkel()` |
 | spine 皮肤烘焙（双 bundle、变体表、产物布局） | scripts/extract/spine/bake.js `isSpineBundle()` / `bakeSpine()` / `resolveComposition()`；取景与触区几何 spine/geometry.js `cameraCoverRects()` / `resolveHitAreaRects()` |
+| 静态立绘烘焙（散件拼装/直出双形态、face 槽位、背景合成） | scripts/extract/image/bake.js `isImagePrefab()` / `bakeImageFromPrefab()` / `isImageBundle()` / `bakeImage()`；mesh 拼装核 image/mesh.js `decodeMesh()` / `rasterizeMeshLayer()` / `compositeLayers()` |
 | animator 路由与 fades 表 | scripts/extract/l2d/animator.js `animatorRouting()` / `animatorFades()` |
 | 客户端拉取 | pull_bundles.js（资源 + scripts64/数据表）/ pull_cs.js（原理见 docs/azurlane.md 与 docs/unlua.md） |
 | dev server 白名单与单任务槽 | scripts/dev/api.js、scripts/dev/models.js |

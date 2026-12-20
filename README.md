@@ -71,9 +71,10 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 - 状态触发面板对齐游戏舰船档案页：按钮清单按游戏词条表（`character_voice`）与台词数据筛选烘焙为 `profile.json`，主界面词条按台词数截断、差分 Ex 按钮齐全；未烘焙时回退为动作组清单。
 - 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
 - `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留“播放中”状态。
-- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景），`src/l2d/` 与 `src/spine/` 是两条平行的皮肤链，拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
+- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景），`src/l2d/`、`src/spine/` 与 `src/image/` 是三条平行的皮肤链（L2D / ani / 纯静态立绘），拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
 - ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按直通 alpha 渲染（4.x 导出实测，atlas 文本的 `pma:` 假声明剥离）；拖拽交互对齐游戏 SpinePainting 状态机（`ship_drag_datas` 烘焙为 `dragData`，hit_area 白名单 + 触区可见性门控后按 Unity 射线口径分发）；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
-- 双形态皮肤（L2D 与 ani 并存，或 ani↔ani 两段动态皮肤）提供形态开关：切换动画由独立的 changeskin 转场覆盖层播放（事件驱动换挂与换入时机），拉取链对配对条目整组拉取；实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
+- 双形态皮肤（L2D 与 ani 并存，或 ani↔ani 两段动态皮肤）提供游戏同款「动态立绘开关 + 形态段位」：开关控制动态/静态（关 = 当前形态侧的静态退化立绘，两套退化各随其动态形态烘焙），段位在两条动态形态间切换（切换动画由独立的 changeskin 转场覆盖层播放，事件驱动换挂与换入时机），拉取链对配对条目整组拉取；实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
+- 纯静态立绘（painting 类别，9.8 散件拼装格式）走独立挂载链：散件 mesh 重组 + 档案页背景独立垫底（恒 cover，不吃取景注入）+ 表情差分（脸槽点击循环，状态面板词条按 `ship_skin_expression` 表换脸），取景 = 根摆位缩放 + 居中（有意不同于游戏内的偏移定位：查看器状态面板悬浮不占位），作为动态皮肤的可选形态（默认仍动态）；详见 [unpack.md](docs/unpack.md) 3.6 节。
 - 未烘焙 `l2d.json` 的皮肤仍可加载，但会跳过参数机层，退回基础交互路径。
 - 未烘焙 `profile.json` 的皮肤状态触发面板回退为动作组清单，不影响加载与交互。
 
@@ -90,6 +91,7 @@ src/                  # Vue 前端（图鉴 + 舞台 + 交互层）
 ├── stage/            # 皮肤类型无关的舞台共享层（普通模块 + ctx 对象，不依赖 vue）：mount（挂载总入口，按 url 分流两条皮肤链）、reveal（揭幕时序）、gestures（指针手势）、camera（取景）、clickEffect（触点涟漪）
 ├── l2d/              # L2D 皮肤链：mount/（挂载链 + 诊断）、motion/（动作库补丁、播放 API、曲线差分）、hud/（每帧读数、参数注入）、fx/（氛围层、调色板、誓约戒指）、dragmachine/（拖拽参数机）、interaction/（交互状态机）
 ├── spine/            # spine 皮肤链：mount/（挂载链 + 取景几何 + 停格诊断）、interaction（触区交互状态机）、expressions（表情覆盖层）、changeskin（双形态换装转场覆盖层）
+├── image/            # 静态立绘皮肤链：mount/（Sprite 挂载 + contain 取景 + 表情差分点击循环）
 └── platform/         # 资源寻址（皮肤目录、changeskin 覆盖层 URL）
 ```
 

@@ -31,9 +31,10 @@ export const MIME = {
 };
 
 /**
- * 扫描 models/<角色>/<皮肤>/，生成皮肤清单。两类皮肤：
+ * 扫描 models/<角色>/<皮肤>/，生成皮肤清单。三类皮肤：
  * - L2D：<皮肤>.model3.json 在位，url 指向它；显示名取 <皮肤>.l2d.json 的 name。
  * - Ani（spine）：<皮肤>.spine.json 在位（spineBake.js 产物），url 指向它，条目带 type: 'spine'。
+ * - 静态立绘：<皮肤>.image.json 在位（imageBake.js 产物），url 指向它，条目带 type: 'image'。
  * 显示名缺失回退目录名。新增皮肤把目录丢进 models/ 刷新页面即生效。
  */
 export function scanModels(modelsDir = resolve(ROOT, "models")) {
@@ -52,17 +53,36 @@ export function scanModels(modelsDir = resolve(ROOT, "models")) {
       const dir = join(modelsDir, char.name, id);
       const spine = existsSync(join(dir, `${id}.spine.json`));
       const l2d = existsSync(join(dir, `${id}.model3.json`));
-      if (!spine && !l2d) continue;
+      const image = existsSync(join(dir, `${id}.image.json`));
+      if (!spine && !l2d && !image) continue;
       let name = id;
-      // 显示名取自元数据文件（l2d.json / spine.json），与挂载 url 无关：
-      // L2D 挂载入口恒为 model3.json，spine 挂载入口为 spine.json
-      const metaFile = spine ? `${id}.spine.json` : `${id}.l2d.json`;
+      // 显示名取自元数据文件（l2d.json / spine.json / image.json），与挂载 url 无关：
+      // L2D 挂载入口恒为 model3.json，spine 挂载入口为 spine.json，立绘挂载入口为 image.json
+      const metaFile = spine
+        ? `${id}.spine.json`
+        : l2d
+          ? `${id}.l2d.json`
+          : `${id}.image.json`;
       try {
         name = JSON.parse(readFileSync(join(dir, metaFile), "utf8")).name || id;
       } catch {} // 烘焙文件缺失/损坏时静默回退目录名
-      const entry = spine ? `${id}.spine.json` : `${id}.model3.json`;
+      const entry = spine
+        ? `${id}.spine.json`
+        : l2d
+          ? `${id}.model3.json`
+          : `${id}.image.json`;
       const url = `/models/${char.name}/${id}/${entry}`;
-      models.push(spine ? { id, name, url, type: "spine" } : { id, name, url });
+      // 动态皮肤与静态退化产物共存（同一目录两份产物）：主形态按优先级取用，
+      // 静态侧以 staticUrl 备用（App.vue 的形态开关据此追加「静态」段）
+      const base =
+        spine
+          ? { id, name, url, type: "spine" }
+          : l2d
+            ? { id, name, url }
+            : { id, name, url, type: "image" };
+      if ((spine || l2d) && image)
+        base.staticUrl = `/models/${char.name}/${id}/${id}.image.json`;
+      models.push(base);
     }
   }
   // 按显示名分组排序（符号→数字→字母→汉字），侧栏顺序与可见文字一致；同名回退 id
