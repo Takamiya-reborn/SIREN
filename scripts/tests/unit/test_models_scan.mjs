@@ -24,6 +24,8 @@ writeFileSync(
   JSON.stringify({ name: "Spine名" }),
 );
 writeFileSync(join(root, "charA", "sk_spine", "sk_spine.atlas"), "");
+// 缩略图哨兵（烘焙端随立绘产出；本条只给立绘皮肤，L2D/spine 条目无 thumb 字段）
+writeFileSync(join(root, "charB", "sk_img", "sk_img.thumb.png"), "");
 writeFileSync(
   join(root, "charB", "sk_img", "sk_img.image.json"),
   JSON.stringify({
@@ -55,6 +57,12 @@ check(
     byId.sk_img?.url.endsWith("sk_img.image.json"),
 );
 eq("显示名取元数据 name", byId.sk_img?.name, "立绘名");
+check(
+  "缩略图哨兵在位落 thumb URL、无产物条目不落字段",
+  byId.sk_img?.thumb?.endsWith("sk_img.thumb.png") &&
+    byId.sk_l2d?.thumb === undefined &&
+    byId.sk_spine?.thumb === undefined,
+);
 
 rmSync(root, { recursive: true, force: true });
 finish();

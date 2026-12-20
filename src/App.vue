@@ -5,7 +5,7 @@ import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
-import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels } from './catalog'
+import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels, typeLabel } from './catalog'
 
 const activeId = ref(MODELS[0]?.id ?? '')
 
@@ -220,6 +220,8 @@ async function onBaked(id) {
  * 刷新即转绿，不等目录重拉）；目录拉取失败回退为只显示已烘焙清单。
  */
 const bakedIds = computed(() => new Set(MODELS.map((m) => m.id)))
+// 已烘焙条目的侧栏缩略图（烘焙端随立绘产出，清单带 thumb URL）
+const thumbs = computed(() => new Map(MODELS.filter((m) => m.thumb).map((m) => [m.id, m.thumb])))
 const tabs = computed(() =>
   CATALOG.entries.length
     ? CATALOG.entries.map((e) => ({
@@ -227,13 +229,18 @@ const tabs = computed(() =>
       label: e.name,
       state: bakedIds.value.has(e.painting) ? 'baked' : (e.state ?? 'remote'),
       camp: campLabel(e.camp),
+      // 皮肤所属角色（舰名，目录生成端从 ship_data_statistics 烘焙）：搜索匹配与卡片标注用
+      character: e.character ?? '',
+      // 舰种显示名（type 码经常量表映射）：卡片舰名后缀，未收录码不缀
+      typeLabel: typeLabel(e.type),
+      thumb: thumbs.value.get(e.painting) ?? null,
       // 形态标记：ani=有 spine 版本，img=纯静态立绘；l2d 缺省真（目录条目缺省来自 live2d 索引）；alt=双形态另一侧 bundle 名
       ani: e.ani ?? false,
       l2d: e.l2d ?? true,
       img: e.img ?? false,
       alt: e.altPaintings?.[0] ?? null,
     }))
-    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', ani: false, l2d: true, img: m.type === 'image', alt: null })),
+    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null })),
 )
 
 const stageRef = ref(null)

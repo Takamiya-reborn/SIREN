@@ -300,6 +300,7 @@ export async function extractSkin(opts) {
       {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         emitImage,
+        pngEncode,
         onProgress,
         info,
       },

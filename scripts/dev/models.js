@@ -107,6 +107,9 @@ export function scanModels(modelsDir = resolve(ROOT, "models")) {
             : { id, name, url, type: "image" };
       if ((spine || l2d) && image)
         base.staticUrl = `/models/${char.name}/${id}/${id}.image.json`;
+      // 侧栏缩略图（烘焙端随立绘产出 <id>.thumb.png；无产物不落字段，卡片退回占位块）
+      if (existsSync(join(dir, `${id}.thumb.png`)))
+        base.thumb = `/models/${char.name}/${id}/${id}.thumb.png`;
       models.push(base);
     }
   }
