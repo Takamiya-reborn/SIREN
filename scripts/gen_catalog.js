@@ -16,7 +16,9 @@
 //     node scripts/pull_bundles.js --index     # .tmp/hashes-live2d.csv、.tmp/version-live2d.txt、.tmp/hashes.csv、.tmp/hashes-painting.csv
 //
 // 过滤判据是 painting 与设备侧 bundle 索引精确全等（skin_type 语义混杂不承担判别）；
-// Ani 判据 = hashes.csv 的 spinepainting/ 名单（与 live2d 索引天然不相交）；
+// dock 判据 = 模板 ship_group 在 ship_data_statistics 在册（游戏换装 UI 锚定 dock 船只展示，
+// NPC 立绘/CG 用图/老版本遗留模板的 group 不在 statistics，整层剔除；同 painting 的 NPC twin
+// 与真身撞名时优先在册条目）；Ani 判据 = hashes.csv 的 spinepainting/ 名单（与 live2d 索引天然不相交）；
 // 静态立绘判据 = hashes-painting.csv 的 <painting>_tex 贴图 bundle（专用索引，hashes.csv 不含 painting/ 前缀），
 // 且只收录皮肤模板在册的 painting——painting/ 索引混有大量非皮肤资源（记忆立绘/NPC/_n/_rw），不收敛会灌爆目录。
 // 游戏版本更新后通常经 scripts/update.js（npm run update）一键重跑全链路；单独重排目录时直接跑本脚本。
@@ -136,6 +138,27 @@ export function campsFromSharecfg(entries) {
   return camps;
 }
 
+// 设备直解：decodeSharecfg 产物 -> 舰船 group 全集（dock 可停靠判据）。NPC 立绘/CG 用图/
+// 老版本遗留模板挂在 dock 永不出现的 group（900000+/990000+ 段），statistics 里一条都不在。
+export function dockGroupsFromSharecfg(entries) {
+  const groups = new Set();
+  for (const [id] of entries) groups.add(Math.floor(id / 10));
+  return groups;
+}
+
+// 设备直解：decodeSharecfg 产物 -> group -> 舰名（皮肤所属角色）。同组多条（基础/改造）取
+// 基础条目（id % 10 === 1），无基础条目取首见。
+export function charactersFromSharecfg(entries) {
+  const characters = new Map();
+  for (const [id, entry] of entries) {
+    if (!entry.name) continue;
+    const group = Math.floor(id / 10);
+    const isBase = id % 10 === 1;
+    if (isBase || !characters.has(group)) characters.set(group, entry.name);
+  }
+  return characters;
+}
+
 // 模板外 bundle 的派生显示名（大小写不敏感匹配后仍查不到的少数条目才走这里）：
 // 先试原样、再剥 _数字，命中模板条目即借它的名字加（改造）后缀；全不命中回退 painting 本名。
 function deriveName(painting, byPainting) {
@@ -152,7 +175,8 @@ function deriveName(painting, byPainting) {
 /**
  * 纯函数：轻量模板列表 + bundle 名集合 + 版本号 -> 目录对象。
  * templates 是 readAllSkinTemplates / templatesFromSharecfg 的产物（轻量字段列表）。
- * nameCodes 为 {namecode:N} 代换表；camps 为 ship_group -> 阵营(nationality) 表，查不到不落 camp 字段。
+ * nameCodes 为 {namecode:N} 代换表；camps 为 ship_group -> 阵营(nationality) 表，查不到不落 camp 字段；
+ * characters 为 ship_group -> 舰名（皮肤所属角色）表，查不到不落 character 字段（前端搜索与卡片标注用）。
  * spinePaintings 是 hashes.csv 里 spinepainting/ 前缀的皮肤名单（Ani/spine 类），
  * 名单内条目落 ani: true；两栖皮肤（同时在 live2d 索引与 spine 名单）单条目兼落两种形态。
  * 仅 spine 存在的条目落 l2d: false；来自 live2d 索引的条目缺省即 l2d 形态。
@@ -161,6 +185,11 @@ function deriveName(painting, byPainting) {
  * 名单重合的条目跳过（动态皮肤的静态退化图不单独立目）；条目落 img: true + l2d: false。
  * imageParts 是 painting -> 散件贴图包名数组（设备依赖表闭包，如 ["2b_2_tex","2b_2_rw_tex"]），
  * 落条目 parts 字段（拉取与烘焙的散件清单；缺省回退 [<名>_tex]）。
+ * dockGroups 是 ship_data_statistics 在册的舰船 group 全集（dock 可停靠判据）：换装 UI 锚定
+ * dock 船只展示，NPC 立绘/CG 用图/老版本遗留模板的 group 不在 statistics，整层剔除；空集
+ * （statistics bundle 缺席）时判据旁路，保持收录。同 painting 被多条模板共享（NPC 立绘 twin
+ * 与真身同 painting）时，byPainting 优先取 statistics 在册条目——文件序首条可能是 NPC 模板
+ * （旧 id 段先于新实装舰的追加条目），真身才携带 dock 舰名；无 twin 冲突仍取文件序首条。
  * 静态立绘条目不与动态条目撞名合并（同名条目形态开关按 ani 语义装配，img 侧不参与）。
  * 占位/特殊条目按名剔除（全问号、十六进制码、乱块名——NPC/暗影立绘/boss/未实装占位，
  * 游戏换装 UI 不展示）。900000+ 模板段不整体剔除：新阵营实装舰（晶环联盟等）与 META/
@@ -184,12 +213,22 @@ export function buildCatalog(
   spinePaintings = new Set(),
   imagePaintings = new Set(),
   imageParts = new Map(),
+  characters = new Map(),
+  dockGroups = new Set(),
 ) {
   const byPainting = new Map();
   for (const template of templates) {
     if (!template.painting) continue;
     const key = template.painting.toLowerCase();
-    if (!byPainting.has(key)) byPainting.set(key, template);
+    const existing = byPainting.get(key);
+    if (!existing) {
+      byPainting.set(key, template);
+      continue;
+    }
+    // 同 painting 双胞胎（NPC 立绘 twin 与真身）：statistics 在册条目优先，真身才携带 dock 舰名
+    const resident = dockGroups.has(template.ship_group);
+    const existingResident = dockGroups.has(existing.ship_group);
+    if (resident && !existingResident) byPainting.set(key, template);
   }
 
   const entries = [];
@@ -230,6 +269,14 @@ export function buildCatalog(
       shipGroup = derived.base?.ship_group;
       entry = { painting, name: derived.name, derived: true };
     }
+    // dock 判据：statistics 不在册的 group 不收录（NPC 立绘/CG 用图/老版本遗留模板与
+    // 查无模板的散件 bundle，游戏换装 UI 锚定 dock 船只展示，这些 group 永无 dock 船）；
+    // 空集（statistics bundle 缺席）时判据旁路，保持收录
+    if (
+      dockGroups.size > 0 &&
+      (shipGroup === undefined || !dockGroups.has(shipGroup))
+    )
+      continue;
     if (isSpine) entry.ani = true;
     if (isImage) {
       entry.img = true;
@@ -252,6 +299,9 @@ export function buildCatalog(
     if (entry.ship_group === undefined) delete entry.ship_group;
     if (shipGroup !== undefined && camps.has(shipGroup))
       entry.camp = camps.get(shipGroup);
+    // 皮肤所属角色（舰名）：搜索与卡片标注用，模板/派生借名都随 ship_group 命中
+    if (shipGroup !== undefined && characters.get(shipGroup))
+      entry.character = characters.get(shipGroup);
     entry.name = resolveNamecode(entry.name, nameCodes);
     // 同名（同 ship_group）合并为单条目：形态标记照常落下，被并入的 painting 存 altPaintings。
     // 合并键按形态隔离：静态立绘不并入动态条目（形态开关/拉取路径按 ani 语义装配）
@@ -348,19 +398,26 @@ async function main() {
     );
   let templates;
   let camps;
+  let characters;
+  let dockGroups;
   try {
     templates = templatesFromSharecfg(
       decodeSharecfg(readFileSync(BUNDLE_TEMPLATE_PATH)),
     );
-    camps = existsSync(BUNDLE_STATISTICS_PATH)
-      ? campsFromSharecfg(decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH)))
-      : new Map();
+    // statistics 一次解码三用：nationality 管阵营、name 管舰名（皮肤所属角色）、
+    // group 全集管 dock 可停靠判据（NPC/CG/遗留模板剔除）
+    const statistics = existsSync(BUNDLE_STATISTICS_PATH)
+      ? decodeSharecfg(readFileSync(BUNDLE_STATISTICS_PATH))
+      : null;
+    camps = statistics ? campsFromSharecfg(statistics) : new Map();
+    characters = statistics ? charactersFromSharecfg(statistics) : new Map();
+    dockGroups = statistics ? dockGroupsFromSharecfg(statistics) : new Set();
     console.log(
-      `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组）`,
+      `数据源: 设备直解（模板 ${templates.length} 条，阵营 ${camps.size} 组，舰名 ${characters.size} 组，dock ${dockGroups.size} 组）`,
     );
     if (!existsSync(BUNDLE_STATISTICS_PATH))
       console.warn(
-        `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营字段本轮不落（跑 pull_bundles.js --index 补齐）`,
+        `警告: 缺 ${BUNDLE_STATISTICS_PATH}，阵营/角色字段本轮不落（跑 pull_bundles.js --index 补齐）`,
       );
   } catch (err) {
     die(
@@ -383,6 +440,8 @@ async function main() {
     readSpinePaintings(HASHES_ALL_PATH),
     readImagePaintings(HASHES_PAINTING_PATH),
     await imagePartsFromManifest(),
+    characters,
+    dockGroups,
   );
   writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2));
   console.log(

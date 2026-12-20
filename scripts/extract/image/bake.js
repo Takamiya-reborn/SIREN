@@ -217,7 +217,7 @@ export async function bakeImage(
   id,
   bundle,
   displayName,
-  { sink, emitImage, onProgress = () => {}, info = () => {} },
+  { sink, emitImage, pngEncode, onProgress = () => {}, info = () => {} },
 ) {
   const texInfos = bundle.byClass("Texture2D");
   if (!texInfos.length) throw new Error("bundle 内无 Texture2D");
@@ -240,6 +240,12 @@ export async function bakeImage(
       mainIdx = i;
   }
   const main = texInfos[mainIdx].object;
+  // 侧栏缩略图：直出形态从主贴图解码后盒滤波缩小（散件拼装路径在 bakeImageFromPrefab 出 <id>.thumb.png）
+  if (pngEncode) {
+    const { w, h, rgba } = await decodeRgba(texInfos[mainIdx], bundle);
+    const thumb = shrink({ w, h, rgba }, 240, 320);
+    sink(`${id}.thumb.png`, pngEncode(thumb.rgba, thumb.w, thumb.h));
+  }
   const meta = {
     type: "image",
     name: displayName || id,
@@ -283,6 +289,139 @@ export function meshInCanvas(mesh, rect, kx, ky) {
     width: Math.round(maxX - minX),
     height: Math.round(maxY - minY),
   };
+}
+
+// 盒滤波缩小（源像素面积加权平均，预乘 alpha 抗透明边渗色）：缩略图生成用，
+// 双线性直采样在高倍缩小下走样；尺寸已不超过上限时原样返回
+export function shrink(src, maxW, maxH) {
+  const k = Math.min(1, maxW / src.w, maxH / src.h);
+  if (k >= 1) return { w: src.w, h: src.h, rgba: src.rgba };
+  const dw = Math.max(1, Math.round(src.w * k));
+  const dh = Math.max(1, Math.round(src.h * k));
+  const out = new Uint8Array(dw * dh * 4);
+  for (let dy = 0; dy < dh; dy++) {
+    const y0 = (dy / dh) * src.h;
+    const y1 = ((dy + 1) / dh) * src.h;
+    for (let dx = 0; dx < dw; dx++) {
+      const x0 = (dx / dw) * src.w;
+      const x1 = ((dx + 1) / dw) * src.w;
+      let r = 0,
+        g = 0,
+        b = 0,
+        a = 0,
+        acc = 0;
+      for (let sy = Math.floor(y0); sy < Math.ceil(y1); sy++) {
+        const wy = Math.min(y1, sy + 1) - Math.max(y0, sy);
+        for (let sx = Math.floor(x0); sx < Math.ceil(x1); sx++) {
+          const wx = Math.min(x1, sx + 1) - Math.max(x0, sx);
+          const wgt = wx * wy;
+          const i = (Math.min(sy, src.h - 1) * src.w + Math.min(sx, src.w - 1)) * 4;
+          const pa = src.rgba[i + 3] / 255;
+          r += src.rgba[i] * pa * wgt;
+          g += src.rgba[i + 1] * pa * wgt;
+          b += src.rgba[i + 2] * pa * wgt;
+          a += src.rgba[i + 3] * wgt;
+          acc += wgt;
+        }
+      }
+      const di = (dy * dw + dx) * 4;
+      const pa = acc > 0 ? a / acc / 255 : 0;
+      // 预乘平均后按目标 alpha 反预乘还原 RGB
+      out[di] = pa > 0 ? Math.round((r / acc / 255 / pa) * 255) : 0;
+      out[di + 1] = pa > 0 ? Math.round((g / acc / 255 / pa) * 255) : 0;
+      out[di + 2] = pa > 0 ? Math.round((b / acc / 255 / pa) * 255) : 0;
+      out[di + 3] = Math.round(pa * 255);
+    }
+  }
+  return { w: dw, h: dh, rgba: out };
+}
+
+// 像素裁切（越界部分落透明 padding）：缩略图按场景框取窗用，框窗口可伸出画布
+// （游戏视口同语义，框外是空场）
+export function cropRgba(src, x, y, w, h) {
+  const out = new Uint8Array(w * h * 4);
+  // 源∩目标求交（目标系=框窗口，源=画布），逐行搬
+  const sx0 = Math.max(0, x);
+  const sy0 = Math.max(0, y);
+  const sx1 = Math.min(src.w, x + w);
+  const sy1 = Math.min(src.h, y + h);
+  for (let sy = sy0; sy < sy1; sy++) {
+    const row = (sy - y) * w + (sx0 - x);
+    const from = (sy * src.w + sx0) * 4;
+    src.rgba.subarray(from, from + (sx1 - sx0) * 4).forEach((v, i) => {
+      out[row * 4 + i] = v;
+    });
+  }
+  return { w, h, rgba: out };
+}
+
+// 修掉顶部全透明行（框窗口伸出画布上缘时 pad 出的空场，如 compact 变体的框 y<0）：
+// dock 卡片视口按顶对齐裁切，内容须锚到上缘，脸才不会被空垫推出窗外
+export function trimTopTransparent(img) {
+  let top = 0;
+  for (; top < img.h; top++) {
+    const row = img.rgba.subarray(top * img.w * 4, (top + 1) * img.w * 4);
+    let drawn = false;
+    for (let i = 3; i < row.length; i += 4)
+      if (row[i] > 8) {
+        drawn = true;
+        break;
+      }
+    if (drawn) break;
+  }
+  if (top === 0) return img;
+  if (top >= img.h) return img;
+  const h = img.h - top;
+  const rgba = new Uint8Array(img.w * h * 4);
+  rgba.set(img.rgba.subarray(top * img.w * 4));
+  return { w: img.w, h, rgba };
+}
+
+// dock 缩略图取景（4:5.36 ≈ dock 卡 ship_icon 视口 216×289pt）：缩放档 = 作者根摆位
+// scale（meta.frame，作者按卡片构图调的实数据），取景中心 = 脸槽位（faceSlot）中心锚
+// (0.5, 0.35)（实机截图校准）；无作者摆位退脸槽位 1.8 倍窗（同脸宽占比的经验值），
+// 无脸槽位退编队框等场景窗，最后整幅缩小。窗口伸出画布落透明 padding（游戏视口同
+// 语义），随后修掉顶部全透明行
+const DOCK_VIEW_W = 216;
+const DOCK_VIEW_H = 289;
+const FACE_ANCHOR_X = 0.5;
+const FACE_ANCHOR_Y = 0.35;
+const THUMB_FRAME_NAMES = ["biandui", "info", "pifu", "duihua", "kanban"];
+const THUMB_ASPECT = DOCK_VIEW_H / DOCK_VIEW_W;
+
+function thumbWindow(cropped, frames, faceSlot, frame) {
+  const s = frame?.scale;
+  if (faceSlot && s > 0) {
+    const w = DOCK_VIEW_W / s;
+    const h = DOCK_VIEW_H / s;
+    return cropRgba(
+      cropped,
+      Math.round(faceSlot.x + faceSlot.w / 2 - w * FACE_ANCHOR_X),
+      Math.round(faceSlot.y + faceSlot.h / 2 - h * FACE_ANCHOR_Y),
+      Math.round(w),
+      Math.round(h),
+    );
+  }
+  if (faceSlot) {
+    const w = faceSlot.w * 1.8;
+    return cropRgba(
+      cropped,
+      Math.round(faceSlot.x + faceSlot.w / 2 - w * FACE_ANCHOR_X),
+      Math.round(faceSlot.y + faceSlot.h / 2 - (w * THUMB_ASPECT) * FACE_ANCHOR_Y),
+      Math.round(w),
+      Math.round(w * THUMB_ASPECT),
+    );
+  }
+  const frame2 = THUMB_FRAME_NAMES.map((name) =>
+    frames.find((f) => f.name === name),
+  ).find(Boolean);
+  if (!frame2) return null;
+  return cropRgba(cropped, frame2.x, frame2.y, frame2.w, frame2.h);
+}
+
+function thumbFromFrames(cropped, frames, faceSlot, frame) {
+  const windowed = thumbWindow(cropped, frames, faceSlot, frame);
+  return windowed ? trimTopTransparent(windowed) : null;
 }
 
 // 贴图双线性拉伸到目标尺寸（层矩形与贴图分辨率不一致时的直出层路径；游戏端同为双线性）
@@ -568,6 +707,15 @@ export async function bakeImageFromPrefab(
   // 输出名带 .image 段：与 spine 贴图（<纹理名>.png，Windows 大小写不敏感会与 <id>.png 互踩）隔离
   const file = `${id}.image.png`;
   sink(file, pngEncode(cropped.rgba, cropped.w, cropped.h));
+  // 侧栏缩略图（游戏 dock 卡同款取景：作者摆位 scale + 脸槽位锚点，盒滤波缩到
+  // 320×428 盒内），scanModels 以 <id>.thumb.png 在位为准
+  const rootRt = parsed.rectByPid.get(parsed.rootPid);
+  const windowed =
+    thumbFromFrames(cropped, frames, faceCanvas, {
+      scale: rootRt?.m_LocalScale?.x,
+    }) ?? cropped;
+  const thumb = shrink(windowed, 320, 428);
+  sink(`${id}.thumb.png`, pngEncode(thumb.rgba, thumb.w, thumb.h));
   onProgress(88, "立绘合成");
   const meta = {
     type: "image",

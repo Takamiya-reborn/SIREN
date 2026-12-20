@@ -3,10 +3,10 @@ import { computed, ref } from "vue";
 import { CAMP_ORDER } from "../../catalog.js";
 
 /**
- * @param tabs SkinTab 条目数组（[{ id, label, state, camp, ani, l2d }]）
+ * @param tabs SkinTab 条目数组（[{ id, label, state, camp, character, thumb, ani, l2d }]）
  */
 export function useSkinFilters(tabs) {
-  /** 按显示名或皮肤代号（id）子串过滤（不区分大小写），叠加类型/状态/阵营档；全量目录下代号也能定位 */
+  /** 按显示名、皮肤所属角色（舰名）或皮肤代号（id）子串过滤（不区分大小写），叠加类型/状态/阵营档；全量目录下代号也能定位 */
   const query = ref("");
   const filtered = computed(() => {
     let list = tabs.value;
@@ -31,6 +31,9 @@ export function useSkinFilters(tabs) {
       list = list.filter(
         (tab) =>
           String(tab.label ?? "")
+            .toLowerCase()
+            .includes(q) ||
+          String(tab.character ?? "")
             .toLowerCase()
             .includes(q) ||
           String(tab.id ?? "")
