@@ -1,0 +1,4 @@
+# cap sync 每次构建重写 capacitor 两个 gradle 文件且恒以 LF 落盘（内容不变）；
+# core.autocrlf=true 的 CRLF checkout 形态与它错位，造成「status 标 M 而 diff 为空」。
+# android gradle 统一 checkout 为 LF，与构建工具输出对齐。
+android/**/*.gradle text eol=lf
