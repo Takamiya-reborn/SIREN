@@ -238,6 +238,31 @@ check("模板条目落角色（舰名）", charByPainting.aersasi_3?.character =
 check("派生条目继承基础条目角色", charByPainting.basis_2?.character === "基础舰");
 check("角色查不到不落字段", !("character" in charByPainting.z46_2));
 check("大写 painting 条目角色命中", charByPainting.ph_upper_2?.character === "大写舰");
+// 舰种字段（type 码）：随 ship_group 命中，查不到不落字段（显示名映射在前端 typeLabel 常量表）
+const types = new Map([
+  [80503, 4],
+  [40000, 5],
+  [70000, 2],
+]);
+const typeCatalog = buildCatalog(
+  templates,
+  bundles,
+  undefined,
+  nameCodes,
+  camps,
+  new Set(),
+  new Set(),
+  new Map(),
+  characters,
+  new Set(),
+  types,
+);
+const typeByPainting = Object.fromEntries(
+  typeCatalog.entries.map((e) => [e.painting, e]),
+);
+check("模板条目落舰种 type 码", typeByPainting.aersasi_3?.type === 4);
+check("派生条目继承基础条目舰种", typeByPainting.basis_2?.type === 5);
+check("舰种查不到不落字段", !("type" in typeByPainting.z46_2));
 // 同名皮肤=同一皮肤的两种资源形态（动态皮肤两条独立模板两个 bundle），合并为单条目
 const dupEntry = catalog.entries.find((e) => e.name === "同名");
 check(

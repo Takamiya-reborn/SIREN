@@ -5,7 +5,7 @@ import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
 
 const props = defineProps({
-  /** [{ id, label, state, camp, character, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，thumb 为缩略图 URL */
+  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
   tabs: { type: Array, required: true },
   /** v-model：当前选中项 id */
   modelValue: { type: String, default: '' },
@@ -132,7 +132,7 @@ const vRoll = {
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">
                     <span class="label" v-roll><span class="roll">{{ tab.label ?? tab.id }}</span></span>
-                    <span v-if="tab.character" class="character" v-roll><span class="roll">{{ tab.character }}</span></span>
+                    <span v-if="tab.character" class="character" v-roll><span class="roll">{{ tab.character }}{{ tab.typeLabel ? `（${tab.typeLabel}）` : '' }}</span></span>
                   </span>
                 </span>
               </button>
