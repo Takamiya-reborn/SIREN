@@ -1,7 +1,14 @@
 // profile.json（档案页词条按钮）烘焙（平台无关）。语义对齐游戏舰船档案页
 // （ShipProfileScene → ShipProfileInformationPage）：按钮清单从全局词条表 character_voice
 // 出发，按 per-skin 台词数据（ship_skin_words / ship_skin_words_extra）筛选——不是从模型
-// 动作组出发。滤网五道照搬 GetCVListForProfile 的 L2D 分支，其中解锁类门控全部放开：
+// 动作组出发。滤网照搬 AssistantInfo.GetCVListForProfile 的 L2D 分支与
+// ShipWordHelper.GetCVList 的白名单分支，按钮显隐照搬 ShipProfileCvBtn.Update：
+//   L2D 形态：isDisableSpecialClick / unlock_condition[0] < 0 / l2d_action == "" /
+//     get 门控（GetSkinShowAble）/ sp_trans_l2d == 1 仅 spine_use_live2d == 1 收录
+//     （sp == 0 与 nil 恒收录）；按钮层再裁无词的 main_N（非 main 除 uc 外恒显）
+//   非 L2D 形态：只滤 isDisableSpecialClick 与 unlock_condition[0] < 0，按钮层裁无词条目
+// 台词存在性按本皮肤词表优先、默认皮肤词表回退（GetWordAndCV 同语义）；words_extra 只查
+// 本皮肤（ExistExCv / GetMainSceneWordCnt 直查 skinId，无回退）。解锁类门控全部放开：
 // 好感度/誓约/蓝图/META 查看器一律视为满档，AB 实验屏蔽的特殊触摸与立绘展示门控的获取词
 // 也照常收录；只有 unlock_condition 为 -1（永不显示，如战场互动 link1~6）保留隐藏，与游戏一致。
 
@@ -45,47 +52,57 @@ function bakeProfileVariant(sources, skinRef, { plain }) {
   const voiceList = readCharacterVoice(sources.characterVoice);
   const defaultSkinId =
     findDefaultSkinId(sources.shipSkinTemplate, template.ship_group) ?? skinId;
-  const words =
-    readTableById(sources.skinWords, LUA_WORDS_RE, skinId) ??
-    readTableById(sources.skinWords, LUA_WORDS_RE, defaultSkinId) ??
-    {};
-  const extra =
+  // 台词存在性：本皮肤词表优先，缺词回退默认皮肤词表（GetWordAndCV 的
+  // setmetatable __index 回退同语义）；差分词与 Ex 词只认本皮肤词表
+  const ownWords =
+    readTableById(sources.skinWords, LUA_WORDS_RE, skinId) ?? {};
+  const fallbackWords =
+    readTableById(sources.skinWords, LUA_WORDS_RE, defaultSkinId) ?? {};
+  const ownExtra =
     (sources.skinWordsExtra &&
-      (readTableById(sources.skinWordsExtra, LUA_WORDS_EXTRA_RE, skinId) ??
-        readTableById(
-          sources.skinWordsExtra,
-          LUA_WORDS_EXTRA_RE,
-          defaultSkinId,
-        ))) ||
+      readTableById(sources.skinWordsExtra, LUA_WORDS_EXTRA_RE, skinId)) ||
     {};
 
   const isDefault = skinId === defaultSkinId;
   const spineUseL2d = template.spine_use_live2d === 1;
-  // 台词存在性：查词表字段非空；main 按槽位拆条
-  const hasWord = (key) => {
-    const v = words[key];
+  // 本皮肤词表非空字段（差分标记与 Ex 判据）
+  const hasOwnWord = (key) => {
+    const v = ownWords[key];
     return typeof v === "string" && v !== "" && v !== "nil";
   };
-  const wordsMain = hasWord("main") ? String(words.main).split("|") : [];
+  // 按钮词文本：本皮肤缺词时回退默认皮肤（都缺返回 null）
+  const wordText = (key) => {
+    if (hasOwnWord(key)) return String(ownWords[key]);
+    const v = fallbackWords[key];
+    return typeof v === "string" && v !== "" && v !== "nil"
+      ? String(v)
+      : null;
+  };
+  const hasWord = (key) => wordText(key) !== null;
+  // main 按槽位拆条：词文本按 | 分段，空段不计（textContent 取第 N 段，缺段 = 无词）
+  const mainSegments = (wordText("main") ?? "").split("|");
+  const mainTextAt = (slot) => {
+    const seg = mainSegments[slot - 1];
+    return typeof seg === "string" && seg !== "" ? seg : null;
+  };
   // words_extra.main = 差分追加主界面词段（游戏 GetWordAndCV main 分支把它拼接在基础
   // main 之后）；words_extra.main_extra = 好感度解锁追加段（GetMainSceneWordCnt 计入）
-  const extraMain = tierText(extra.main)
+  const extraMain = tierText(ownExtra.main)
     .split("|")
     .filter((s) => s !== "");
-  const mainExtra = tierText(extra.main_extra)
+  const mainExtra = tierText(ownExtra.main_extra)
     .split("|")
     .filter((s) => s !== "");
 
-  const diffMark = (key) => !isDefault && hasWord(key);
+  const diffMark = (key) => !isDefault && hasOwnWord(key);
 
-  // 按钮清单（有序）。词条缺 l2d_action 在 L2D 档案页不出按钮；非 main 词条游戏允许
-  // 无台词只播动作（ShipProfileCvBtn.Update 只隐藏无词的 main_*），照搬
+  // 按钮清单（有序，profile_index 升序 = 游戏 UpdateCvList 同序）
   const entries = [];
   let mainInserted = false;
   for (const voice of voiceList) {
     // 好感度追加主界面词：插在普通触摸按钮（touch，profile_index 11）之前
     if (!mainInserted && voice.profile_index >= 11 && mainExtra.length) {
-      const base = wordsMain.length;
+      const base = mainSegments.filter((s) => s !== "").length;
       for (let n = 0; n < mainExtra.length; n++) {
         const slot = base + n + 1;
         const fallbackVoice = voiceList.find((v) => v.key === `main${slot}`);
@@ -104,18 +121,25 @@ function bakeProfileVariant(sources, skinRef, { plain }) {
       mainInserted = true;
     }
 
-    if (voice.unlock_condition[0] === -1) continue;
-    // L2D 滤网独有：空 l2d_action 在档案页不出按钮；sp_trans_l2d = 0 的词条只在纯
-    // L2D 皮肤（spine_use_live2d = 0）收录（混合形态的 L2D 形态无战斗状态族动作，
-    // 游戏按 param = spine_use_live2d == 0 门控）。白名单变体两道全免
+    if (voice.unlock_condition[0] < 0) continue;
+    // L2D 滤网独有：空 l2d_action 在档案页不出按钮；sp_trans_l2d == 1 的词条
+    // （detail/feeling/battle 族）只在 spine_use_live2d == 1（混合形态）收录，
+    // sp == 0 与 nil 恒收录。白名单变体两道全免
     if (!plain && (!voice.l2d_action || voice.l2d_action === "")) continue;
-    if (!plain && voice.sp_trans_l2d === 0 && spineUseL2d) continue;
+    if (!plain) {
+      const sp = voice.sp_trans_l2d;
+      if (sp === 1 && !spineUseL2d) continue;
+      if (sp !== 0 && sp !== 1 && sp != null) continue;
+    }
 
     const mainSlot =
       voice.key.startsWith("main") && /^main(\d+)$/.exec(voice.key)
         ? parseInt(voice.key.slice(4))
         : null;
-    if (mainSlot !== null && mainSlot > wordsMain.length) continue;
+    // 按钮层无词裁剪（ShipProfileCvBtn.Update）：无词的 main_N 两形态都藏，
+    // 非 main 词条只在非 L2D 形态按无词隐藏（L2D 形态除 uc 外恒显）
+    if (mainSlot !== null && mainTextAt(mainSlot) === null) continue;
+    if (plain && mainSlot === null && !hasWord(voice.key)) continue;
 
     const diff = mainSlot !== null ? diffMark("main") : diffMark(voice.key);
     entries.push({
@@ -132,7 +156,7 @@ function bakeProfileVariant(sources, skinRef, { plain }) {
     const hasExtra =
       mainSlot !== null
         ? extraMain.length > 0
-        : tierText(extra[voice.key]) !== "";
+        : tierText(ownExtra[voice.key]) !== "";
     if (!hasExtra) continue;
     entries.push({
       key: `${voice.key}_ex`,

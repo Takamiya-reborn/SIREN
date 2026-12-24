@@ -1,6 +1,7 @@
-// profile.json（档案页词条按钮）烘焙单测：滤网五道（-1 隐藏 / l2d_action 空 / sp_trans_l2d
-// 混合形态分流）、main 词数截断、好感度追加段 MainEx 插位与动作回退、差分 Ex 按钮、
-// 差分标记、台词数据回退默认皮肤、profile_index 排序。全部合成 Lua 快照文本，不依赖真资产。
+// profile.json（档案页词条按钮）烘焙单测：滤网五道（-1 隐藏 / l2d_action 空 /
+// sp_trans_l2d == 1 仅混合形态收录）、main 无词按钮层裁剪、好感度追加段 MainEx
+// 插位与动作回退、差分 Ex 按钮、差分标记、台词数据回退默认皮肤、profile_index 排序。
+// 全部合成 Lua 快照文本，不依赖真资产。
 import { suite } from "../helpers/suite.mjs";
 import { bakeProfileFromSources } from "../../extract/l2d/profileBake.js";
 
@@ -209,13 +210,14 @@ section("滤网与排序");
     warn() {},
   });
   eq("皮肤 id 与舰组解析", `${p.skin_id}/${p.ship_group}`, "100002/20101");
-  // 期望序（profile_index 排序后）：主界面1/2（词数截断 2）→ 普通触摸 → 特殊触摸 →
-  // 摸头+摸头Ex → 旗舰开战（sp=1 纯 L2D 保留）→ 失望（好感度门放开）；
-  // 获取（l2d_action 空）与 战场互动1（-1）不出现
+  // 期望序（profile_index 排序后）：主界面1/2（词表 2 段，3/4 无词按钮层裁掉）→
+  // 主界面3Ex/4Ex（好感度追加段，插在普通触摸之前）→ 普通触摸 → 特殊触摸 →
+  // 摸头+摸头Ex；旗舰开战/失望（sp_trans_l2d = 1）在纯 L2D 皮肤
+  //（spine_use_live2d 0）藏；获取（l2d_action 空）与 战场互动1（-1）不出现
   eq(
     "词条顺序与滤网",
     labels(p.entries),
-    "主界面1 | 主界面2 | 主界面3Ex | 主界面4Ex | 普通触摸 | 特殊触摸 | 摸头 | 摸头Ex | 失望 | 旗舰开战",
+    "主界面1 | 主界面2 | 主界面3Ex | 主界面4Ex | 普通触摸 | 特殊触摸 | 摸头 | 摸头Ex",
   );
 }
 
@@ -268,13 +270,14 @@ section("混合形态 sp 滤网");
     info() {},
     warn() {},
   });
-  // 游戏语义（GetCVListForProfile param = spine_use_live2d == 0）：混合形态藏
-  // sp_trans_l2d = 0 的词条（主界面/触摸族），sp_trans_l2d = 1（失望/旗舰开战）恒收录；
-  // 获取（sp=1）仍被空 l2d_action 滤掉
+  // 游戏语义（GetCVListForProfile param = spine_use_live2d == 1）：混合形态收录
+  // sp_trans_l2d = 1 的词条（失望/旗舰开战），sp_trans_l2d = 0 恒收录；
+  // 主界面2 词表只有 1 段无词按钮层藏，主界面2Ex 由追加段补位（插在普通触摸之前）；
+  // 获取（sp=1）仍被空 l2d_action 滤掉；摸头无差分词不出 Ex
   eq(
-    "spine_use_live2d 皮肤隐藏战斗状态族",
+    "spine_use_live2d 皮肤收录战斗状态族",
     labels(p.entries),
-    "主界面2Ex | 失望 | 旗舰开战",
+    "主界面1 | 主界面2Ex | 普通触摸 | 特殊触摸 | 摸头 | 失望 | 旗舰开战",
   );
 }
 
