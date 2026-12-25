@@ -204,28 +204,54 @@ export function bakeSpineProfile({
   const skinId = template.id;
   const defaultSkinId =
     findDefaultSkinId(templateText, template.ship_group) ?? skinId;
-  const words =
-    readTableById(wordsText, LUA_WORDS_RE, skinId) ??
-    readTableById(wordsText, LUA_WORDS_RE, defaultSkinId) ??
-    {};
-  const extra =
-    readTableById(wordsExtraText, LUA_WORDS_EXTRA_RE, skinId) ??
-    readTableById(wordsExtraText, LUA_WORDS_EXTRA_RE, defaultSkinId) ??
-    {};
+  // 台词存在性：本皮肤词表优先，缺词回退默认皮肤词表（GetWordAndCV 同语义）；
+  // 差分角标与 Ex 词只认本皮肤词表（words_extra 不回退，ExistExCv 直查 skinId）
+  const ownWords =
+    readTableById(wordsText, LUA_WORDS_RE, skinId) ?? {};
+  const fallbackWords =
+    readTableById(wordsText, LUA_WORDS_RE, defaultSkinId) ?? {};
+  const ownExtra =
+    readTableById(wordsExtraText, LUA_WORDS_EXTRA_RE, skinId) ?? {};
+  const defaultExtra =
+    readTableById(wordsExtraText, LUA_WORDS_EXTRA_RE, defaultSkinId) ?? {};
 
   const isDefault = skinId === defaultSkinId;
-  const hasWord = (key) =>
-    typeof words[key] === "string" && words[key] !== "" && words[key] !== "nil";
-  const wordsMain = hasWord("main")
-    ? String(words.main)
-        .split("|")
-        .filter((s) => s !== "")
-    : [];
-  // words_extra.main_extra = 好感度追加主界面词段（游戏 AddMainExBtn 插在普通触摸之前）
-  const mainExtra = tierText(extra.main_extra)
+  const hasOwnWord = (key) =>
+    typeof ownWords[key] === "string" && ownWords[key] !== "" && ownWords[key] !== "nil";
+  const wordText = (key) => {
+    if (hasOwnWord(key)) return String(ownWords[key]);
+    const v = fallbackWords[key];
+    return typeof v === "string" && v !== "" && v !== "nil" ? String(v) : null;
+  };
+  const hasWord = (key) => wordText(key) !== null;
+  const wordsMain = (wordText("main") ?? "")
     .split("|")
     .filter((s) => s !== "");
-  const diffMark = (key) => !isDefault && hasWord(key);
+  // main 按槽位拆条：词文本按 | 分段，空段不计（textContent 取第 N 段，缺段 = 无词）
+  const mainTextAt = (slot) => {
+    const seg = (wordText("main") ?? "").split("|")[slot - 1];
+    return typeof seg === "string" && seg !== "" ? seg : null;
+  };
+  // words_extra.main = 主界面差分词（段位对齐基础 main 槽位）；
+  // words_extra.main_extra = 好感度解锁追加段（GetMainSceneWordCnt 计入）
+  const extraMain = tierText(ownExtra.main)
+    .split("|")
+    .filter((s) => s !== "");
+  const mainExtra = tierText(ownExtra.main_extra)
+    .split("|")
+    .filter((s) => s !== "");
+  const defaultExtraMain = tierText(defaultExtra.main)
+    .split("|")
+    .filter((s) => s !== "");
+  const defaultMainExtra = tierText(defaultExtra.main_extra)
+    .split("|")
+    .filter((s) => s !== "");
+  // 差分角标（ExistDifferentWord：本皮肤写了该词，main 按槽位拆段）
+  const diffMark = (key) => !isDefault && hasOwnWord(key);
+  const ownMainDiffAt = (slot) => {
+    const seg = String(ownWords.main ?? "").split("|")[slot - 1];
+    return typeof seg === "string" && seg !== "";
+  };
 
   const entries = [];
   let mainInserted = false;
@@ -239,9 +265,12 @@ export function bakeSpineProfile({
           key: `main_${slot}`,
           label: `主界面${slot}Ex`,
           action: `main_${slot}`,
-          ex: false,
+          ex: true,
           fallback: null,
-          diff: false,
+          // 角标 = 本皮肤 main_extra 追加段与默认皮肤不同（ExistDifferentMainExWord
+          // 满好感档对比，两侧同文本则无角标）
+          diff:
+            !isDefault && mainExtra[n] !== (defaultMainExtra[n] ?? ""),
           mainEx: true,
         });
       }
@@ -253,15 +282,40 @@ export function bakeSpineProfile({
     const mainSlot = /^main(\d+)$/.exec(voice.key)
       ? parseInt(voice.key.slice(4))
       : null;
-    if (mainSlot !== null && mainSlot > wordsMain.length) continue;
+    // 无词裁剪（ShipProfileCvBtn.Update）：无词的 main_N 藏、非 main 无词藏（非 L2D 同款）
+    if (mainSlot !== null && mainTextAt(mainSlot) === null) continue;
+    if (mainSlot === null && !hasWord(voice.key)) continue;
     const kind = voiceKind(voice.key);
+    const diff =
+      mainSlot !== null ? !isDefault && ownMainDiffAt(mainSlot) : diffMark(voice.key);
     entries.push({
       key: voice.key,
       label: String(voice.voice_name ?? voice.key),
       action: kind,
       ex: false,
       fallback: null,
-      diff: mainSlot !== null ? diffMark("main") : diffMark(voice.key),
+      diff,
+      mainEx: false,
+    });
+
+    // 差分 Ex 按钮：words_extra 里该词条有差分词就出（main 看 words_extra.main 的
+    // 第 N 段，差分词槽位对齐基础 main；角标 = 本皮肤差分词与默认皮肤不同）
+    const ownExtraText = (slot) =>
+      slot !== null ? (extraMain[slot - 1] ?? "") : tierText(ownExtra[voice.key]);
+    const defaultExtraText = (slot) =>
+      slot !== null
+        ? (defaultExtraMain[slot - 1] ?? "")
+        : tierText(defaultExtra[voice.key]);
+    const hasExtra = ownExtraText(mainSlot) !== "";
+    if (!hasExtra) continue;
+    entries.push({
+      key: `${voice.key}_ex`,
+      label: `${voice.voice_name ?? voice.key}Ex`,
+      action: `${kind}_ex`,
+      ex: true,
+      fallback: kind,
+      diff:
+        !isDefault && ownExtraText(mainSlot) !== defaultExtraText(mainSlot),
       mainEx: false,
     });
   }

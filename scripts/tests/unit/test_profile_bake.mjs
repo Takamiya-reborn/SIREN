@@ -4,6 +4,7 @@
 // 全部合成 Lua 快照文本，不依赖真资产。
 import { suite } from "../helpers/suite.mjs";
 import { bakeProfileFromSources } from "../../extract/l2d/profileBake.js";
+import { bakeSpineProfile } from "../../extract/spine/expression.js";
 
 const { eq, section, finish } = suite("profile bake");
 
@@ -308,6 +309,50 @@ section("差分标记对默认皮肤恒关");
     warn() {},
   });
   eq("默认皮肤词条全部无差分标记", p.entries.every((e) => !e.diff), true);
+}
+
+section("spine 链 profile（白名单滤网 + Ex/差分对齐）");
+{
+  const p = bakeSpineProfile({
+    characterVoiceText: VOICE,
+    templateText: TEMPLATE,
+    wordsText: WORDS,
+    wordsExtraText: EXTRA,
+    painting: "target_skin",
+  });
+  // spine = 非 L2D 白名单路径：battle/feeling1 不按 sp_trans 藏，但无词按钮层裁；
+  // touch2 本皮肤词空回退默认皮肤词 → 显示；追加段插在普通触摸之前，动作落词条类别
+  eq(
+    "词条顺序与滤网",
+    labels(p.entries),
+    "主界面1 | 主界面2 | 主界面3Ex | 主界面4Ex | 普通触摸 | 特殊触摸 | 摸头 | 摸头Ex",
+  );
+  const ex = p.entries.find((e) => e.label === "摸头Ex");
+  eq("Ex 动作落词条类别且回落基础", `${ex.action}/${ex.fallback}`, "headtouch_ex/headtouch");
+  eq("追加段标记 ex + 差分对默认皮肤比文本", `${p.entries[2].ex}/${p.entries[2].diff}`, "true/true");
+  // 差分标记只认本皮肤词表：特殊触摸本皮肤词空（回退默认词）→ 无角标；
+  // main 按槽位（词表两段都有）→ 有角标
+  eq("回退词显示但无差分标记", p.entries.find((e) => e.label === "特殊触摸").diff, false);
+  eq("main 槽位差分标记", p.entries.find((e) => e.label === "主界面1").diff, true);
+}
+
+section("spine 链：本皮肤 extra 缺失不回退默认皮肤");
+{
+  // 游戏 ExistExCv/GetMainSceneWordCnt 直查 skinId：本皮肤 words_extra 为空 =
+  // 无 Ex 按钮、无追加段（默认皮肤有也不出）
+  const extra = EXTRA.replace(
+    /\tpg\.base\.ship_skin_words_extra\[100002\] = \{[\s\S]*?\n\t\}/,
+    "\tpg.base.ship_skin_words_extra[100002] = {\n\t}",
+  );
+  const p = bakeSpineProfile({
+    characterVoiceText: VOICE,
+    templateText: TEMPLATE,
+    wordsText: WORDS,
+    wordsExtraText: extra,
+    painting: "target_skin",
+  });
+  eq("无本皮肤差分词不出 Ex 按钮", p.entries.some((e) => e.ex), false);
+  eq("无本皮肤追加段不出 MainEx", p.entries.some((e) => e.mainEx), false);
 }
 
 finish();
