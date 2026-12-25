@@ -163,9 +163,11 @@ export function parsePrefabLayers(prefab, warn = () => {}) {
         name: (nameByGo.get(goByRectPid.get(pid)) || "").toLowerCase(),
         hasMesh: !!(meshTree.mMesh && String(meshTree.mMesh.m_PathID) !== "0"),
         rect: rectInRoot(pid, rootPid),
-        // mesh 顶点 ×节点自身 scale（根在根本地系里 scale 不取）
-        scaleX: pid === rootPid ? 1 : (t.m_LocalScale?.x ?? 1),
-        scaleY: pid === rootPid ? 1 : (t.m_LocalScale?.y ?? 1),
+        // mesh 顶点归一空间（MeshImage.mRawSpriteSize）与 delta 偏移（见 meshInCanvas）
+        raw: meshTree.mRawSpriteSize
+          ? { x: meshTree.mRawSpriteSize.x, y: meshTree.mRawSpriteSize.y }
+          : null,
+        delta: { x: meshTree.delta_offset_x ?? 0, y: meshTree.delta_offset_y ?? 0 },
       });
     }
     const eulerZ = t.m_LocalEulerAnglesHint?.z ?? 0;
@@ -259,19 +261,25 @@ export async function bakeImage(
   return meta;
 }
 
-// mesh 顶点从节点本地系变换到根本地系画布：顶点坐标相对节点矩形 min 角直出（游戏
-// MeshImage 顶点直出语义），×节点自身 scale 后平移到矩形原点。不做 AABB→矩形拉伸：
-// mesh 与矩形尺寸可大不相同（suweiaitongmeng_3 背景 mesh 2047×832 vs 矩形 3016×1834），
-// 拉伸是错位根源；旧代皮肤 mesh AABB≈矩形且 min=(0,0)，直出与拉伸等价，行为兼容。
-export function meshInCanvas(mesh, rect, kx, ky) {
+// mesh 顶点从 rawSpriteSize 空间映射到根本地系画布（MeshImage.OnPopulateMesh 反汇编
+// 语义）：x' = (vx + delta_offset_x) × rectW / rawW，(0,0)+delta 对齐矩形 min 角。
+// rawSpriteSize 是 MeshImage 序列化字段（懒初始化 = mesh bounds+1），顶点按它归一而非
+// mesh AABB：mesh 内容只占 raw 空间一角时（suweiaitongmeng_3 背景 mesh 2047×832 ⊂
+// raw 2048×1246）映射后不成矩形拉伸；旧代皮肤 raw=矩形，系数 1 与直出等价。矩形沿
+// 父链展开已含各级 scale，节点自身 scale 不进顶点映射。
+export function meshInCanvas(mesh, rect, raw, delta) {
+  const kx = raw?.x > 0 ? (rect.x1 - rect.x0) / raw.x : 1;
+  const ky = raw?.y > 0 ? (rect.y1 - rect.y0) / raw.y : 1;
+  const ox = rect.x0 + (delta?.x ?? 0) * kx;
+  const oy = rect.y0 + (delta?.y ?? 0) * ky;
   const pos = new Float32Array(mesh.pos.length);
   let minX = Infinity,
     minY = Infinity,
     maxX = -Infinity,
     maxY = -Infinity;
   for (let i = 0; i < mesh.pos.length; i += 3) {
-    const x = rect.x0 + mesh.pos[i] * kx;
-    const y = rect.y0 + mesh.pos[i + 1] * ky;
+    const x = ox + mesh.pos[i] * kx;
+    const y = oy + mesh.pos[i + 1] * ky;
     pos[i] = x;
     pos[i + 1] = y;
     pos[i + 2] = mesh.pos[i + 2];
@@ -554,15 +562,10 @@ export async function bakeImageFromPrefab(
   if (!orderedLayers.length) throw new Error("prefab 层与贴图包全部失配");
 
   // 层内容包围盒（根本地系）：mesh 层 = 顶点变换后 AABB，无 mesh 层 = 层矩形
-  // （mesh 顶点 ×自身 scale 平移到矩形原点直出，不拉伸，见 meshInCanvas）
+  // （mesh 顶点按 rawSpriteSize 空间映射进矩形，见 meshInCanvas）
   for (const layer of orderedLayers) {
     if (layer.mesh) {
-      layer.meshCanvas = meshInCanvas(
-        layer.mesh,
-        layer.rect,
-        layer.scaleX,
-        layer.scaleY,
-      );
+      layer.meshCanvas = meshInCanvas(layer.mesh, layer.rect, layer.raw, layer.delta);
       layer.bounds = {
         x0: layer.meshCanvas.minX,
         y0: layer.meshCanvas.minY,
