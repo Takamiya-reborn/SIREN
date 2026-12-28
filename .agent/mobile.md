@@ -33,10 +33,19 @@
 
 ## ASTC 直通（P2a）
 - 注入点是 `Texture.fromURL`（astcTexture.js + blob URL 注册表），非 Loader parse 插件——pixi-live2d-display 0.4 贴图不走 Loader；v6 CompressedTextureResource 对 ASTC 不可用，自写 AstcResource。
-- 容器 packAstcTexture/astcBin.js：头 20 字节对齐布局，单测 test_astcbin.mjs；能力探测不支持时回退 png，缓存可挂载性按 hasAstcTextures 校验。
-- BaseTexture 须显式 `mipmap: MIPMAP_MODES.OFF`（astcTexture.js buildAstcTexture）：pixi v6 默认 POW2 对 2 的幂尺寸调 glGenerateMipmap，WebGL1 不允许对压缩格式生成 mip，纹理不完整报 "not renderable"（渲染成块）。
-- 直 alpha → 预乘 shim（astcTexture.js patchCubismRendererStraightAlpha）：Cubism 渲染器硬编码预乘管线（片元 texture2D*u_baseColor 直出、ONE/ONE_MINUS_SRC_ALPHA、无非预乘变体），ASTC 直 alpha 数据的图集透明区 texel (白,白,白,0) 按预乘混合整块显形白块（命中分区网格本就采样透明区隐形）；修法是包渲染器实例 startUp（GL 注入点，先于着色器编译）给 gl.shaderSource 套重写，片元编译期 rgb*=a。分层注意：l2d/fx/colorPatches.js 的调色板补丁在更外层把三个片元整源换成官方 4.2 版，4.0 与 4.2 两套尾式模板都要注入（rewrite 内注释）；遮罩生成片元只用 alpha 通道不动。
-- spine/changeskin clamp 到 png（atlas 页名 .png 键承载），页名改写属 P2b；真机行序 A/B 对照未定案。
+- 容器 packAstcTexture/astcBin.js：头 20 字节对齐布局，第 8 字节为 flags（bit0 = ASTCBIN_FLAG_RAW_BOTTOM_UP，Unity 原始自底向上块序），单测 test_astcbin.mjs；能力探测不支持时回退 png，缓存可挂载性按 hasAstcTextures 校验。
+- **块序定案（2026-12-28，待实机复测）**：Unity 的 ASTC **块行与块内 texel 均自底向上**；旧提取 flip=true 只倒排块行、块内 texel 未翻 → 每块内部 4/8px 阶梯锯齿。修复 = readAstcRaw `flip:false` 原样透出 + 渲染端统一翻转：流畅档去 Cubism 顶点着色器的 `v_texCoord.y = 1.0 - v_texCoord.y;`（rewriteCubismAstcShader rawBottomUp 分支），高清/超清档 GPU blit u_flipY 翻成 top-down。旧 flags=0 缓存 = legacy，extractor.js ensureSkin 自动弃缓存重提取（fileStore.astcBlockOrder 判定）。
+- BaseTexture 须显式 `mipmap: MIPMAP_MODES.OFF`（astcTexture.js buildAstcTexture 直通档）：pixi v6 默认 POW2 对 2 的幂尺寸调 glGenerateMipmap，WebGL1 不允许对压缩格式生成 mip，纹理不完整报 "not renderable"（渲染成块）。
+- 直 alpha → 预乘 shim（astcTexture.js patchCubismRendererStraightAlpha）：Cubism 渲染器硬编码预乘管线（片元 texture2D*u_baseColor 直出、ONE/ONE_MINUS_SRC_ALPHA、无非预乘变体），ASTC 直 alpha 数据的图集透明区 texel (白,白,白,0) 按预乘混合整块显形白块（命中分区网格本就采样透明区隐形）；修法是包渲染器实例 startUp（GL 注入点，先于着色器编译）给 gl.shaderSource 套重写，片元编译期 rgb*=a。**仅流畅档直通时注入**（platform.js 中间件按档位 + hasAstcTextures 判定）；高清/超清档 GPU blit 已输出预乘 top-down（texImage2D(null) 不吃 UNPACK 预乘，与桌面 PNG 上传预乘语义一致），不打避免二次预乘/倒置。分层注意：l2d/fx/colorPatches.js 的调色板补丁在更外层把三个片元整源换成官方 4.2 版，4.0 与 4.2 两套尾式模板都要注入（rewriteCubismAstcShader 内注释）；遮罩生成片元只用 alpha 通道不动。
+- spine/changeskin clamp 到 png（atlas 页名 .png 键承载，extract api.js 注释），页名改写属 P2b。
+
+## 渲染画质档位（src/stage/renderQuality.js，桌面/移动共用，待实机复测）
+- 三档 low/high/ultra（localStorage `l2d.renderQuality`，默认 low），工具栏循环切换（Toolbar cycle-quality）。预设含：分辨率倍率与上限（ultra 桌面 1.5×/移动 1.25×超采样）、Cubism 遮罩缓冲（512/1024/2048，applyClippingMaskSize 向下取 2 的幂受 MAX_TEXTURE_SIZE 封顶）、各向异性（0/8/16）、astcDecodeToRgba 与 preferMipmap。
+- 分辨率 = `computeEffectiveResolution`：dpr × 档位倍率，受 GPU `MAX_RENDERBUFFER_SIZE / 视口长边` 钳制防超采样越界；DPR 变化经 matchMedia 一次性查询监听。
+- high/ultra 移动端贴图走 **GPU blit 解码**（astcTexture.js AstcRgbaDecodedResource）：离屏 FBO 一次绘制把 ASTC 硬解成预乘 RGBA8（blit 管线按 gl 上下文 WeakMap 缓存，VAO 探测隔离），之后 pixi 可生成完整 mipmap 与各向异性过滤。档位切换：跨 ASTC 直通↔解码边界走 remount（stageLifecycle.remount：CubismShader_WebGL.deleteInstance → unmount → runQualityResetHooks 清 ASTC 纹理缓存 → mount，`ctx._mountSeq` 递增使三条挂载链在途异步失效），其余档位原地 applyQuality（分辨率 + 遮罩 + 已挂贴图过滤刷新）。
+- WebGL1 事实（移动端 pixi v6 默认 `PREFER_ENV=ENV.WEBGL`，settings.js——**移动端是 WebGL1 上下文**）：TextureSystem.updateTextureStyle 对 WebGL1+NPOT 静默置 `glTexture.mipmap=false`，generateMipmap 不会被调到 NPOT 上，MIPMAP_MODES.ON 无黑纹理风险；blit VAO 有 `gl.createVertexArray` 探测回落 vbo；FBO 渲染 RGBA8 合规（CLAMP + 非 mip filter 已设）。
+- 遮罩缓冲升级触摸 pixi-live2d-display 私有 `renderer._clippingManager`（setClippingMaskBufferSize 重建后补 setGL），依赖库内部实现——实机验证项。桌面默认 low 档遮罩也从库默认 256 提到 512（行为变化，画质增强）。
+- 切档日志 `[quality] prev→next（remount/原地刷新）`（logcat SIREN tag，Stage.vue 切档 watch）；跨直通边界 remount 期间状态文本「正在切换画质…」，挂载链起播后由「加载模型…」接管。
 
 ## 移动端差异（排障入口）
 - 诊断：`android.loggingBehavior: none`（桥整段序列化 readChunk 返回值拖垮提取）→ console.* 经 ShizukuFilePlugin.log 进 logcat `SIREN` tag；未捕获异常同通道兜底。真机 DOM 级排障走 chrome://inspect（CDP），webview_devtools_remote_<pid> 端口转发后可 Runtime.evaluate 直查挂载链/GL 状态。
