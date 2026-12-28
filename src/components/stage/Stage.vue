@@ -44,7 +44,9 @@ const hud = ref(null)
 const lockFrame = usePersistedFlag('l2d.lockFrame', false)
 // 渲染画质档位（low 流畅 / high 高清 / ultra 超清）：默认流畅低占用，localStorage 持久化
 const renderQuality = ref(getRenderQuality())
+const qualitySwitching = ref(false)
 function cycleQuality() {
+  if (qualitySwitching.value) return
   renderQuality.value = setRenderQuality(nextQuality(renderQuality.value))
 }
 // 隐藏 dev 功能：收起工具栏 dev 按钮与调试/注入面板（非开发者的测试员/用户用）；交互点供测试者使用，不随之隐藏
@@ -87,13 +89,18 @@ const lifecycle = createStageLifecycle({
   modelUrl: () => props.modelUrl,
 })
 watch(lockFrame, () => lifecycle.applyFrameLock())
-watch(renderQuality, (next, prev) => {
+watch(renderQuality, async (next, prev) => {
   const isMobile = typeof props.modelUrl === 'string' && props.modelUrl.startsWith('siren://')
   const prevDecode = getQualityPreset(prev, { isMobile }).astcDecodeToRgba
   const nextDecode = getQualityPreset(next, { isMobile }).astcDecodeToRgba
   // 移动端跨越 ASTC 直通 ↔ GPU 解码边界时需重建上下文与着色器，其余档位原地秒切
   if (isMobile && prevDecode !== nextDecode) {
-    lifecycle.remount()
+    qualitySwitching.value = true
+    try {
+      await lifecycle.remount()
+    } finally {
+      qualitySwitching.value = false
+    }
   } else {
     lifecycle.applyQuality()
   }

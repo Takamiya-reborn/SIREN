@@ -130,7 +130,7 @@ Live2DFactory.live2DModelMiddlewares.splice(
       if (useDirectAstc) {
         patchCubismRendererStraightAlpha(context.internalModel, {
           straightAlpha: true,
-          rawBottomUp: fileStore.hasRawBottomUpAstc(sessionId),
+          rawBottomUp: fileStore.astcBlockOrder(sessionId) === "raw",
         });
       }
     }

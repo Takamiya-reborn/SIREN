@@ -103,7 +103,7 @@ export async function ensureSkin(
   const hit = await fileStore.hydrate(dir, bundleSize);
   if (hit) {
     const hasAstc = fileStore.hasAstcTextures(hit);
-    const hasLegacyAstc = hasAstc && fileStore.hasLegacyFlippedAstc(hit);
+    const hasLegacyAstc = hasAstc && fileStore.astcBlockOrder(hit) === "legacy";
     if ((textureMode === "astc" || !hasAstc) && !hasLegacyAstc) {
       console.info(`[extract] 缓存命中 ${dir}（${fileStore.sessionFileCount(hit)} 个产物）`);
       // meta 形态与实时提取路径对齐（App.vue 读 meta.type 选入口文件）：缓存路径

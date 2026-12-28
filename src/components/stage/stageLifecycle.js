@@ -118,30 +118,13 @@ export function createStageLifecycle(deps) {
     }
   }
 
-  let remounting = false;
-  let pendingRemount = false;
-
-  /** 跨 ASTC 直通/解码模式切换时干净重建 WebGL 舞台，带防重入串行化避免双 canvas */
+  /** 跨 ASTC 直通/解码模式切换时干净重建 WebGL 舞台 */
   async function remount() {
-    if (remounting) {
-      pendingRemount = true;
-      return;
-    }
-    remounting = true;
-    try {
-      do {
-        pendingRemount = false;
-        // 先在旧 GL 上下文仍有效时释放 CubismShader 单例，再销毁舞台与 ASTC 纹理缓存
-        try {
-          CubismShader_WebGL.deleteInstance();
-        } catch {}
-        unmount();
-        runQualityResetHooks();
-        await mount();
-      } while (pendingRemount);
-    } finally {
-      remounting = false;
-    }
+    // 先在旧 GL 上下文仍有效时释放 CubismShader 单例，再卸载舞台与清理 ASTC 纹理缓存
+    CubismShader_WebGL.deleteInstance();
+    unmount();
+    runQualityResetHooks();
+    await mount();
   }
 
   /** DPR 变化只会改变 matchMedia 的匹配结果，用一次性查询实现持续监听。 */
