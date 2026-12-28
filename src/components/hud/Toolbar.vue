@@ -32,7 +32,7 @@ defineEmits(['toggle-hints', 'toggle-debug', 'toggle-inject', 'toggle-ripple', '
     <button class="hint-toggle" type="button" @click="$emit('toggle-hidedev')">
       {{ hideDev ? '显示dev功能' : '隐藏dev功能' }}
     </button>
-    <button class="hint-toggle" type="button" :class="{ on: renderQuality !== 'low' }"
+    <button class="hint-toggle" type="button" :class="{ on: renderQuality === 'high', max: renderQuality === 'ultra' }"
       title="切换渲染画质：流畅（压缩直通省内存） / 高清（平滑抗锯齿） / 超清（超采样抗锯齿）" @click="$emit('cycle-quality')">
       画质 {{ QUALITY_LABELS[renderQuality] ?? '流畅' }}
     </button>
