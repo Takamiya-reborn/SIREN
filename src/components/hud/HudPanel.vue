@@ -41,7 +41,7 @@ const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'togg
     :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality" :hide-dev="hideDev"
     @toggle-hints="emit('toggle-hints')" @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
     @toggle-ripple="emit('toggle-ripple')" @toggle-ring="emit('toggle-ring')"
-    @toggle-lockframe="emit('toggle-lockframe')" @select-quality="emit('select-quality')"
+    @toggle-lockframe="emit('toggle-lockframe')" @select-quality="emit('select-quality', $event)"
     @toggle-hidedev="emit('toggle-hidedev')" @reset="emit('reset')" />
 
   <div v-if="!hideDev && (showDebug || showInject) && hud" class="debug-stack">
