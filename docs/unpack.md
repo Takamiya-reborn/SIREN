@@ -116,6 +116,15 @@ ani 皮肤产物与 L2D 皮肤同目录约定（见第 4 节）。
 - 表情映射：`ship_skin_expression` 表（词条类别 → 脸名，空 = 默认脸）随烘进 `meta.expressions`（复用 spine 链 `bakeSpineExpression` 的 kinds），静态形态词条点击换脸的数据源；游戏端表情由台词/词条驱动（ShipExpressionHelper + 档案页 UpdatePaintingFace）；
 - 产物：`<id>.image.json` 元数据（type/name/file/width/height + faceSlot/faces + frames/expressions + frame 根摆位）+ `<id>.image.png` 立绘图（alpha 裁切，**不含背景**）+ `<id>.image.bg.png` 档案页背景独立层（`meta.bgFile`；游戏内是 staticBg 独立全屏层，合成进画布会把背景裁在画布框内，与游戏构图不符）+ `faces/<n>.png`。输出名带 `.image` 段：Windows 文件系统大小写不敏感，`<id>.png` 会与 spine 贴图 `<纹理名>.png` 互踩（2b_2 实证）。
 
+### 3.7 解锁动画 CPK（originsource/cpk）
+
+档案页「获取」词条的解锁演出不在 AssetBundles 体系内，存于设备 `originsource/cpk/unlock_<skin_id>.cpk`（CRI CPK 容器 + USM 流，Sofdec1 加密，无 hashes 索引）。`pull_bundles.js --cpk` 直拉该目录；提取由 profile.json 的 `unlock` 词条驱动（映射 `unlock_<skin_id>.cpk` ↔ `<painting>.video.mp4`，id/painting 取 profile.json 的 `skin_id`/`painting` 字段）。
+
+- USM 块头：`[magic4 | size4 BE | hdr 区 | payload | foot 尾]`；**size 字段不含 8 字节 prologue**（块总长 = size+8），hdr 计数 = block[9] 单字节且计数字节自身算在 hdr 区内（hdr≥2），foot = 大端 u16 @+0xA；payload = block+8+hdr，outLen = size−hdr−foot；
+- 解密（libcri_ware_unity.so 0x4654c，mode=1）：key 串 = CriMgr.lua `DecrypterConfig.key`（十进制直 parse 64 位；托管/原生两侧 ^0xD47EB533AEF7E5 相互抵消）。表展开 0x461f8：T1 = key 字节算术混合、T2 = ~T1。loop1：payload[0x140, outLen) 按 32B 块滚动 XOR（块 0 密钥流 = T2，块 b+1[j] = T2[j]^前块明文[j]）；loop2：payload[0x40,0x140) 按 16B 块 SA/SB 链（T1 两半做种子，链材料 = [0x140,0x240) 的 loop1 明文，交替 ^= 后回写）。[0,0x40) 明文头。outLen < 0x240 的帧不解密（全是容器元数据或明文小帧）；`@UTF`/`#` 开头的 payload 是元数据不入流；
+- 流 = MPEG-2 语法披 MPEG-1 壳（无 b5 扩展但 P/B 帧宏块层用 MPEG-2 语义），无音频轨。浏览器无 MPEG-2 解码，解密产物经 **ffmpeg-static** 转 H.264 MP4 落皮肤目录；jsmpeg 不可用（纯 MPEG-1 解析，P 帧 macroblock_type VLC 失配、B 帧跳过）；
+- 设备离线时快探 `adb devices` 跳过拉取只警告（防端口全扫描拖死提取），前端缺文件 = 词条照常出、点击 no-op（`src/spine/videoOverlay.js`）。
+
 ## 4. 产物与用途
 
 ```text
@@ -147,7 +156,8 @@ ani（spine）皮肤的产物布局：
 ├── <变体>.json            # spine 4.1 JSON（官方方言，pixi-spine all-4.1 加载）
 ├── <变体>.skel            # 原始 .skel 字节归档
 ├── <变体>.atlas           # 图集描述文本（4.x 原文剥离 pma 假声明后落盘）
-└── <atlas 页名>.png       # 贴图（top-down 行序）
+├── <atlas 页名>.png       # 贴图（top-down 行序）
+└── <painting>.video.mp4   # 解锁演出（CPK 解密转码 H.264；带 unlock 词条的皮肤，见 3.7 节）
 ```
 
 纯静态立绘的产物布局：

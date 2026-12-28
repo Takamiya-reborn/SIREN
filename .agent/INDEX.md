@@ -13,6 +13,7 @@
 | 动作播放、挂载、交互、物理、视线等运行时行为 | [runtime.md](runtime.md) |
 | 静态立绘运行时（取景、背景 cover、表情换脸、注入语义） | [static-image.md](static-image.md) |
 | 皮肤小游戏（type 13 从动轮 / 15/16 下棋 / 棋盘清盘 / C# 参数覆盖语义） | [minigames.md](minigames.md) |
+| CPK 解锁动画（USM/Sofdec1 解密、unlock 视频烘焙管线） | [cpk-usm.md](cpk-usm.md) |
 | 已知根因对照（现象 → 机制） | [traps.md](traps.md) |
 | 测试命令、布局与编写要求 | [testing.md](testing.md) |
 | 代码风格、资产边界、提交消息（CM）等项目约定 | [conventions.md](conventions.md) |
