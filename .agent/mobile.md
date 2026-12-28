@@ -46,6 +46,9 @@
 - WebGL1 事实（移动端 pixi v6 默认 `PREFER_ENV=ENV.WEBGL`，settings.js——**移动端是 WebGL1 上下文**）：TextureSystem.updateTextureStyle 对 WebGL1+NPOT 静默置 `glTexture.mipmap=false`，generateMipmap 不会被调到 NPOT 上，MIPMAP_MODES.ON 无黑纹理风险；blit VAO 有 `gl.createVertexArray` 探测回落 vbo；FBO 渲染 RGBA8 合规（CLAMP + 非 mip filter 已设）。
 - 遮罩缓冲升级触摸 pixi-live2d-display 私有 `renderer._clippingManager`（setClippingMaskBufferSize 重建后补 setGL），依赖库内部实现——实机验证项。桌面默认 low 档遮罩也从库默认 256 提到 512（行为变化，画质增强）。
 - 切档日志 `[quality] prev→next（remount/原地刷新）`（logcat SIREN tag，Stage.vue 切档 watch）；跨直通边界 remount 期间状态文本「正在切换画质…」，挂载链起播后由「加载模型…」接管。
+- 档位控件（Toolbar 画质按钮）：点开注入同款滑条弹层——卡片/行走 `.debug-panel`/`.inject-item`/`.inject-range` 既有类，range `min0/max2/step1` 吸附三档，上方 `.quality-scale` 三档标尺（标签+白刻度，CSS 只写定位壳）；确认不依赖松手事件（WebView 对 range 的 change/pointerup 不可靠）——input 驱动、停 250ms 自动确认，change 到达时立即冲正；重复 emit 无害（Stage 同值写不触发 watch）。
+- 转发链坑：多级组件转发事件必须 `emit('select-quality', $event)` 带载荷——HudPanel 裸 `emit('select-quality')` 把档位丢成 undefined，`normalizeQuality` 静默回退 low（现场表现为拖动绿标签正常但档位永远不变，无任何报错）。
+- 按钮亮灭只跟随面板开合（`.on: qualityOpen`，与注入按钮同语义），档位状态由按钮文字表达。
 
 ## 移动端差异（排障入口）
 - 诊断：`android.loggingBehavior: none`（桥整段序列化 readChunk 返回值拖垮提取）→ console.* 经 ShizukuFilePlugin.log 进 logcat `SIREN` tag；未捕获异常同通道兜底。真机 DOM 级排障走 chrome://inspect（CDP），webview_devtools_remote_<pid> 端口转发后可 Runtime.evaluate 直查挂载链/GL 状态。
