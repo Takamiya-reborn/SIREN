@@ -152,4 +152,50 @@ section("ASTC 直通着色器源码改写（不依赖浏览器环境）");
   check("straightAlpha=true 注入遮罩片元预乘公式", fsMaskFixed.includes("col_formask.rgb * col_formask.a"));
 }
 
+section("ASTC Texture.fromURL 首次加载（未命中缓存不抛错）");
+{
+  const { Texture } = await import("pixi.js");
+  const { packAstcTexture, readAstcRaw } = await import("../../extract/core/texture.js");
+  const {
+    clearAstcTextureCache,
+    registerAstcTextureSupport,
+    registerAstcUrl,
+    unregisterAstcUrl,
+  } = await import("../../../src/mobile/astcTexture.js");
+
+  registerAstcTextureSupport();
+  const fakeRaw = readAstcRaw(
+    { name: "t", textureFormat: "ASTC_RGBA_4x4", width: 8, height: 8, data: new Uint8Array(4 * 16) },
+    null,
+    { flip: false },
+  );
+  const packed = packAstcTexture(fakeRaw);
+  const testUrl = "blob:https://localhost/test-astc-cold-miss";
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    arrayBuffer: async () => packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength),
+  });
+  try {
+    registerAstcUrl(testUrl, { width: 8, height: 8, blockWidth: 4, blockHeight: 4, rawBottomUp: true });
+
+    setRenderQuality("low");
+    const texLow = await Texture.fromURL(testUrl);
+    check("流畅档冷启动构造成功且不抛错", !!texLow?.baseTexture);
+    eq("流畅档使用直通压缩资源", texLow.baseTexture.resource?.isAstcDirect, true);
+
+    clearAstcTextureCache();
+    setRenderQuality("high");
+    const texHigh = await Texture.fromURL(testUrl);
+    check("高清档冷启动构造成功且不抛错", !!texHigh?.baseTexture);
+    eq("高清档使用 GPU 解码资源", texHigh.baseTexture.resource?.isAstcDirect, false);
+    eq("高清档启用各向异性过滤 8", texHigh.baseTexture.anisotropicLevel, 8);
+
+    clearAstcTextureCache();
+  } finally {
+    unregisterAstcUrl(testUrl);
+    globalThis.fetch = origFetch;
+    setRenderQuality(saved);
+  }
+}
+
 finish();

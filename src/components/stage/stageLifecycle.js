@@ -110,16 +110,38 @@ export function createStageLifecycle(deps) {
         mipmapModes: MIPMAP_MODES,
       });
     }
+    for (const bt of ctx._spineTextures ?? []) {
+      applyTextureQuality(bt, quality, {
+        isMobile,
+        mipmapModes: MIPMAP_MODES,
+      });
+    }
   }
 
-  /** 跨 ASTC 直通/解码模式切换时干净重建 WebGL 舞台，避免旧着色器与旧纹理缓存串态 */
+  let remounting = false;
+  let pendingRemount = false;
+
+  /** 跨 ASTC 直通/解码模式切换时干净重建 WebGL 舞台，带防重入串行化避免双 canvas */
   async function remount() {
-    unmount();
-    runQualityResetHooks();
+    if (remounting) {
+      pendingRemount = true;
+      return;
+    }
+    remounting = true;
     try {
-      CubismShader_WebGL.deleteInstance();
-    } catch {}
-    await mount();
+      do {
+        pendingRemount = false;
+        // 先在旧 GL 上下文仍有效时释放 CubismShader 单例，再销毁舞台与 ASTC 纹理缓存
+        try {
+          CubismShader_WebGL.deleteInstance();
+        } catch {}
+        unmount();
+        runQualityResetHooks();
+        await mount();
+      } while (pendingRemount);
+    } finally {
+      remounting = false;
+    }
   }
 
   /** DPR 变化只会改变 matchMedia 的匹配结果，用一次性查询实现持续监听。 */
@@ -197,6 +219,8 @@ export function createStageLifecycle(deps) {
   }
 
   function unmount() {
+    // 递增挂载序号使在途异步挂载全部失效，避免 remount/销毁后串写进新舞台
+    ctx._mountSeq = (ctx._mountSeq ?? 0) + 1;
     view?.removeEventListener("pointerdown", gestures.onPointerDown);
     view?.removeEventListener("pointermove", gestures.onPointerMove);
     view?.removeEventListener("pointerup", gestures.onPointerUp);
@@ -232,13 +256,23 @@ export function createStageLifecycle(deps) {
       console.error("[stage] spine 交互清理失败", e);
     }
     ctx.spineInteract = null;
-    // 静态立绘的指针监听随舞台卸载收掉（face 点击循环的 DOM 侧清理）
+    // 静态立绘的指针监听与背景层随舞台卸载一并收掉
     try {
       ctx._imageCleanup?.();
     } catch (e) {
       console.error("[stage] 立绘监听清理失败", e);
     }
     ctx._imageCleanup = null;
+    if (ctx._imageBg && ctx.app) ctx.app.stage.removeChild(ctx._imageBg);
+    try {
+      ctx._imageBg?.destroy({ children: true, texture: true });
+    } catch (e) {
+      console.error("[stage] 立绘背景销毁失败", e);
+    }
+    ctx._imageBg = null;
+    ctx._spineTextures = null;
+    ctx.runtime = null;
+    ctx.orch = null;
     // children:true 收掉 spine 分层壳的全部分区（pixi v6 裸 destroy 只摘离不销毁 children）。
     // 先摘离再销毁：destroy 中途抛错不许把半销毁对象留在渲染树里
     if (ctx.model && ctx.app) ctx.app.stage.removeChild(ctx.model);

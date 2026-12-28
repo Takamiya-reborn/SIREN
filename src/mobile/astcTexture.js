@@ -8,7 +8,7 @@
 //        三线性 mipmap 与各向异性过滤，消除缩小锯齿与块内颠倒毛刺，且零 WASM 解码耗时
 //   3) 加载链注入：patched Texture.fromURL 按 blob URL 注册表分流 ASTC 产物
 
-import { BaseTexture, MIPMAP_MODES, Resource, Texture } from "pixi.js";
+import { BaseTexture, MIPMAP_MODES, Resource, Texture, utils } from "pixi.js";
 import { parseAstcBin } from "./astcBin.js";
 import {
   getQualityPreset,
@@ -37,6 +37,8 @@ export function detectAstcSupport() {
       canvas.getContext("webgl") ||
       canvas.getContext("experimental-webgl");
     astcSupport = !!(gl && gl.getExtension("WEBGL_compressed_texture_astc"));
+    // 主动释放探测用临时上下文，避免在 WebView 中长期占用 WebGL 上下文配额
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
     if (!astcSupport)
       console.info("[astc] WEBGL_compressed_texture_astc 不可用，贴图走 PNG 路径");
   }
@@ -143,17 +145,37 @@ function getBlitPipeline(gl) {
   }
   const vbo = gl.createBuffer();
   const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-  gl.bufferData(
-    gl.ARRAY_BUFFER,
-    new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-    gl.STATIC_DRAW,
-  );
-  gl.bindBuffer(gl.ARRAY_BUFFER, prevBuf);
+  const aPos = gl.getAttribLocation(program, "a_pos");
+  // WebGL2 创建专属 VAO 隔离顶点属性配置，避免污染 PixiJS 默认 VAO/attrib 状态
+  let vao = null;
+  if (typeof gl.createVertexArray === "function") {
+    const prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+      gl.STATIC_DRAW,
+    );
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(prevVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, prevBuf);
+  } else {
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+      gl.STATIC_DRAW,
+    );
+    gl.bindBuffer(gl.ARRAY_BUFFER, prevBuf);
+  }
   pipe = {
     program,
     vbo,
-    aPos: gl.getAttribLocation(program, "a_pos"),
+    vao,
+    aPos,
     uTex: gl.getUniformLocation(program, "u_tex"),
     uFlipY: gl.getUniformLocation(program, "u_flipY"),
   };
@@ -273,16 +295,20 @@ class AstcRgbaDecodedResource extends Resource {
         gl.viewport(0, 0, this.width, this.height);
 
         gl.useProgram(pipe.program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, pipe.vbo);
-        gl.enableVertexAttribArray(pipe.aPos);
-        gl.vertexAttribPointer(pipe.aPos, 2, gl.FLOAT, false, 0, 0);
+        if (pipe.vao && typeof gl.bindVertexArray === "function") {
+          gl.bindVertexArray(pipe.vao);
+        } else {
+          gl.bindBuffer(gl.ARRAY_BUFFER, pipe.vbo);
+          gl.enableVertexAttribArray(pipe.aPos);
+          gl.vertexAttribPointer(pipe.aPos, 2, gl.FLOAT, false, 0, 0);
+        }
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, srcTex);
         gl.uniform1i(pipe.uTex, 0);
         // rawBottomUp=true：源 ASTC 的 v=0 为底边，翻转写入目标 RGBA 的 top-down 布局
         gl.uniform1f(pipe.uFlipY, this.rawBottomUp ? 1.0 : 0.0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(pipe.aPos);
+        if (!pipe.vao) gl.disableVertexAttribArray(pipe.aPos);
         blitted = true;
       }
     } catch (err) {
@@ -326,6 +352,9 @@ class AstcRgbaDecodedResource extends Resource {
       gl.activeTexture(prevActiveTex);
       // 保持目标纹理处于当前绑定态，供 PixiJS 紧接执行的 setStyle/generateMipmap 消费
       gl.bindTexture(gl.TEXTURE_2D, glTexture.texture);
+      // 同步重置 PixiJS 着色器与几何缓存（无专属 VAO 的 WebGL1 下避免属性状态陈旧）
+      renderer.shader?.reset?.();
+      renderer.geometry?.reset?.();
     }
 
     if (!blitted) {
@@ -442,8 +471,9 @@ export function registerAstcTextureSupport() {
 }
 
 async function buildAstcTexture(url, _meta) {
-  const cached = Texture.from(url, {}, true);
-  if (cached) return cached;
+  // 直接读 TextureCache：PixiJS v6 的 Texture.from(url, {}, true) 在严格模式下未命中会抛错
+  const cached = utils.TextureCache[url];
+  if (cached && !cached.destroyed) return cached;
   const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
   const payload = parseAstcBin(bytes); // 全量校验 + 块数据切片
   const format = astcFormat(payload.blockWidth, payload.blockHeight);

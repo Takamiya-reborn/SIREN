@@ -171,12 +171,8 @@ class FileStore {
           : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
       const blob = new Blob([bytes]);
       s.blobs.set(f.rel, blob);
-      try {
-        const head = new Uint8Array(await blob.slice(0, 20).arrayBuffer());
-        this._sniffAstc(id, f.rel, head);
-      } catch {
-        // 嗅探失败不影响水合主路径
-      }
+      // 直接用已解码字节嗅探 ASTCBIN 头，不依赖 Blob.prototype.arrayBuffer
+      this._sniffAstc(id, f.rel, bytes);
     }
     return s.blobs.size ? id : null;
   }
