@@ -40,6 +40,7 @@ import { loadLuaSources } from "./lua/sources.js";
 import { readTemplateByPainting } from "./lua/lua.js";
 import { toU8 } from "./extract/core/bytes.js";
 import { readDependenciesManifest } from "./pull_bundles.js";
+import { ensureUnlockVideo } from "./extract/unlockVideo.js";
 
 // 固定路径约定：bundle 由 pull_bundles.js 拉到 .tmp/bundles/<skin_id>，产物按 models/<角色>/<skin_id>/ 归档（scan_models.mjs 按此路径生成清单）
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -222,6 +223,25 @@ async function main() {
       warn,
       info,
     });
+  }
+
+  // 解锁动画（档案词条带 unlock = 获取词条）：profile.json 在盘即按词条驱动，
+  // cpk -> <painting>.video.mp4 落皮肤目录（缺设备/缺包只警告，词条点击降级 no-op）
+  const profilePath = join(outDir, `${modelId}.profile.json`);
+  if (existsFile(profilePath)) {
+    try {
+      const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+      if (profile.entries?.some((e) => e.key === "unlock")) {
+        ensureUnlockVideo({
+          outDir,
+          modelId,
+          painting: profile.painting,
+          skinId: profile.skin_id,
+        });
+      }
+    } catch (e) {
+      warn(`解锁视频烘焙失败，已跳过: ${e.message}`);
+    }
   }
 }
 

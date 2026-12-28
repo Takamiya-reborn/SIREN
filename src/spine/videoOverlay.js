@@ -29,7 +29,8 @@ export function playUnlockVideo(ctx, url) {
   overlay.style.cssText =
     "position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;z-index:100;cursor:pointer";
   const video = document.createElement("video");
-  video.style.cssText = "max-width:96vw;max-height:96vh";
+  // 完整显示（contain 语义）：不裁切不拉伸，非 16:9 屏上下/左右留黑边
+  video.style.cssText = "width:100vw;height:100vh;object-fit:contain";
   video.autoplay = true;
   video.muted = true; // 无音频轨；浏览器自动播放策略要求静音
   video.playsInline = true;
