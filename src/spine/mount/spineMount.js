@@ -8,8 +8,12 @@
  * 无 internalModel 旁路；ctx.model 存 Spine（或分区 Container）供卸载与缩放。
  * 取景几何在 spineFit.js，揭幕闸门在 reveal.js。
  */
-import { Container, Loader } from "pixi.js";
+import { Container, Loader, MIPMAP_MODES } from "pixi.js";
 import { Spine, SpineParser } from "@pixi-spine/all-4.1";
+import {
+  applyTextureQuality,
+  getRenderQuality,
+} from "../../stage/renderQuality.js";
 import {
   fetchJson,
   fetchJsonStrict,
@@ -18,6 +22,7 @@ import {
 } from "../../platform/assets.js";
 import { expressionOverlays } from "../expressions.js";
 import { createSpineInteraction } from "../interaction.js";
+import { playUnlockVideo, probeUnlockVideo } from "../videoOverlay.js";
 import { installSpineFreezeWatchdog } from "./diagnostics.js";
 import { pruneNestedClips } from "./nestedClips.js";
 import { fitSpine, SKELETON_SCALE } from "./spineFit.js";
@@ -48,6 +53,9 @@ async function mountSpineInner(ctx, url, variantOverride) {
   if (!ctx._revealHold) ctx.status.value = "加载模型…";
   ctx.hintsCtl.destroy();
   ctx._spineCanvas = null;
+  // 解锁动画覆盖层随换挂收掉（全屏 DOM 层，帧杀手纪律同款）
+  ctx._videoCleanup?.();
+  ctx._videoPlay = null;
   // 换出动画并行加载期（_revealHold）旧模型的 change_out 还在播，定格窗口保持到闸门放行
   if (!ctx._revealHold) ctx._holdPose = null;
 
@@ -61,8 +69,9 @@ async function mountSpineInner(ctx, url, variantOverride) {
   // pixi-spine 的 ESM 在 import 时自动把解析中间件注册进 Loader 全局插件表
   //（all-4.1 的 loader-4.1 尾部 registerLoaderPlugin），此处不再手动挂载——重复注册会让
   // 同一资源跑两遍中间件，第二次 add 同名 atlas 资源时抛 "already exists" 打断加载链
-  // 加载期收集全部图集页 baseTexture：揭幕闸门等待期逐帧预上传 GPU（见闸门循环）
+  // 加载期收集全部图集页 baseTexture：揭幕闸门等待期逐帧预上传 GPU，同时留给画质切档刷新各向异性
   const atlasTextures = [];
+  ctx._spineTextures = atlasTextures;
   const loadVariant = async (variant) => {
     const skeletonUrl = base + variant.skeleton;
     // 加载耗时埋点：含骨架 JSON 解析+全部图集页下载与解码（切换慢时对照此行定位）
@@ -85,8 +94,16 @@ async function mountSpineInner(ctx, url, variantOverride) {
             "[spine] 嵌套 clip 剔除",
             pruned.map((p) => `${p.skin}#${p.slot}/${p.name}`).join(", "),
           );
+        const quality = getRenderQuality();
+        const isMobile = typeof url === "string" && url.startsWith("siren://");
         for (const page of res.spineAtlas?.pages ?? []) {
-          if (page.baseTexture) atlasTextures.push(page.baseTexture);
+          if (page.baseTexture) {
+            applyTextureQuality(page.baseTexture, quality, {
+              isMobile,
+              mipmapModes: MIPMAP_MODES,
+            });
+            atlasTextures.push(page.baseTexture);
+          }
         }
         const model = new Spine(res.spineData);
         // autoUpdate 的 dt 来源是 Date.now() 墙钟差且默认不钳制（GLOBAL_DELAY_LIMIT=0）：
@@ -321,11 +338,14 @@ async function mountSpineInner(ctx, url, variantOverride) {
   const kindEntries = [];
   if (ctx.profile?.length) {
     for (const e of ctx.profile) {
-      if (!ctx.spineInteract?.hasKind(e.action)) continue;
+      // 游戏按钮清单 = 词表滤网产物，动作有无不影响按钮存在（获取等词条点击播
+      // CV/解锁演出，查看器无音频链落 no-op，与 L2D 链面板同口径）；
+      // Ex 差分词条回落基础词条（骨架无 _ex 动作，点击播基础动画）
       kindEntries.push({
         key: e.key,
         label: e.label,
         action: e.action,
+        play: e.ex && e.fallback ? e.fallback : e.action,
         diff: e.diff,
         mainEx: e.mainEx,
       });
@@ -354,7 +374,9 @@ async function mountSpineInner(ctx, url, variantOverride) {
         kindEntries.push({ key: kind, label, action: kind });
     }
   }
-  const kindSet = new Set(kindEntries.flatMap((e) => [e.key, e.action]));
+  const kindSet = new Set(
+    kindEntries.flatMap((e) => [e.key, e.action, e.play ?? e.action]),
+  );
   ctx._spineTrigger = (name) => {
     if (ctx.model !== model) return;
     if (variantNames.includes(name) && meta.variants.length > 1)
@@ -381,15 +403,28 @@ async function mountSpineInner(ctx, url, variantOverride) {
   };
   ctx.emit(
     "motions",
-    [...variantNames, ...kindEntries.map((e) => e.action), ...animNames],
+    [...variantNames, ...kindEntries.map((e) => e.play ?? e.action), ...animNames],
     kindEntries.map((e) => ({
       key: e.key,
       label: e.label,
       action: e.action,
-      ex: false,
-      fallback: null,
+      ex: e.play !== e.action,
+      fallback: e.play !== e.action ? e.play : null,
       diff: e.diff ?? false,
       mainEx: e.mainEx ?? false,
     })),
   );
+
+  // 解锁动画（originsource/cpk/unlock_<id>.cpk 转码的 <id>.video.mp4）：获取词条点击
+  // 全屏播放（ShipProfileScene.PlayCpkMovie 同语义），缺文件 = 按钮照常出、点击 no-op
+  if (kindEntries.some((e) => e.key === "unlock")) {
+    const videoUrl = url.replace(/[^/]+$/, "") + meta.painting + ".video.mp4";
+    probeUnlockVideo(videoUrl).then((ok) => {
+      if (!ok || stale()) return;
+      ctx._videoPlay = (group) => {
+        if (ctx.model !== model) return false;
+        return group === "unlock" ? playUnlockVideo(ctx, videoUrl) : false;
+      };
+    });
+  }
 }

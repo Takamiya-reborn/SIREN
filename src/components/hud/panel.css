@@ -32,6 +32,79 @@
   color: #10221a;
 }
 
+/* 画质按钮开启态沿用 .on 绿色（档位由按钮文字与画质面板表达，不引入新色相） */
+
+/* 画质面板：卡片行走 .debug-panel/.inject-item/.inject-range 既有样式，滑条 min0/max2/step1 吸附三档 */
+.quality-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.quality-slider {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 220px;
+}
+
+/* 质量标签与滑条轨道水平对齐：标尺抬高了行高，标签沉到轨道高度 */
+.quality-slider .debug-pair {
+  align-self: flex-end;
+  margin-bottom: 4px;
+}
+
+/* 三档标尺立在滑条上方：标签+白色刻度列对准三档吸附位（首末内缩滑块半径） */
+.quality-range {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  display: flex;
+  flex-direction: column;
+}
+
+.quality-scale {
+  position: relative;
+  height: 26px;
+}
+
+.quality-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  font: 500 11px/1.4 ui-monospace, monospace;
+  color: #e8e8ee;
+}
+
+/* em 标签自带斜体，档位名保持正体 */
+.quality-tick em {
+  font-style: normal;
+}
+
+.quality-tick:nth-child(1) { left: 7px; }
+.quality-tick:nth-child(2) { left: 50%; }
+.quality-tick:nth-child(3) { left: calc(100% - 7px); }
+
+.quality-tick i {
+  width: 1px;
+  height: 8px;
+  background: #e8e8ee;
+}
+
+/* 拖动指向的档位高亮绿色 */
+.quality-tick.sel {
+  color: #9fd9bd;
+}
+
+.quality-tick.sel i {
+  background: #9fd9bd;
+}
+
 /* 调试面板（测试用）：分组折叠，组头收起时带单值摘要；整体向上生长不遮模型重心。
    高度钳在视口内，超出出滚动条（参数/状态组长列表撑开时收在屏内）；滚动需接管鼠标，
    面板区域内点击不再穿透到模型 */

@@ -9,6 +9,11 @@ import HudPanel from '../hud/HudPanel.vue'
 import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
 import { usePersistedFlag } from './usePersistedFlag.js'
+import {
+  getQualityPreset,
+  getRenderQuality,
+  setRenderQuality,
+} from '../../stage/renderQuality.js'
 
 const props = defineProps({
   modelUrl: { type: String, required: true },
@@ -36,6 +41,13 @@ const hud = ref(null)
 // 锁帧开关：默认高帧率（显示器刷新率），拖拽手感异常等问题出现时手动锁 60fps
 // 复刻游戏节拍；localStorage 持久化。模型 autoUpdate 挂在 Ticker.shared，锁帧要两个 ticker 一起盖
 const lockFrame = usePersistedFlag('l2d.lockFrame', false)
+// 渲染画质档位（low 流畅 / high 高清 / ultra 超清）：默认流畅低占用，localStorage 持久化
+const renderQuality = ref(getRenderQuality())
+const qualitySwitching = ref(false)
+function selectQuality(quality) {
+  if (qualitySwitching.value) return
+  renderQuality.value = setRenderQuality(quality)
+}
 // 隐藏 dev 功能：收起工具栏 dev 按钮与调试/注入面板（非开发者的测试员/用户用）；交互点供测试者使用，不随之隐藏
 const hideDev = usePersistedFlag('l2d.hideDev', false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
@@ -62,7 +74,7 @@ const actions = createActions(ctx)
 ctx.actions = actions
 const gestures = createGestures(ctx)
 
-// 舞台生命周期（pixi app/指针监听/ticker 装配/销毁），锁帧 watch 在此之后接线
+// 舞台生命周期（pixi app/指针监听/ticker 装配/销毁），锁帧与画质 watch 在此之后接线
 const lifecycle = createStageLifecycle({
   ctx,
   canvasHost,
@@ -71,10 +83,30 @@ const lifecycle = createStageLifecycle({
   showRipple,
   showRing,
   lockFrame,
+  renderQuality,
   fps,
   modelUrl: () => props.modelUrl,
 })
 watch(lockFrame, () => lifecycle.applyFrameLock())
+watch(renderQuality, async (next, prev) => {
+  const isMobile = typeof props.modelUrl === 'string' && props.modelUrl.startsWith('siren://')
+  const prevDecode = getQualityPreset(prev, { isMobile }).astcDecodeToRgba
+  const nextDecode = getQualityPreset(next, { isMobile }).astcDecodeToRgba
+  // 移动端跨越 ASTC 直通 ↔ GPU 解码边界时需重建上下文与着色器，其余档位原地秒切
+  if (isMobile && prevDecode !== nextDecode) {
+    console.info(`[quality] ${prev}→${next}（remount）`)
+    status.value = '正在切换画质…'
+    qualitySwitching.value = true
+    try {
+      await lifecycle.remount()
+    } finally {
+      qualitySwitching.value = false
+    }
+  } else {
+    console.info(`[quality] ${prev}→${next}（原地刷新）`)
+    lifecycle.applyQuality()
+  }
+})
 
 onMounted(() => lifecycle.mount())
 onBeforeUnmount(() => lifecycle.unmount())
@@ -88,15 +120,18 @@ watch(() => props.modelUrl, (url) => url && mountModel(ctx, url))
  * setEntryGroup 登记换入组（change_in/login）：下一次挂载消费，揭幕瞬间起播换入动画。 */
 defineExpose({
   // 纯静态立绘无可播动作（internalModel 缺失且非 spine 链）：词条点击走 _imagePlay
-  // 换脸（游戏档案页 UpdatePaintingFace 同语义），未装表情层时 no-op
-  play: (group) =>
-    ctx._imagePlay
+  // 换脸（游戏档案页 UpdatePaintingFace 同语义），未装表情层时 no-op；
+  // 解锁视频（_videoPlay，游戏 PlayCpkMovie 同语义）优先于各皮肤链分派
+  play: (group) => {
+    if (ctx._videoPlay?.(group)) return
+    return ctx._imagePlay
       ? ctx._imagePlay(group)
       : ctx._spineTrigger
         ? ctx._spineTrigger(group)
         : ctx.model?.internalModel
           ? ctx.actions.playMotion(group)
-          : undefined,
+          : undefined
+  },
   playAndWait: (group) =>
     ctx.model?.state && ctx._spineTransition
       ? ctx._spineTransition(group)
@@ -146,11 +181,11 @@ defineExpose({
     <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
     <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
-      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :hide-dev="hideDev" :fps="fps"
-      @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
+      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality"
+      :hide-dev="hideDev" :fps="fps" @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
       @toggle-inject="showInject = !showInject" @toggle-ripple="showRipple = !showRipple"
       @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
-      @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />
+      @select-quality="selectQuality" @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>
 </template>

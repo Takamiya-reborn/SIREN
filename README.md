@@ -57,6 +57,7 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 | 渲染       | PixiJS + pixi-live2d-display       | L2D 舞台渲染（Cubism 4/5 模型）                                        |
 | 提取工具链 | Node + unityfs-js                  | 解包 UnityFS、读 moc3/贴图/动画曲线（ASTC 贴图 texture2ddecoder-wasm） |
 | 动画转换   | Unity AnimationClip → motion3.json | 关键帧曲线换算 Cubism 贝塞尔段                                         |
+| 视频转码   | ffmpeg-static                      | 解锁动画 CPK 解密后转 H.264 MP4（npm 依赖，二进制不进仓库）            |
 | 逆向参考   | Il2CppDumper                       | dump 游戏 C# 程序集（逆向期语义参考，使用流程不需要）                  |
 | 资源采集   | adb                                | 从模拟器/设备拉取游戏资源                                              |
 
@@ -71,12 +72,14 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 - 状态触发面板对齐游戏舰船档案页：按钮清单按游戏词条表（`character_voice`）与台词数据筛选烘焙为 `profile.json`，主界面词条按台词数截断、差分 Ex 按钮齐全；未烘焙时回退为动作组清单。
 - 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
 - `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留“播放中”状态。
-- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景），`src/l2d/`、`src/spine/` 与 `src/image/` 是三条平行的皮肤链（L2D / ani / 纯静态立绘），拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
+- 渲染画质三档（工具栏「画质」切换：流畅 / 高清 / 超清，默认流畅，localStorage 持久化）：流畅档低占用（移动端 ASTC 压缩直通）；高清档移动端将 ASTC 经 GPU 硬解为预乘 RGBA8 并生成完整 mipmap 与各向异性过滤；超清档在高清之上轻度超采样（受 GPU 帧缓冲上限封顶）。Cubism 遮罩离屏缓冲随档位升至 512/1024/2048（库默认 256 的眼部/发丝遮罩易呈锯齿）。
+- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景、画质档位），`src/l2d/`、`src/spine/` 与 `src/image/` 是三条平行的皮肤链（L2D / ani / 纯静态立绘），拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
 - ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按直通 alpha 渲染（4.x 导出实测，atlas 文本的 `pma:` 假声明剥离）；拖拽交互对齐游戏 SpinePainting 状态机（`ship_drag_datas` 烘焙为 `dragData`，hit_area 白名单 + 触区可见性门控后按 Unity 射线口径分发）；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
 - 双形态皮肤（L2D 与 ani 并存，或 ani↔ani 两段动态皮肤）提供游戏同款「动态立绘开关 + 形态段位」：开关控制动态/静态（关 = 当前形态侧的静态退化立绘，两套退化各随其动态形态烘焙），段位在两条动态形态间切换（切换动画由独立的 changeskin 转场覆盖层播放，事件驱动换挂与换入时机），拉取链对配对条目整组拉取；实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
 - 纯静态立绘（painting 类别，9.8 散件拼装格式）走独立挂载链：散件 mesh 重组 + 档案页背景独立垫底（恒 cover，不吃取景注入）+ 表情差分（脸槽点击循环，状态面板词条按 `ship_skin_expression` 表换脸），取景 = 根摆位缩放 + 居中（有意不同于游戏内的偏移定位：查看器状态面板悬浮不占位），作为动态皮肤的可选形态（默认仍动态）；详见 [unpack.md](docs/unpack.md) 3.6 节。
 - 未烘焙 `l2d.json` 的皮肤仍可加载，但会跳过参数机层，退回基础交互路径。
 - 未烘焙 `profile.json` 的皮肤状态触发面板回退为动作组清单，不影响加载与交互。
+- 档案页「获取」词条的解锁演出自动烘焙：profile.json 带 `unlock` 词条的皮肤自动拉取 `originsource/cpk/unlock_<id>.cpk`，按 libcri 解密算法还原为 MPEG-2 裸流并经 ffmpeg-static 转码为 `<painting>.video.mp4`，词条点击全屏播放（游戏 ShipProfileScene.PlayCpkMovie 同语义）；设备离线或缺包时词条照常出、点击 no-op。算法与容器口径见 [unpack.md](docs/unpack.md) 3.7 节。
 
 ## 项目结构
 

@@ -68,12 +68,10 @@ export async function decodeAstcRgba(tex, manager, { flip = true } = {}) {
   return { width, height, rgba: flipped };
 }
 
-// ASTC Texture2D -> { width, height, blockWidth, blockHeight, data }（原始块数据直出）。
-// flip=true（默认）：块行逆序重排（16 字节/块整块搬运），把 Unity 自底向上的块行序转为
-// top-down，与 decodeAstcRgba 的行序口径对齐；flip=false 原样透出。
-// 块内 texel 行序与 GPU 上传/采样的整体对齐（是否还需 flipY 标志、块内是否需要额外翻转）
-// 属移动端压缩纹理注入的探针验证项（P2a：以 decodeAstcRgba 路径输出为参照 A/B 比对），
-// 本函数只负责"不做逐像素解码"这一件事
+// ASTC Texture2D -> { width, height, blockWidth, blockHeight, rawBottomUp, data }（原始块数据直出）。
+// flip=true：块行逆序重排（16 字节/块整块搬运），保留作历史兼容；块内 texel 行序仍自底向上。
+// flip=false：原样透出 Unity 自底向上块序（rawBottomUp=true），由 GPU 采样或 blit 统一翻转 Y，
+// 避免块行倒排而块内未翻造成的 4px/8px 阶梯锯齿。
 export function readAstcRaw(tex, manager, { flip = true } = {}) {
   const [blockWidth, blockHeight] = ASTC_BLOCKS[tex.textureFormat];
   const data = resolveTextureData(tex, manager);
@@ -88,7 +86,7 @@ export function readAstcRaw(tex, manager, { flip = true } = {}) {
   const out = new Uint8Array(data.length);
   if (!flip) {
     out.set(data);
-    return { width, height, blockWidth, blockHeight, data: out };
+    return { width, height, blockWidth, blockHeight, rawBottomUp: true, data: out };
   }
   for (let by = 0; by < blocksY; by++) {
     const srcY = blocksY - 1 - by; // 块行逆序
@@ -98,17 +96,21 @@ export function readAstcRaw(tex, manager, { flip = true } = {}) {
       by * blocksX * BLOCK_BYTES,
     );
   }
-  return { width, height, blockWidth, blockHeight, data: out };
+  return { width, height, blockWidth, blockHeight, rawBottomUp: false, data: out };
 }
 
+// ASTCBIN 头部 flags 位：bit 0 置位表示块数据为 Unity 原始自底向上序（未做块行逆序）；
+// 历史版本 head[7]=0 表示块行已逆序，解析端按标志位兼容。
+export const ASTCBIN_FLAG_RAW_BOTTOM_UP = 1;
+
 // readAstcRaw 结果 -> 自定义二进制容器（贴图"文件"形态，供 FileStore/缓存落盘与引擎注入层消费）：
-//   magic "ASTCBIN" 7 字节 + 1 字节补齐 | u32 width | u32 height | u16 blockWidth |
-//   u16 blockHeight | 原始块数据，全小端，头 20 字节（8 字节补齐让 u32 字段落在对齐位置）
+//   magic "ASTCBIN" 7 字节 + u8 flags | u32 width | u32 height | u16 blockWidth |
+//   u16 blockHeight | 原始块数据，全小端，头 20 字节（第 8 字节承载 flags 并保持 u32 对齐）
 // 解析端按 magic 识别（非本容器的贴图文件即 PNG，走常规图片加载），实现见 src/mobile/astcBin.js。
 export function packAstcTexture(raw) {
   const head = new Uint8Array(20);
   new TextEncoder().encodeInto("ASTCBIN", head);
-  head[7] = 0; // 补齐字节
+  head[7] = raw.rawBottomUp ? ASTCBIN_FLAG_RAW_BOTTOM_UP : 0;
   const dv = new DataView(head.buffer);
   dv.setUint32(8, raw.width, true);
   dv.setUint32(12, raw.height, true);

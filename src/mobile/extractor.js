@@ -98,11 +98,13 @@ export async function ensureSkin(
       : "png";
 
   // 1) cacheDir 命中：直接水合（跳过提取，消除冷启动卡顿）。
-  //    缓存可挂载性：astc 产物仅在支持直通的运行时可挂，不支持则弃缓存重提取
-  //    （png 产物恒可挂——两条路径共用 mount 层，只是贴图资源形态不同）
+  //    缓存可挂载性：astc 产物仅在支持直通的运行时可挂，且历史块行逆序旧缓存需弃用重提
+  //    （消除块内上下颠倒毛刺）；png 产物恒可挂
   const hit = await fileStore.hydrate(dir, bundleSize);
   if (hit) {
-    if (textureMode === "astc" || !fileStore.hasAstcTextures(hit)) {
+    const hasAstc = fileStore.hasAstcTextures(hit);
+    const hasLegacyAstc = hasAstc && fileStore.astcBlockOrder(hit) === "legacy";
+    if ((textureMode === "astc" || !hasAstc) && !hasLegacyAstc) {
       console.info(`[extract] 缓存命中 ${dir}（${fileStore.sessionFileCount(hit)} 个产物）`);
       // meta 形态与实时提取路径对齐（App.vue 读 meta.type 选入口文件）：缓存路径
       // 无提取 meta，按产物文件名判别（spine 入口 <id>.spine.json、L2D 入口
@@ -124,7 +126,9 @@ export async function ensureSkin(
         },
       };
     }
-    console.info(`[extract] 弃缓存 ${dir}（astc 产物遇不支持运行时）`);
+    console.info(
+      `[extract] 弃缓存 ${dir}（${hasLegacyAstc ? "升级旧块序 ASTC 缓存" : "astc 产物遇不支持运行时"}）`,
+    );
     fileStore.revoke(hit);
   }
 

@@ -1,22 +1,18 @@
-// ASTC 压缩纹理直通（引擎侧）：ASTCBIN 容器 -> GPU 压缩纹理上传，跳过逐像素解码
-// 与 PNG 编码（P2a）。字节级解析在 astcBin.js（纯逻辑），本模块只管三件事：
-//   1) 能力探测：WEBGL_compressed_texture_astc 可用性（提取模式翻转依据，不支持时
-//      回退 textureMode png）
-//   2) AstcResource：单级 mip 的 compressedTexImage2D 上传（pixi v6 的
-//      CompressedTextureResource 对 ASTC 不可用——_formatToExtension 不认 ASTC 格式
-//      且块尺寸硬编码 4x4，故自写 Resource 子类）
-//   3) 加载链注入：pixi-live2d-display 的贴图经 Texture.fromURL（ImageResource），
-//      blob URL 无扩展名，ImageResource 无法解码压缩数据；patched fromURL 按注册表
-//      识别 ASTC 产物走压缩纹理构造，其余原样放行
-//
-// 依赖注入方向：fileStore 在 put/hydrate 时嗅探 ASTCBIN 头并把元数据经 registerAstcUrl
-// 传入（resolve 产出 blob URL 时注册），本模块不感知虚拟路径与会话机制。
+// ASTC 压缩纹理渲染注入（移动端引擎侧）：
+//   1) 能力探测：WEBGL_compressed_texture_astc 可用性（不支持时提取回退 PNG）
+//   2) 两条上传路径（按 src/stage/renderQuality.js 当前档位分流）：
+//      - 流畅档：AstcResource 单级压缩直通省显存，配合着色器注入完成直 alpha 预乘与 Y 修正
+//      - 高清/超清档：AstcRgbaDecodedResource 借离屏 FBO 单次 GPU 绘制将 ASTC 硬件解码为
+//        标准 top-down 预乘 RGBA8，再由 PixiJS 生成完整 mipmap 与各向异性过滤
+//   3) 加载链注入：patched Texture.fromURL 按 blob URL 注册表分流 ASTC 产物
 
-import { BaseTexture, MIPMAP_MODES, Resource, Texture } from "pixi.js";
-import { parseAstcBin, parseAstcBinHeader } from "./astcBin.js";
+import { BaseTexture, MIPMAP_MODES, Resource, Texture, utils } from "pixi.js";
+import { parseAstcBin } from "./astcBin.js";
+import {
+  getQualityPreset,
+  getRenderQuality,
+} from "../stage/renderQuality.js";
 
-// ASTC 块尺寸 -> GL 内部格式（WEBGL_compressed_texture_astc 规定值；RGBA 变体对
-// RGB 内容同样成立——ASTC 恒带 alpha 通道编码）。@pixi/constants 无 ASTC 枚举，本地定数。
 const ASTC_FORMATS = {
   "4x4": 0x93b0,
   "5x5": 0x93b1,
@@ -33,22 +29,22 @@ export function detectAstcSupport() {
   if (astcSupport === undefined) {
     const canvas = document.createElement("canvas");
     const gl =
-      canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+      canvas.getContext("webgl2") ||
+      canvas.getContext("webgl") ||
+      canvas.getContext("experimental-webgl");
     astcSupport = !!(gl && gl.getExtension("WEBGL_compressed_texture_astc"));
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
     if (!astcSupport)
       console.info("[astc] WEBGL_compressed_texture_astc 不可用，贴图走 PNG 路径");
   }
   return astcSupport;
 }
 
-// ASTC 产物注册表：blob URL -> 头元数据。fileStore 在产出 blob URL 时登记，
-// patched Texture.fromURL 据此分流；会话回收时撤销，防泄漏悬挂键
 const astcUrls = new Map();
 
 export const registerAstcUrl = (blobUrl, meta) => astcUrls.set(blobUrl, meta);
 export const unregisterAstcUrl = (blobUrl) => astcUrls.delete(blobUrl);
 
-// 块尺寸 -> GL 内部格式；未收录的块尺寸说明容器/枚举失配，抛错早于上传
 const astcFormat = (blockWidth, blockHeight) => {
   const format = ASTC_FORMATS[`${blockWidth}x${blockHeight}`];
   if (!format)
@@ -56,22 +52,18 @@ const astcFormat = (blockWidth, blockHeight) => {
   return format;
 };
 
-// 单级 ASTC 压缩纹理资源：宽高即容器声明尺寸（UV 归一化口径与 PNG 路径一致）。
-// GL 规定 compressedTexImage2D 的数据长度按 ceil(dim/block)*block 计，传声明宽高
-// 与块数尺寸的数据即合规（与提取端 readAstcRaw 的块数校验同口径）
+// 单级 ASTC 压缩纹理直通资源（流畅档）：零解码显存开销
 class AstcResource extends Resource {
   constructor(bytes, width, height, format) {
     super(width, height);
     this.data = bytes;
     this.format = format;
+    this.isAstcDirect = true;
   }
 
   upload(renderer, _texture, _glTexture) {
-    const extension = renderer.context.extensions.astc;
-    if (!extension)
-      throw new Error(
-        "WEBGL_compressed_texture_astc textures are not supported",
-      );
+    if (!renderer.context.extensions.astc)
+      throw new Error("WEBGL_compressed_texture_astc textures are not supported");
     if (!this.data) return true;
     renderer.gl.compressedTexImage2D(
       renderer.gl.TEXTURE_2D,
@@ -91,41 +83,211 @@ class AstcResource extends Resource {
   }
 }
 
-/**
- * Cubism 渲染器直 alpha 适配。打包版 CubismRenderer_WebGL 硬编码预乘管线：片元
- * 着色器 texture2D * u_baseColor 直接输出、blendFunc ONE/ONE_MINUS_SRC_ALPHA，
- * 且无非预乘变体（setupShaderProgram 对 isPremultipliedAlpha=false 直接报错）。
- * 桌面 PNG 路径 pixi 上传时已预乘，语义一致；ASTC 压缩数据解码是直 alpha——
- * 图集透明区 texel（rgb=1, a=0）按预乘混合 src.rgb×1 + dst×0 = 纯白，本应隐形的
- * 命中分区网格（摸头/摸身等采样图集透明区）整块显形成不透明白框，半透明边缘
- * 同理偏亮。
- * 注入点：编译着色器的方法在 CubismShader_WebGL 单例上（模块私有、首次绘制才
- * 实例化，渲染器实例拿不到）；而 gl 上下文经 renderer.startUp 注入且先于任何
- * 着色器编译（首次渲染 _render -> updateWebGLContext -> startUp -> drawModel）。
- * 在实例上包 startUp，给 gl.shaderSource 套重写 shim——Cubism 片元在编译期于
- * 输出前 rgb *= a，纹理保持直 alpha，管线语义恢复一致。注意分层：l2d/fx/
- * colorPatches.js 的调色板补丁会把三个片元整源换成官方 4.2 源且装在更外层
- * （startUp 内 setGl 时再包，晚于本 shim），本 shim 拿到的是替换后的源——4.0
- * 与 4.2 两套尾式模板都要注入（见 rewrite）。gl 与 pixi 共享，但重写按字面
- * 模板匹配，pixi 自身的着色器源不命中、原样放行；遮罩生成片元只用 alpha
- * 通道（预乘不改 alpha），不动。
- * hasStraightAlpha 由调用方按会话判定（fileStore.hasAstcTextures）：PNG 会话纹理
- * 已预乘，注入会二次预乘（半透明边缘发暗），不打补丁。
- */
-export function patchCubismRendererStraightAlpha(internalModel, hasStraightAlpha) {
-  const renderer = internalModel?.renderer;
-  if (!renderer || !hasStraightAlpha || renderer._astcStraightPatched) return;
-  renderer._astcStraightPatched = true;
-  const rewrite = (src) =>
-    src
-      // 打包版 4.0 源（colorPatches 未装时兜底）
+// 每个 WebGL 上下文缓存一套全屏四边形 blit 管线（ASTC -> top-down 预乘 RGBA8）
+const blitPipelines = new WeakMap();
+
+const BLIT_VS = `
+attribute vec2 a_pos;
+uniform float u_flipY;
+varying vec2 v_uv;
+void main() {
+  vec2 uv = a_pos * 0.5 + 0.5;
+  v_uv = vec2(uv.x, u_flipY > 0.5 ? (1.0 - uv.y) : uv.y);
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+const BLIT_FS = `
+precision mediump float;
+uniform sampler2D u_tex;
+varying vec2 v_uv;
+void main() {
+  vec4 c = texture2D(u_tex, v_uv);
+  gl_FragColor = vec4(c.rgb * c.a, c.a);
+}`;
+
+function getBlitPipeline(gl) {
+  let pipe = blitPipelines.get(gl);
+  if (pipe) return pipe;
+  const compile = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(sh);
+      gl.deleteShader(sh);
+      throw new Error(`ASTC blit 着色器编译失败: ${log}`);
+    }
+    return sh;
+  };
+  const vs = compile(gl.VERTEX_SHADER, BLIT_VS);
+  const fs = compile(gl.FRAGMENT_SHADER, BLIT_FS);
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw new Error(`ASTC blit 程序链接失败: ${log}`);
+  }
+  const vbo = gl.createBuffer();
+  const aPos = gl.getAttribLocation(program, "a_pos");
+  const vao = gl.createVertexArray ? gl.createVertexArray() : null;
+  if (vao) gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(
+    gl.ARRAY_BUFFER,
+    new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+    gl.STATIC_DRAW,
+  );
+  if (vao) {
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+  }
+  pipe = {
+    program,
+    vbo,
+    vao,
+    aPos,
+    uTex: gl.getUniformLocation(program, "u_tex"),
+    uFlipY: gl.getUniformLocation(program, "u_flipY"),
+  };
+  blitPipelines.set(gl, pipe);
+  return pipe;
+}
+
+/** GPU 硬件解码 ASTC -> 标准 top-down 预乘 RGBA8 资源（高清 / 超清档） */
+class AstcRgbaDecodedResource extends Resource {
+  constructor(bytes, width, height, format, rawBottomUp) {
+    super(width, height);
+    this.data = bytes;
+    this.format = format;
+    this.rawBottomUp = rawBottomUp;
+    this.isAstcDirect = false;
+  }
+
+  upload(renderer, _baseTexture, glTexture) {
+    const gl = renderer.gl;
+    if (!renderer.context.extensions.astc)
+      throw new Error("WEBGL_compressed_texture_astc textures are not supported");
+    if (!this.data) return true;
+
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const prevViewport = gl.getParameter(gl.VIEWPORT);
+    const prevActiveTex = gl.getParameter(gl.ACTIVE_TEXTURE);
+    const srcTex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    try {
+      const pipe = getBlitPipeline(gl);
+
+      // 目标 RGBA8 存储（支持 PixiJS 后续生成完整 mipmap 与各向异性过滤）
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, glTexture.texture);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        this.width,
+        this.height,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      // 临时源 ASTC 纹理
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.compressedTexImage2D(
+        gl.TEXTURE_2D,
+        0,
+        this.format,
+        this.width,
+        this.height,
+        0,
+        this.data,
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        glTexture.texture,
+        0,
+      );
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (status !== gl.FRAMEBUFFER_COMPLETE)
+        throw new Error(`ASTC 解码 FBO 不完整: 0x${status.toString(16)}`);
+
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.STENCIL_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+      gl.viewport(0, 0, this.width, this.height);
+
+      gl.useProgram(pipe.program);
+      if (pipe.vao) {
+        gl.bindVertexArray(pipe.vao);
+      } else {
+        gl.bindBuffer(gl.ARRAY_BUFFER, pipe.vbo);
+        gl.enableVertexAttribArray(pipe.aPos);
+        gl.vertexAttribPointer(pipe.aPos, 2, gl.FLOAT, false, 0, 0);
+      }
+      gl.uniform1i(pipe.uTex, 0);
+      gl.uniform1f(pipe.uFlipY, this.rawBottomUp ? 1.0 : 0.0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (pipe.vao) gl.bindVertexArray(null);
+      else gl.disableVertexAttribArray(pipe.aPos);
+    } finally {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(srcTex);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+      gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+      // 通知 PixiJS 同步渲染状态，并保持目标纹理绑定供紧接的 setStyle/generateMipmap 消费
+      renderer.state.reset();
+      renderer.shader.reset();
+      renderer.geometry.reset();
+      gl.activeTexture(prevActiveTex);
+      gl.bindTexture(gl.TEXTURE_2D, glTexture.texture);
+    }
+    return true;
+  }
+
+  dispose() {
+    this.data = null;
+    super.dispose();
+  }
+}
+
+/** ASTC 直通着色器源码改写：straightAlpha 补预乘，rawBottomUp 去掉顶点 Y 翻转 */
+export function rewriteCubismAstcShader(
+  source,
+  { straightAlpha = false, rawBottomUp = false } = {},
+) {
+  let out = source;
+  if (rawBottomUp && out.includes("v_texCoord.y = 1.0 - v_texCoord.y;")) {
+    out = out.replace("v_texCoord.y = 1.0 - v_texCoord.y;", "");
+  }
+  if (straightAlpha) {
+    out = out
       .replace(
         "gl_FragColor = texture2D(s_texture0 , v_texCoord) * u_baseColor;",
         "vec4 _astcS = texture2D(s_texture0 , v_texCoord) * u_baseColor; " +
           "gl_FragColor = vec4(_astcS.rgb * _astcS.a, _astcS.a);",
       )
-      // colorPatches（l2d/fx/colorPatches.js，外层整源替换先于本 shim）换上的
-      // 官方 4.2 源：普通绘制尾式与遮罩绘制尾式各补一处
       .replace(
         "gl_FragColor = vec4(color.rgb, color.a);",
         "gl_FragColor = vec4(color.rgb * color.a, color.a);",
@@ -134,16 +296,41 @@ export function patchCubismRendererStraightAlpha(internalModel, hasStraightAlpha
         "gl_FragColor = col_formask;",
         "gl_FragColor = vec4(col_formask.rgb * col_formask.a, col_formask.a);",
       );
+  }
+  return out;
+}
+
+/** Cubism 渲染器 ASTC 直通适配（仅流畅直通模式注入；高清/超清 GPU 已输出预乘 top-down） */
+export function patchCubismRendererStraightAlpha(internalModel, options) {
+  const opts =
+    typeof options === "boolean"
+      ? { straightAlpha: options, rawBottomUp: false }
+      : {
+          straightAlpha: !!options?.straightAlpha,
+          rawBottomUp: !!options?.rawBottomUp,
+        };
+  const renderer = internalModel?.renderer;
+  if (!renderer || (!opts.straightAlpha && !opts.rawBottomUp) || renderer._astcStraightPatched)
+    return;
+  renderer._astcStraightPatched = true;
   const originalStartUp = renderer.startUp.bind(renderer);
-  // updateWebGLContext 在上下文丢失重连时会再跑，已套 shim 的 gl 直接放行
   renderer.startUp = (gl) => {
     if (gl && !gl._astcSourceShim) {
       const originalShaderSource = gl.shaderSource.bind(gl);
-      gl.shaderSource = (shader, source) => originalShaderSource(shader, rewrite(source));
+      gl.shaderSource = (shader, source) =>
+        originalShaderSource(shader, rewriteCubismAstcShader(source, opts));
       gl._astcSourceShim = true;
     }
     return originalStartUp(gl);
   };
+}
+
+/** 清理已缓存的 ASTC Texture/BaseTexture（跨流畅↔高清重建舞台前调用） */
+export function clearAstcTextureCache() {
+  for (const url of astcUrls.keys()) {
+    Texture.removeFromCache(url)?.destroy(false);
+    BaseTexture.removeFromCache(url)?.destroy();
+  }
 }
 
 /** 引擎注入：patched Texture.fromURL，ASTC 产物走压缩纹理构造，其余原样放行 */
@@ -158,20 +345,30 @@ export function registerAstcTextureSupport() {
   };
 }
 
-async function buildAstcTexture(url, meta) {
+async function buildAstcTexture(url, _meta) {
+  const cached = utils.TextureCache[url];
+  if (cached && !cached.destroyed) return cached;
   const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-  const payload = parseAstcBin(bytes); // 全量校验 + 块数据切片
+  const payload = parseAstcBin(bytes);
   const format = astcFormat(payload.blockWidth, payload.blockHeight);
-  // mipmap 必须显式关闭：BaseTexture 默认 MIPMAP_MODES.POW2，2 的幂尺寸（2048² 等）
-  // 会触发 glGenerateMipmap——WebGL1 对压缩格式不允许生成 mip（容器只有单级数据），
-  // 报 GL_INVALID_OPERATION "Can not generate mips"，mip 链残缺纹理不完整，
-  // 采样时整串 "texture not renderable"（模型渲染成黑/白块）
-  const baseTexture = new BaseTexture(
-    new AstcResource(payload.data, payload.width, payload.height, format),
-    { mipmap: MIPMAP_MODES.OFF },
-  );
+  const preset = getQualityPreset(getRenderQuality(), { isMobile: true });
+
+  const baseTexture = preset.astcDecodeToRgba
+    ? new BaseTexture(
+        new AstcRgbaDecodedResource(
+          payload.data,
+          payload.width,
+          payload.height,
+          format,
+          payload.rawBottomUp,
+        ),
+        { mipmap: MIPMAP_MODES.ON, anisotropicLevel: preset.anisotropicLevel },
+      )
+    : new BaseTexture(
+        new AstcResource(payload.data, payload.width, payload.height, format),
+        { mipmap: MIPMAP_MODES.OFF },
+      );
   const texture = new Texture(baseTexture);
-  // 与 Texture.fromURL 原路径同口径：按 URL 入缓存，重复取用免二次构造
   BaseTexture.addToCache(baseTexture, url);
   Texture.addToCache(texture, url);
   return texture;

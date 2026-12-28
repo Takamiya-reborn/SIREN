@@ -171,12 +171,8 @@ class FileStore {
           : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
       const blob = new Blob([bytes]);
       s.blobs.set(f.rel, blob);
-      try {
-        const head = new Uint8Array(await blob.slice(0, 20).arrayBuffer());
-        this._sniffAstc(id, f.rel, head);
-      } catch {
-        // 嗅探失败不影响水合主路径
-      }
+      // 直接用已解码字节嗅探 ASTCBIN 头，不依赖 Blob.prototype.arrayBuffer
+      this._sniffAstc(id, f.rel, bytes);
     }
     return s.blobs.size ? id : null;
   }
@@ -211,6 +207,16 @@ class FileStore {
       if (rel.endsWith(".astc")) return true;
     }
     return false;
+  }
+
+  /** 会话 ASTC 块序形态：'raw'（Unity 原始序）| 'legacy'（历史块行逆序）| null（无 ASTC） */
+  astcBlockOrder(sessionId) {
+    const s = this.sessions.get(sessionId);
+    if (!s || !s.astc.size) return null;
+    for (const meta of s.astc.values()) {
+      if (!meta.rawBottomUp) return "legacy";
+    }
+    return "raw";
   }
 
   /** 会话产物数（缓存完整性诊断用） */
