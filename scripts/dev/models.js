@@ -28,6 +28,9 @@ export const MIME = {
   ".wav": "audio/wav",
   ".js": "text/javascript",
   ".mjs": "text/javascript",
+  ".ts": "video/mp2t",
+  ".m1v": "video/mpeg",
+  ".mp4": "video/mp4",
 };
 
 /**
