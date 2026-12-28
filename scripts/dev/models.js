@@ -23,6 +23,9 @@ export const MIME = {
   ".wav": "audio/wav",
   ".js": "text/javascript",
   ".mjs": "text/javascript",
+  ".ts": "video/mp2t",
+  ".m1v": "video/mpeg",
+  ".mp4": "video/mp4",
 };
 
 /** 皮肤名首字符归类：0 特殊符号、1 数字、2 字母、3 汉字（含假名）。 */

@@ -6,6 +6,8 @@
 //     ... --all                                   # 拉取全部 bundle（先预览总量，需确认）
 //     ... --list [关键词]                         # 只列出远端 bundle（可按关键词过滤）
 //     ... --index                                 # 只更新 .tmp/ 下的索引缓存
+//     ... --cpk <名>...                           # 拉 originsource/cpk/ 下的解锁动画（unlock_<id>.cpk，
+//                                                 # 不在 hashes 索引，本地缺失即拉）
 //
 // 选项:
 //     --host [host:port] 先 adb connect（模拟器地址）
@@ -77,6 +79,9 @@ const SHARECFG_TABLES = [
 // --index 另拉脚本侧主包 scripts64（加密的 luabuilds 容器，含 sharecfg/ 脚本侧表）；
 // 设备端文件名无扩展名，正文 = Scipio.www 加密的 UnityFS（scripts64.js 解包）
 const REMOTE_SCRIPTS64 = "files/AssetBundles/scripts64";
+// originsource/ 是影片原始资产目录（CRI 容器，不经 AssetBundles 打包也无 hashes 索引）；
+// cpk/ 下 unlock_<id>.cpk = 档案页获取词条的解锁演出（Sofdec1 加密，extract/cpk.js 解密）
+const REMOTE_CPK_DIR = "originsource/cpk";
 
 // ls -l 行：权限开头，倒数第 3/4 列附近是大小与日期；用日期 token 定位大小
 const LSL_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -336,6 +341,7 @@ function syncScripts64(serial, pkg, tmp, dest) {
 function parseArgs(argv) {
   const args = {
     skinIds: [],
+    cpk: [],
     all: false,
     list: null, // null=未给，''=裸 --list，字符串=带关键词
     index: false,
@@ -358,6 +364,9 @@ function parseArgs(argv) {
         break;
       case "--index":
         args.index = true;
+        break;
+      case "--cpk":
+        args.cpk.push(argv[++i]);
         break;
       case "--host":
         args.host = argv[++i];
@@ -390,8 +399,11 @@ async function main() {
     const out = connectHost(args.host);
     if (out?.trim()) console.log(out.trim());
   }
-  if (!args.skinIds.length && !args.all && args.list === null && !args.index) {
-    die("需要皮肤 id 或 --all / --list / --index 之一");
+  if (
+    !args.skinIds.length && !args.cpk.length &&
+    !args.all && args.list === null && !args.index
+  ) {
+    die("需要皮肤 id 或 --all / --list / --index / --cpk 之一");
   }
 
   let device;
@@ -411,6 +423,30 @@ async function main() {
   const { serial } = device;
   const pkg = detectPackage(serial, args.package);
   console.log(`包名: ${pkg}`);
+
+  // --cpk 专属路径：originsource/cpk/ 无 hashes 索引（本地缺失即拉，无大小对账），
+  // 不做 AssetBundles 索引同步，拉完即走
+  if (args.cpk.length) {
+    mkdirSync(args.dest, { recursive: true });
+    let ok = 0, fail = 0;
+    for (const name of args.cpk) {
+      const local = resolve(args.dest, name);
+      if (!args.force && existsSync(local)) {
+        console.log(`已缓存: ${name}`);
+        continue;
+      }
+      try {
+        pullOne(`/sdcard/Android/data/${pkg}/${REMOTE_CPK_DIR}/${name}`, local, serial);
+        ok++;
+        console.log(`拉取 ${name} (${(statSync(local).size / 1e6).toFixed(1)} MB)`);
+      } catch {
+        fail++;
+        console.error(`失败 ${name}（设备侧不存在或无该文件）`);
+      }
+    }
+    console.log(`完成: 拉取 ${ok}，失败 ${fail} -> ${args.dest}`);
+    return;
+  }
 
   const tmp = resolve(ROOT, ".tmp");
   mkdirSync(tmp, { recursive: true });

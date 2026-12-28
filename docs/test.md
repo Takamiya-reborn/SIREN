@@ -126,6 +126,22 @@ node scripts/tests/probe/spine_audit.mjs [皮肤目录 ...]
 
 parseSkel(4.3 二进制) 与转换 JSON（4.1 方言）**全类别逐字段对账**：骨骼（名/父/inherit/length）、槽位、四类约束（order/bones/target/offsets/mixes——mix 按 4.3 旗标语义：未置位 = 0 且仅 properties 名单内属性生效）、皮肤附件（region 字段 / mesh uvs+三角形+hull / 加权流逐值还原对账 / linkedmesh 父引用）、全部动画时间轴类型的帧时刻、值与曲线（stepped/线性/bezier 控制点逐段）、事件。`0 分歧` = 转换语义与 4.3 解析一致；改 spineSkel.js / spineBake.js 转换逻辑后必跑。方法论与排查纪律见 .agent/spine-interaction.md 审计节、.agent/testing.md 排查纪律节。
 
+### image_prefab.mjs — 静态立绘 prefab 结构审计
+
+```
+node scripts/tests/probe/image_prefab.mjs <painting名>
+```
+
+dump `painting/<名>` prefab 的 MeshImage 层级树（根本地系矩形展开、mRawSpriteSize、mesh 在位与归位后 AABB）、各贴图包 Texture2D/Mesh 清单与局部 AABB、层↔贴图包匹配复算。排查「静态立绘散架/错位/缺层」先跑这个：层矩形与 mesh 归位坐标逐项列出，错位层直接可见（wuerlixi 三层 raw≠rect 等比 1.7~2.3 即由此定位）。语义与还原规则见 .agent/extract.md 渲染纪律节。
+
+### cpk_extract.mjs — 解锁动画 CPK 抽取
+
+```
+node scripts/tests/probe/cpk_extract.mjs <cpk路径|皮肤id> [输出.m1v]
+```
+
+解锁动画容器（`originsource/cpk/unlock_<id>.cpk`，CRI CPK + Sofdec1 MPEG-1）抽取：USM 块步进（CRID 头 + @SFV 数据块，块=帧，24B 块头时码）、剥元数据块（@UTF 表 / #HEA / #MET）、帧负载按序拼接出 MPEG-1 裸流（顺带封装 JSMpeg 口径的 .ts）。**当前帧体是 CRI 加密态**，裸流只能出不能播；解密（CRIUSF/stmid/DpkItoc 线索）完成后此探针重出可播产物。机制与加密现状见 .agent/profile.md 解锁动画节。
+
 ### drive.mjs — 交互管线驱动
 
 ```
