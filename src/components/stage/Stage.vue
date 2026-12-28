@@ -12,7 +12,6 @@ import { usePersistedFlag } from './usePersistedFlag.js'
 import {
   getQualityPreset,
   getRenderQuality,
-  nextQuality,
   setRenderQuality,
 } from '../../stage/renderQuality.js'
 
@@ -45,9 +44,9 @@ const lockFrame = usePersistedFlag('l2d.lockFrame', false)
 // 渲染画质档位（low 流畅 / high 高清 / ultra 超清）：默认流畅低占用，localStorage 持久化
 const renderQuality = ref(getRenderQuality())
 const qualitySwitching = ref(false)
-function cycleQuality() {
+function selectQuality(quality) {
   if (qualitySwitching.value) return
-  renderQuality.value = setRenderQuality(nextQuality(renderQuality.value))
+  renderQuality.value = setRenderQuality(quality)
 }
 // 隐藏 dev 功能：收起工具栏 dev 按钮与调试/注入面板（非开发者的测试员/用户用）；交互点供测试者使用，不随之隐藏
 const hideDev = usePersistedFlag('l2d.hideDev', false)
@@ -186,7 +185,7 @@ defineExpose({
       :hide-dev="hideDev" :fps="fps" @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
       @toggle-inject="showInject = !showInject" @toggle-ripple="showRipple = !showRipple"
       @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
-      @cycle-quality="cycleQuality" @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />
+      @select-quality="selectQuality" @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>
 </template>

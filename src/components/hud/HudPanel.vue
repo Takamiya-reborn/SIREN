@@ -33,7 +33,7 @@ defineProps({
   fps: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'cycle-quality', 'toggle-hidedev', 'reset'])
+const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'select-quality', 'toggle-hidedev', 'reset'])
 </script>
 
 <template>
@@ -41,7 +41,7 @@ const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'togg
     :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality" :hide-dev="hideDev"
     @toggle-hints="emit('toggle-hints')" @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
     @toggle-ripple="emit('toggle-ripple')" @toggle-ring="emit('toggle-ring')"
-    @toggle-lockframe="emit('toggle-lockframe')" @cycle-quality="emit('cycle-quality')"
+    @toggle-lockframe="emit('toggle-lockframe')" @select-quality="emit('select-quality')"
     @toggle-hidedev="emit('toggle-hidedev')" @reset="emit('reset')" />
 
   <div v-if="!hideDev && (showDebug || showInject) && hud" class="debug-stack">
