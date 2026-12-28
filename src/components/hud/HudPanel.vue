@@ -25,22 +25,24 @@ defineProps({
   showRing: { type: Boolean, default: false },
   /** 锁帧开关：开启后 app.ticker 与 Ticker.shared 都锁 60fps（游戏参数机节拍） */
   lockFrame: { type: Boolean, default: false },
+  /** 渲染画质档位：low 流畅 / high 高清 / ultra 超清 */
+  renderQuality: { type: String, default: 'low' },
   /** 隐藏 dev 功能：收起其余工具按钮与调试/注入面板（给非开发者的测试员/用户留干净界面） */
   hideDev: { type: Boolean, default: false },
   /** FPS 读数（Stage 每 0.5s 采样 app.ticker.FPS） */
   fps: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'toggle-hidedev', 'reset'])
+const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'cycle-quality', 'toggle-hidedev', 'reset'])
 </script>
 
 <template>
   <Toolbar :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject" :show-ripple="showRipple"
-    :show-ring="showRing" :lock-frame="lockFrame" :hide-dev="hideDev" @toggle-hints="emit('toggle-hints')"
-    @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
+    :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality" :hide-dev="hideDev"
+    @toggle-hints="emit('toggle-hints')" @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
     @toggle-ripple="emit('toggle-ripple')" @toggle-ring="emit('toggle-ring')"
-    @toggle-lockframe="emit('toggle-lockframe')" @toggle-hidedev="emit('toggle-hidedev')"
-    @reset="emit('reset')" />
+    @toggle-lockframe="emit('toggle-lockframe')" @cycle-quality="emit('cycle-quality')"
+    @toggle-hidedev="emit('toggle-hidedev')" @reset="emit('reset')" />
 
   <div v-if="!hideDev && (showDebug || showInject) && hud" class="debug-stack">
     <!-- 注入面板：独立开关，调试面板收起时仍可用。取景三轴对 spine 皮肤也可用

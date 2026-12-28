@@ -213,6 +213,26 @@ class FileStore {
     return false;
   }
 
+  /** 会话内的 ASTC 产物是否为 Unity 原始自底向上块序（无块内颠倒的新格式） */
+  hasRawBottomUpAstc(sessionId) {
+    const s = this.sessions.get(sessionId);
+    if (!s) return false;
+    for (const meta of s.astc.values()) {
+      if (meta?.rawBottomUp) return true;
+    }
+    return false;
+  }
+
+  /** 会话内是否仍存在历史块行逆序 ASTC（旧版缓存，升级后需重提取消除块内锯齿） */
+  hasLegacyFlippedAstc(sessionId) {
+    const s = this.sessions.get(sessionId);
+    if (!s) return false;
+    for (const meta of s.astc.values()) {
+      if (meta && !meta.rawBottomUp) return true;
+    }
+    return false;
+  }
+
   /** 会话产物数（缓存完整性诊断用） */
   sessionFileCount(sessionId) {
     return this.sessions.get(sessionId)?.blobs.size ?? 0;

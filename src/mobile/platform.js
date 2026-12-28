@@ -11,10 +11,16 @@ import { fileStore } from "./fileStore.js";
 import { registerAssets } from "../platform/assets.js";
 import { Live2DFactory, Live2DLoader } from "pixi-live2d-display/cubism4";
 import {
+  clearAstcTextureCache,
   patchCubismRendererStraightAlpha,
   registerAstcTextureSupport,
 } from "./astcTexture.js";
 import { shizukuNative } from "./shizuku.js";
+import {
+  getQualityPreset,
+  getRenderQuality,
+  registerQualityResetHook,
+} from "../stage/renderQuality.js";
 
 // 诊断日志直通 logcat（SIREN tag）：桥日志已关（capacitor.config.json
 // android.loggingBehavior none，否则每个 readChunk 的 512KB 返回值都会被整段
@@ -57,6 +63,8 @@ registerAssets({
 // ASTC 加载注入：patched Texture.fromURL 按注册表分流（桌面 dev 无 siren:// 产物，
 // 注册表恒空，patch 原样放行）
 registerAstcTextureSupport();
+// 画质在流畅（ASTC 直通）与高清/超清（GPU 解码 RGBA8）间切换重挂时清掉旧 ASTC 纹理缓存
+registerQualityResetHook(clearAstcTextureCache);
 
 // 引擎取数边界翻译（两层）：
 // 1) Live2DLoader 中间件：模型入口 JSON 的 fetch（此时 settings 尚未创建，URL 原始为 siren://）
@@ -104,8 +112,9 @@ Live2DFactory.live2DModelMiddlewares.splice(
 );
 
 // createInternalModel 之后插（internalModel 已建、渲染器实例已就绪，而
-// generateShaders 首次绘制才跑）：ASTC 会话的纹理是直 alpha，给渲染器注入
-// 直→预乘转换；PNG 会话（能力探测不支持的设备）不打，纹理已由 pixi 预乘
+// generateShaders 首次绘制才跑）：流畅档走压缩 ASTC 直通，注入直 alpha 预乘与
+// rawBottomUp 垂直坐标修正；高清/超清档 GPU 已将 ASTC 解码为标准 top-down 预乘
+// RGBA8（PNG 会话亦同），不打补丁避免二次预乘或倒置
 Live2DFactory.live2DModelMiddlewares.splice(
   Live2DFactory.live2DModelMiddlewares.indexOf(Live2DFactory.createInternalModel) +
     1,
@@ -115,10 +124,15 @@ Live2DFactory.live2DModelMiddlewares.splice(
     if (context.internalModel && typeof url === "string" && url.startsWith("siren://")) {
       const rest = url.slice("siren://".length);
       const sessionId = rest.slice(0, rest.indexOf("/"));
-      patchCubismRendererStraightAlpha(
-        context.internalModel,
-        fileStore.hasAstcTextures(sessionId),
-      );
+      const preset = getQualityPreset(getRenderQuality(), { isMobile: true });
+      const useDirectAstc =
+        !preset.astcDecodeToRgba && fileStore.hasAstcTextures(sessionId);
+      if (useDirectAstc) {
+        patchCubismRendererStraightAlpha(context.internalModel, {
+          straightAlpha: true,
+          rawBottomUp: fileStore.hasRawBottomUpAstc(sessionId),
+        });
+      }
     }
     return next();
   },

@@ -3,6 +3,7 @@
 import { suite } from "../helpers/suite.mjs";
 import { packAstcTexture, readAstcRaw } from "../../extract/core/texture.js";
 import {
+  ASTCBIN_FLAG_RAW_BOTTOM_UP,
   ASTCBIN_HEADER_SIZE,
   isAstcBin,
   parseAstcBin,
@@ -46,9 +47,31 @@ for (let by = 0; by < blocksY; by++) {
   }
 }
 
-section("头部字段布局（对齐：magic 7 字节 + 补齐，width@8）");
-eq("补齐字节", packed[7], 0);
+section("头部字段布局（对齐：magic 7 字节 + flags，width@8）");
+eq("历史 flip=true flags 为 0", packed[7], 0);
+eq("历史 flip=true rawBottomUp", parseAstcBinHeader(packed).rawBottomUp, false);
 eq("u32 width @8", parseAstcBinHeader(packed).width, blocksX * bw);
+
+section("flip=false 保留 Unity 原始块序与 flags 标志位");
+const rawBottom = readAstcRaw(
+  {
+    name: "tex",
+    textureFormat: "ASTC_RGB_8x8",
+    width: blocksX * bw,
+    height: blocksY * bh,
+    data: rawIn,
+  },
+  null,
+  { flip: false },
+);
+eq("readAstcRaw flip=false 置位 rawBottomUp", rawBottom.rawBottomUp, true);
+const packedBottom = packAstcTexture(rawBottom);
+eq("flags bit0 置位", packedBottom[7], ASTCBIN_FLAG_RAW_BOTTOM_UP);
+const parsedBottom = parseAstcBin(packedBottom);
+eq("解析端 rawBottomUp 为 true", parsedBottom.rawBottomUp, true);
+for (let i = 0; i < rawIn.length; i++) {
+  eq(`原始块字节 ${i} 未倒排`, parsedBottom.data[i], rawIn[i]);
+}
 
 section("非法输入拒绝");
 check(!isAstcBin(new Uint8Array(0)), "空字节不命中");

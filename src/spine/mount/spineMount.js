@@ -8,8 +8,12 @@
  * 无 internalModel 旁路；ctx.model 存 Spine（或分区 Container）供卸载与缩放。
  * 取景几何在 spineFit.js，揭幕闸门在 reveal.js。
  */
-import { Container, Loader } from "pixi.js";
+import { Container, Loader, MIPMAP_MODES } from "pixi.js";
 import { Spine, SpineParser } from "@pixi-spine/all-4.1";
+import {
+  applyTextureQuality,
+  getRenderQuality,
+} from "../../stage/renderQuality.js";
 import {
   fetchJson,
   fetchJsonStrict,
@@ -85,8 +89,16 @@ async function mountSpineInner(ctx, url, variantOverride) {
             "[spine] 嵌套 clip 剔除",
             pruned.map((p) => `${p.skin}#${p.slot}/${p.name}`).join(", "),
           );
+        const quality = getRenderQuality();
+        const isMobile = typeof url === "string" && url.startsWith("siren://");
         for (const page of res.spineAtlas?.pages ?? []) {
-          if (page.baseTexture) atlasTextures.push(page.baseTexture);
+          if (page.baseTexture) {
+            applyTextureQuality(page.baseTexture, quality, {
+              isMobile,
+              mipmapModes: MIPMAP_MODES,
+            });
+            atlasTextures.push(page.baseTexture);
+          }
         }
         const model = new Spine(res.spineData);
         // autoUpdate 的 dt 来源是 Date.now() 墙钟差且默认不钳制（GLOBAL_DELAY_LIMIT=0）：

@@ -41,7 +41,9 @@ function makeEmitImage(textureMode, pngEncode) {
     const tex = info.object;
     if (isAstcFormat(tex.textureFormat)) {
       if (textureMode === "astc") {
-        const raw = readAstcRaw(tex, bundle.manager);
+        // 保留 Unity 原始自底向上块序（flip=false），避免块行倒排而块内未翻造成锯齿；
+        // 渲染端按 ASTCBIN flags 在着色器或 GPU blit 阶段精确翻转 Y
+        const raw = readAstcRaw(tex, bundle.manager, { flip: false });
         return { name: `${info.name}.astc`, bytes: packAstcTexture(raw) };
       }
       if (!pngEncode)
