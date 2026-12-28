@@ -95,6 +95,8 @@ watch(renderQuality, async (next, prev) => {
   const nextDecode = getQualityPreset(next, { isMobile }).astcDecodeToRgba
   // 移动端跨越 ASTC 直通 ↔ GPU 解码边界时需重建上下文与着色器，其余档位原地秒切
   if (isMobile && prevDecode !== nextDecode) {
+    console.info(`[quality] ${prev}→${next}（remount）`)
+    status.value = '正在切换画质…'
     qualitySwitching.value = true
     try {
       await lifecycle.remount()
@@ -102,6 +104,7 @@ watch(renderQuality, async (next, prev) => {
       qualitySwitching.value = false
     }
   } else {
+    console.info(`[quality] ${prev}→${next}（原地刷新）`)
     lifecycle.applyQuality()
   }
 })
