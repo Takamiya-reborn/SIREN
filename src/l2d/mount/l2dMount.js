@@ -170,6 +170,8 @@ export async function mountL2dModel(ctx, url) {
         ? (ctx.fades?.transitions?.[clip] ?? ctx.fades?.default ?? undefined)
         : undefined,
       clip,
+      // 豁免拖拽/穿脱参数机属主参数：新动作未写曲线时保持当前穿脱态，避免丝袜等组件做动作时消失
+      ctx.orch?.layerParamIdxSet(),
     );
   });
   // 调色板控制层（色轴参数 skin 没有时整层旁路）

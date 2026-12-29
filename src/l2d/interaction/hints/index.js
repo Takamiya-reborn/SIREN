@@ -45,11 +45,16 @@ export function createInteractionHints(
       hints = Object.entries(areas).map(([name, area]) => {
         const dot = new Graphics();
         const label = new Text(name, {
-          fontSize: 10,
-          fill: 0xffffff,
-          letterSpacing: 0.5,
+          fontSize: 9.5,
+          fill: 0xf4fbff,
+          letterSpacing: 0.4,
+          dropShadow: true,
+          dropShadowColor: 0x0b1522,
+          dropShadowAlpha: 0.65,
+          dropShadowBlur: 2,
+          dropShadowDistance: 1,
         });
-        label.alpha = 0.85;
+        label.alpha = 0.72;
         layer.addChild(dot, label);
         return { name, idx: area.index, dot, label };
       });
@@ -94,6 +99,8 @@ export function createInteractionHints(
       // 提示层直挂 stage，坐标 = 舞台全局 = 画布 CSS px；可视区即画布矩形
       const W = app.screen.width;
       const H = app.screen.height;
+      // 游戏内风格柔和呼吸脉动相位（~2.2s 周期）
+      const pulse = (Math.sin((performance.now() / 1000) * 2.8) + 1) * 0.5;
       // 逐分区读数（HUD"交互点"组）：点 / 框无点 + 原因 / 被挡 / 出画，按真实现象分诊
       const dotReads = [];
       for (const h of hints) {
@@ -153,7 +160,7 @@ export function createInteractionHints(
           });
           continue;
         }
-        h.label.alpha = 0.85;
+        h.label.alpha = 0.72;
         const params = zoneParams(orch, h.name);
         const g = runtime.model.toGlobal({ x: mx, y: my });
         // 真实网格形状（边界环，模型空间顶点转全局坐标）：与 meshHitTest 同一几何 = 游戏 CubismRaycaster 的精确判定范围；包围盒会多出凹形/镂空处的大片空白，画框才能对照出"游戏点不到但包围盒覆盖"的区域
@@ -245,14 +252,52 @@ export function createInteractionHints(
           });
           continue;
         }
-        const color = 0x4fc08d;
+        // 游戏内风格交互点：通透白+淡青呼吸光圈 + 内核亮点，拖拽区外侧附精致小方向尖角，不画范围框
+        const ms = orch?.machinesForZone(h.name) ?? [];
+        const hasDragX = ms.some((m) => !!m.offsetX);
+        const hasDragY = ms.some((m) => !!m.offsetY);
+        const glowColor = 0x9beeff;
+        const coreColor = 0xffffff;
         h.dot.visible = h.label.visible = true;
         h.dot.position.set(0, 0);
         h.dot.clear();
-        h.dot.beginFill(color, 0.35);
-        h.dot.drawCircle(spot.x, spot.y, 9);
+        // 外圈柔和呼吸扩散光环
+        h.dot.lineStyle(1.4, glowColor, 0.42 - pulse * 0.32);
+        h.dot.drawCircle(spot.x, spot.y, 11.5 + pulse * 6.5);
+        // 主细环 + 通透淡青内晕
+        h.dot.lineStyle(1.4, coreColor, 0.8);
+        h.dot.beginFill(glowColor, 0.18 + pulse * 0.08);
+        h.dot.drawCircle(spot.x, spot.y, 9.5);
         h.dot.endFill();
-        h.label.position.set(spot.x + 12, spot.y - 7);
+        // 中心高光圆点
+        h.dot.lineStyle(0);
+        h.dot.beginFill(coreColor, 0.94);
+        h.dot.drawCircle(spot.x, spot.y, 3.3);
+        h.dot.endFill();
+        // 拖拽方向提示小尖角（按机器实际可拖轴向显示左右 / 上下 / 四向）
+        if (hasDragX || hasDragY) {
+          const arrowAlpha = 0.72 + pulse * 0.22;
+          const d = 14.5 + pulse * 1.5;
+          const s = 3.2;
+          h.dot.lineStyle(1.4, coreColor, arrowAlpha);
+          if (hasDragX) {
+            h.dot.moveTo(spot.x - d + s, spot.y - s);
+            h.dot.lineTo(spot.x - d, spot.y);
+            h.dot.lineTo(spot.x - d + s, spot.y + s);
+            h.dot.moveTo(spot.x + d - s, spot.y - s);
+            h.dot.lineTo(spot.x + d, spot.y);
+            h.dot.lineTo(spot.x + d - s, spot.y + s);
+          }
+          if (hasDragY) {
+            h.dot.moveTo(spot.x - s, spot.y - d + s);
+            h.dot.lineTo(spot.x, spot.y - d);
+            h.dot.lineTo(spot.x + s, spot.y - d + s);
+            h.dot.moveTo(spot.x - s, spot.y + d - s);
+            h.dot.lineTo(spot.x, spot.y + d);
+            h.dot.lineTo(spot.x + s, spot.y + d - s);
+          }
+        }
+        h.label.position.set(spot.x + (hasDragX ? 21 : 14), spot.y - 6);
         dotReads.push({
           name: h.name,
           status: isMachine || offView ? "点" : "点:质心",
