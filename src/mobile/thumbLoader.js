@@ -12,7 +12,6 @@ import { toU8 } from "../../scripts/extract/core/bytes.js";
 import { readFileBytes } from "./shizuku.js";
 
 export const THUMB_DIR = "thumbs";
-const MAX_CONCURRENCY = 2;
 
 /** 响应式缩略图地址表：skinId -> blob URL（SkinTab 直接读取） */
 export const thumbUrls = reactive(new Map());
@@ -20,6 +19,7 @@ export const thumbUrls = reactive(new Map());
 let deviceRef = null;
 
 const visibleIds = new Set();
+let visibleOrder = [];
 const altLookup = new Map();
 const queue = [];
 const queuedSet = new Set();
@@ -28,6 +28,7 @@ const missingOffline = new Set();
 const missingOnline = new Set();
 let running = 0;
 let bundleLoaderPromise = null;
+let writeChain = Promise.resolve();
 let errorLogCount = 0;
 
 function blobFromBytes(bytes) {
@@ -100,15 +101,17 @@ async function readCachedThumb(id) {
   }
 }
 
-async function saveCachedThumb(id, bytes) {
-  try {
-    await Filesystem.writeFile({
-      path: `${THUMB_DIR}/${id}.img`,
-      directory: Directory.Cache,
-      data: u8ToB64(bytes),
-      recursive: true,
-    });
-  } catch {}
+function saveCachedThumb(id, bytes) {
+  writeChain = writeChain.then(async () => {
+    try {
+      await Filesystem.writeFile({
+        path: `${THUMB_DIR}/${id}.img`,
+        directory: Directory.Cache,
+        data: u8ToB64(bytes),
+        recursive: true,
+      });
+    } catch {}
+  });
 }
 
 async function decodeShipyardIcon(gameRoot, fileName) {
@@ -139,9 +142,10 @@ function enqueue(id) {
 }
 
 function pump() {
-  while (running < MAX_CONCURRENCY && queue.length) {
-    // 优先处理当前仍在屏幕内的条目，快速划过的直接丢弃
-    const id = queue.pop();
+  if (running > 0) return;
+  while (queue.length) {
+    // 顺序出队：优先加载当前屏内靠前的卡片，划出视口即跳过
+    const id = queue.shift();
     queuedSet.delete(id);
     if (!visibleIds.has(id) || thumbUrls.has(id) || inFlight.has(id)) continue;
     running++;
@@ -149,8 +153,10 @@ function pump() {
     loadOne(id).finally(() => {
       inFlight.delete(id);
       running--;
-      pump();
+      // 让出一次事件循环给滚动与点击交互，避免连续解码抢占主线程造成卡顿
+      if (queue.length) setTimeout(pump, 0);
     });
+    return;
   }
 }
 
@@ -190,18 +196,21 @@ async function loadOne(id) {
   }
 }
 
-/** 卡片进入视口：登记可见并入队按需加载 */
-export function observeThumbEnter(id, alt = null) {
-  if (!isNative() || !id) return;
-  visibleIds.add(id);
-  if (alt) altLookup.set(id, alt);
-  enqueue(id);
-}
-
-/** 卡片离开视口：取消尚未开始的排队任务 */
-export function observeThumbLeave(id) {
-  if (!id) return;
-  visibleIds.delete(id);
+/** 同步当前视口内卡片列表（顺序优先）：离开视口未开始的任务立即移出队列 */
+export function setVisibleThumbs(items) {
+  if (!isNative()) return;
+  visibleIds.clear();
+  visibleOrder = [];
+  queue.length = 0;
+  queuedSet.clear();
+  for (const item of items ?? []) {
+    const id = item?.id;
+    if (!id || visibleIds.has(id)) continue;
+    visibleIds.add(id);
+    visibleOrder.push(id);
+    if (item.alt) altLookup.set(id, item.alt);
+  }
+  for (const id of visibleOrder) enqueue(id);
 }
 
 /** 注入/更新设备上下文（manifest 同步完成后调用，并唤醒当前屏内之前离线跳过的小图） */
@@ -209,7 +218,7 @@ export function setThumbDeviceContext(ctx) {
   deviceRef = ctx ?? null;
   if (!isNative() || !deviceRef?.shipyardIcons) return;
   missingOffline.clear();
-  for (const id of visibleIds) enqueue(id);
+  for (const id of visibleOrder) enqueue(id);
 }
 
 /** 统计本地缩略图缓存数量与总字节数（供缓存管理展示） */

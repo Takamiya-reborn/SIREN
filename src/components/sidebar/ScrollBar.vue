@@ -20,6 +20,8 @@ const props = defineProps({
   topButton: { type: Boolean, default: false },
 })
 
+const emit = defineEmits(['scroll'])
+
 const viewport = ref(null)
 const content = ref(null)
 const scrollable = ref(false)
@@ -64,6 +66,13 @@ function update() {
 function scrollTop() {
   viewport.value?.scrollTo({ top: 0, behavior: 'smooth' })
 }
+
+function onScroll() {
+  update()
+  emit('scroll')
+}
+
+defineExpose({ viewport, scrollTop })
 
 function onThumbDown(e) {
   drag = { y: e.clientY, top: viewport.value.scrollTop }
@@ -122,7 +131,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="custom-scroll" @pointerenter="onEnter" @pointerleave="onLeave">
-    <div ref="viewport" class="viewport" @scroll="update">
+    <div ref="viewport" class="viewport" @scroll="onScroll">
       <div ref="content" class="content">
         <slot />
       </div>
