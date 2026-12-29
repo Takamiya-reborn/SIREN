@@ -53,7 +53,7 @@ function makeEmitImage(textureMode, pngEncode) {
       const { width, height, rgba } = await decodeAstcRgba(tex, bundle.manager);
       return {
         name: `${info.name}.png`,
-        bytes: pngEncode(rgba, width, height),
+        bytes: await pngEncode(rgba, width, height),
       };
     }
     return {
@@ -90,7 +90,7 @@ function displayNameFromTemplate(templateText, modelId) {
  *   skinRef           l2d.json 烘焙的皮肤引用（id 或 painting 名，缺省用 id）
  *   includeInventory  是否产出 <id>.inventory.json（逆向参考，移动端传 false）
  *   bundlePath        inventory.json 的 bundle 标注（来源路径记录，CLI 传相对路径）
- *   pngEncode         (rgba, width, height) => Uint8Array，textureMode png 时必填（Node 注入）
+ *   pngEncode         (rgba, width, height) => Uint8Array|Promise<Uint8Array>，textureMode png 时必填（Node 同步注入 / 浏览器异步注入）
  *   paintingParts     静态立绘散件包 [{name, bytes}]（prefab 依赖闭包的 <名>_tex 贴图包）；立绘 prefab 形态必填
  *   faceBundleBytes   静态立绘的表情差分包 paintingface/<名> 字节；缺省无表情层
  *   bgBundleBytes     静态立绘的档案页背景包 bg/star_level_bg_<bg> 字节；缺省无背景层

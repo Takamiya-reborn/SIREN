@@ -246,7 +246,7 @@ export async function bakeImage(
   if (pngEncode) {
     const { w, h, rgba } = await decodeRgba(texInfos[mainIdx], bundle);
     const thumb = shrink({ w, h, rgba }, 240, 320);
-    sink(`${id}.thumb.png`, pngEncode(thumb.rgba, thumb.w, thumb.h));
+    sink(`${id}.thumb.png`, await pngEncode(thumb.rgba, thumb.w, thumb.h));
   }
   const meta = {
     type: "image",
@@ -480,7 +480,7 @@ async function bakeFaces(
     const tree = faceBundle.readTypetree(texInfo);
     const { w: width, h: height, rgba } = await decodeRgba(texInfo, faceBundle);
     const fname = `faces/${tree.m_Name}.png`;
-    sink(fname, pngEncode(rgba, width, height));
+    sink(fname, await pngEncode(rgba, width, height));
     faces.push({
       name: String(tree.m_Name),
       file: fname,
@@ -623,7 +623,7 @@ export async function bakeImageFromPrefab(
     if (bgInfo) {
       const bg = await decodeRgba(bgInfo, bgBundle);
       bgFile = `${id}.image.bg.png`;
-      sink(bgFile, pngEncode(bg.rgba, bg.w, bg.h));
+      sink(bgFile, await pngEncode(bg.rgba, bg.w, bg.h));
     } else {
       warn("背景包内无 Texture2D，背景跳过");
     }
@@ -709,7 +709,7 @@ export async function bakeImageFromPrefab(
   // 落盘
   // 输出名带 .image 段：与 spine 贴图（<纹理名>.png，Windows 大小写不敏感会与 <id>.png 互踩）隔离
   const file = `${id}.image.png`;
-  sink(file, pngEncode(cropped.rgba, cropped.w, cropped.h));
+  sink(file, await pngEncode(cropped.rgba, cropped.w, cropped.h));
   // 侧栏缩略图（游戏 dock 卡同款取景：作者摆位 scale + 脸槽位锚点，盒滤波缩到
   // 320×428 盒内），scanModels 以 <id>.thumb.png 在位为准
   const rootRt = parsed.rectByPid.get(parsed.rootPid);
@@ -718,7 +718,7 @@ export async function bakeImageFromPrefab(
       scale: rootRt?.m_LocalScale?.x,
     }) ?? cropped;
   const thumb = shrink(windowed, 320, 428);
-  sink(`${id}.thumb.png`, pngEncode(thumb.rgba, thumb.w, thumb.h));
+  sink(`${id}.thumb.png`, await pngEncode(thumb.rgba, thumb.w, thumb.h));
   onProgress(88, "立绘合成");
   const meta = {
     type: "image",

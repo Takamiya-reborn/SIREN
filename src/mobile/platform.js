@@ -60,6 +60,38 @@ registerAssets({
   resolve: (url) => (url.startsWith("siren://") ? fileStore.resolve(url) : url),
 });
 
+// 引擎旁路取数翻译（协议层垫片）：spine 链（pixi Loader 骨架/atlas 走 XHR、图集页走 IMG）、
+// 静态立绘链与侧栏缩略图（<img>）不经 Live2DLoader，siren:// 虚拟地址在这里统一翻译。
+// 翻译失败（会话不存在/产物缺失）保留原地址，让请求自然失败以暴露真实 URL
+const origOpen = XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+  if (typeof url === "string" && url.startsWith("siren://")) {
+    try {
+      url = fileStore.resolve(url);
+    } catch {
+      // 翻译失败按原地址走，失败报错里能看见原始虚拟路径
+    }
+  }
+  return origOpen.call(this, method, url, ...rest);
+};
+const imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+Object.defineProperty(HTMLImageElement.prototype, "src", {
+  set(value) {
+    if (typeof value === "string" && value.startsWith("siren://")) {
+      try {
+        value = fileStore.resolve(value);
+      } catch {
+        // 同 XHR：保留原地址让失败可诊断
+      }
+    }
+    return imgSrcDesc.set.call(this, value);
+  },
+  get() {
+    return imgSrcDesc.get.call(this);
+  },
+  configurable: true,
+});
+
 // ASTC 加载注入：patched Texture.fromURL 按注册表分流（桌面 dev 无 siren:// 产物，
 // 注册表恒空，patch 原样放行）
 registerAstcTextureSupport();

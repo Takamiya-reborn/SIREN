@@ -8,7 +8,8 @@
 //
 // 持久层是透明加速器：提取产物同步进内存 Blob（主路径），异步写 Android cacheDir
 // （系统管理的缓存区——卸载/清除数据即净）；下次加载同皮肤命中缓存则直接水合，
-// 跳过提取。失效键 = 皮肤 id + bundle 大小。
+// 跳过提取。失效键 = 皮肤 id + bundle 大小；重提取前整目录清空重建（purge），
+// 目录内容恒等于一次提取的产物集合，不留上次提取的孤儿文件。
 
 import { Capacitor } from "@capacitor/core";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
@@ -19,8 +20,20 @@ import { registerAstcUrl, unregisterAstcUrl } from "./astcTexture.js";
 const CACHE_BASE = "models";
 // 提取会话失效元数据文件名：记录 dir -> { id, bundleSize }，bundle 变了即重提取
 const CACHE_META = "_cache.json";
+// 缓存产物集版本：提取逻辑变化（产物名/贴图形态/副烘增减）时 bump，启动清扫据此整
+// 目录清除旧版本缓存。旧版本 meta 无此字段，升级 APK 后旧缓存一次性清空、按需重提取
+const CACHE_SCHEMA = 3;
 
 const isNative = () => Capacitor.isNativePlatform();
+
+// 过桥分块：Capacitor 桥的 data 是整段 base64 字符串，Java 侧瞬时分配 ≈ 3×分块大小
+// （UTF-16 字符串 8/3 + 解码数组 4/3），6MB 分块单次 ~25MB，远低于 256MB 主进程配额下的
+// 安全余量。落盘按块写 <产物>.part0..N，水合逐块读回重拼（大产物整文件过桥实测可
+// OOM：141MB 桥字符串 > 堆基线 ~130MB 后的剩余空间）
+const BRIDGE_CHUNK = 6 * 1024 * 1024;
+// 水合直读的安全上限：超过它的非分块旧文件（分块化之前的缓存）不读，整会话按未命中
+// 处理走重提取（新缓存自然分块化）
+const SAFE_READ_MAX = 12 * 1024 * 1024;
 
 // cacheDir 内递归列文件（@capacitor/filesystem readdir 不递归）
 async function walkDir(base, rel = "") {
@@ -100,12 +113,26 @@ class FileStore {
   async persist(s, rel, bytes) {
     this._writeQueue = this._writeQueue.then(async () => {
       try {
-        await Filesystem.writeFile({
-          path: joinSafe(CACHE_BASE, s.dir, rel),
-          directory: Directory.Cache,
-          data: FileStore._b64(bytes), // encoding 省略即按二进制落盘（base64 输入约定）
-          recursive: true,
-        });
+        if (bytes.length <= BRIDGE_CHUNK) {
+          await Filesystem.writeFile({
+            path: joinSafe(CACHE_BASE, s.dir, rel),
+            directory: Directory.Cache,
+            data: FileStore._b64(bytes), // encoding 省略即按二进制落盘（base64 输入约定）
+            recursive: true,
+          });
+          return;
+        }
+        // 大产物分块落盘（<产物>.part0..N）：整文件 base64 过桥的 Java 瞬时分配
+        // 数倍于产物大小，百 MB 级贴图会 OOM（水合侧按 part 重拼）
+        const parts = Math.ceil(bytes.length / BRIDGE_CHUNK);
+        for (let i = 0; i < parts; i++) {
+          await Filesystem.writeFile({
+            path: `${joinSafe(CACHE_BASE, s.dir, rel)}.part${i}`,
+            directory: Directory.Cache,
+            data: FileStore._b64(bytes.subarray(i * BRIDGE_CHUNK, (i + 1) * BRIDGE_CHUNK)),
+            recursive: true,
+          });
+        }
       } catch (e) {
         console.warn(`[fileStore] 缓存落盘失败（不影响本会话）: ${rel}`, e);
       }
@@ -141,6 +168,8 @@ class FileStore {
    */
   async hydrate(dir, bundleSize) {
     if (!isNative()) return null;
+    // 启动清扫收尾后再读，避免清扫删目录与水合同一目录赛跑
+    await this.purgeStale();
     const metaPath = joinSafe(CACHE_BASE, dir, CACHE_META);
     try {
       const { data } = await Filesystem.readFile({
@@ -149,30 +178,65 @@ class FileStore {
         encoding: Encoding.UTF8,
       });
       const meta = JSON.parse(data);
-      if (meta.bundleSize !== bundleSize) return null; // 设备侧 bundle 更新过
+      // 设备侧 bundle 更新过，或产物集版本不符（含旧版本无 schema 字段）：弃缓存，
+      // 提取路径的 purge 顺带清掉旧目录
+      if (meta.bundleSize !== bundleSize || meta.schema !== CACHE_SCHEMA) return null;
     } catch {
       return null; // 无缓存
     }
     const id = this.open(dir, bundleSize);
     const s = this.sessions.get(id);
     const files = await walkDir(joinSafe(CACHE_BASE, dir));
+    // part 分块归组（persist 对大产物写 <rel>.partN）：baseRel -> 按 n 升序的分块清单
+    const partGroups = new Map();
+    const direct = [];
     for (const f of files) {
       if (f.rel === CACHE_META) continue;
+      const m = f.rel.match(/^(.*)\.part(\d+)$/);
+      if (m) {
+        const arr = partGroups.get(m[1]) ?? [];
+        arr[Number(m[2])] = f;
+        partGroups.set(m[1], arr);
+      } else {
+        direct.push(f);
+      }
+    }
+    // 超大非分块旧文件（分块化之前的缓存）直读会 OOM：整会话按未命中处理走重提取
+    if (direct.some((f) => f.size > SAFE_READ_MAX) ||
+      [...partGroups.values()].some((p) => p.some((x) => x === undefined))) {
+      this.sessions.delete(id);
+      return null;
+    }
+    const readFileBytes = async (rel) => {
       const { data } = await Filesystem.readFile({
-        path: joinSafe(CACHE_BASE, dir, f.rel),
+        path: joinSafe(CACHE_BASE, dir, rel),
         directory: Directory.Cache,
       });
-      // readFile 无 encoding：native 返回 base64 字符串，web 实现返回 Blob——统一
-      // 解码回字节入库；头部 20 字节嗅探 ASTCBIN（切头读）。旧引擎无 Blob.arrayBuffer
-      // 时跳过嗅探——缓存可挂载性校验（hasAstcTextures）按扩展名兜底
-      const bytes =
-        data instanceof Blob
-          ? new Uint8Array(await data.arrayBuffer())
-          : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      // readFile 无 encoding：native 返回 base64 字符串，web 实现返回 Blob——统一解码回字节
+      return data instanceof Blob
+        ? new Uint8Array(await data.arrayBuffer())
+        : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    };
+    for (const f of direct) {
+      const bytes = await readFileBytes(f.rel);
       const blob = new Blob([bytes]);
       s.blobs.set(f.rel, blob);
-      // 直接用已解码字节嗅探 ASTCBIN 头，不依赖 Blob.prototype.arrayBuffer
+      // 头部 20 字节嗅探 ASTCBIN（切头读）；旧引擎无 Blob.arrayBuffer 时跳过——缓存
+      // 可挂载性校验（hasAstcTextures）按扩展名兜底
       this._sniffAstc(id, f.rel, bytes);
+    }
+    // 分块产物逐块读回重拼（单次桥分配 = 单块），入库键恢复为逻辑 rel
+    for (const [rel, parts] of partGroups) {
+      const out = new Uint8Array(parts.reduce((n, p) => n + p.size, 0));
+      let off = 0;
+      for (const p of parts) {
+        const chunk = await readFileBytes(p.rel);
+        out.set(chunk, off);
+        off += chunk.length;
+      }
+      const blob = new Blob([out]);
+      s.blobs.set(rel, blob);
+      this._sniffAstc(id, rel, out);
     }
     return s.blobs.size ? id : null;
   }
@@ -189,6 +253,7 @@ class FileStore {
         directory: Directory.Cache,
         data: JSON.stringify({
           bundleSize: s.bundleSize,
+          schema: CACHE_SCHEMA,
           sealedAt: Date.now(),
         }),
         encoding: Encoding.UTF8,
@@ -197,6 +262,87 @@ class FileStore {
     } catch (e) {
       console.warn("[fileStore] 缓存元数据写失败", e);
     }
+  }
+
+  /** 重提取前清空该皮肤的持久层目录：保证「一个会话目录 = 一次提取的产物集合」。
+   * 弃缓存重提取时产物集会变（旧版产物名 / textureMode 切换 / 副烘增减），只写不清
+   * 会让旧文件永留磁盘（孤儿残留），下次水合还连孤儿一起全量读回内存 */
+  async purge(dir) {
+    if (!isNative()) return;
+    // 排进写盘队列串行：旧会话残余写盘先落完再删目录，避免删后被队列里的旧写复活
+    this._writeQueue = this._writeQueue.then(async () => {
+      try {
+        await Filesystem.rmdir({
+          path: joinSafe(CACHE_BASE, dir),
+          directory: Directory.Cache,
+          recursive: true,
+        });
+      } catch {
+        // 目录不存在视为已净
+      }
+    });
+    return this._writeQueue;
+  }
+
+  // 启动清扫 promise：App 启动时点火一次，hydrate 前等它收尾，保证提取写盘不与
+  // 清扫删除同目录赛跑
+  _sweep = null;
+
+  /** 存量清扫：models/ 两级遍历（<角色>/<皮肤>），逐皮肤目录读 meta，缺失/损坏/
+   * 产物集版本不符的整删。覆盖旧版本 APK 攒下的孤儿缓存与提取中途崩溃留下的
+   * 无 meta 半成品目录；meta 在皮肤目录层，顶层是角色目录不能读 meta */
+  purgeStale() {
+    if (!isNative()) return;
+    if (!this._sweep)
+      this._sweep = (async () => {
+        try {
+          const { files } = await Filesystem.readdir({
+            path: CACHE_BASE,
+            directory: Directory.Cache,
+          });
+          for (const f of files) {
+            if (f.type !== "directory") continue;
+            let skins;
+            try {
+              skins = (await Filesystem.readdir({
+                path: joinSafe(CACHE_BASE, f.name),
+                directory: Directory.Cache,
+              })).files;
+            } catch {
+              continue; // 角色目录读失败留给下次清扫
+            }
+            for (const g of skins) {
+              if (g.type !== "directory") continue;
+              const skinDir = `${f.name}/${g.name}`;
+              let valid = false;
+              try {
+                const { data } = await Filesystem.readFile({
+                  path: joinSafe(CACHE_BASE, skinDir, CACHE_META),
+                  directory: Directory.Cache,
+                  encoding: Encoding.UTF8,
+                });
+                valid = JSON.parse(data).schema === CACHE_SCHEMA;
+              } catch {
+                // meta 缺失/损坏：按无效缓存处理
+              }
+              if (valid) continue;
+              try {
+                await Filesystem.rmdir({
+                  path: joinSafe(CACHE_BASE, skinDir),
+                  directory: Directory.Cache,
+                  recursive: true,
+                });
+                console.info(`[fileStore] 清扫过期缓存目录: ${skinDir}`);
+              } catch {
+                // 删除失败留给下次清扫
+              }
+            }
+          }
+        } catch (e) {
+          console.warn("[fileStore] 缓存清扫失败（跳过，目录不存在视为已净）", e);
+        }
+      })();
+    return this._sweep;
   }
 
   /** 会话里是否含 ASTC 产物（缓存可挂载性校验用：不支持直通的运行时须弃缓存重提取） */

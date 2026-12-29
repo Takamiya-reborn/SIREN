@@ -133,39 +133,61 @@ export async function ensureSkin(
   }
 
   // 2) 实时提取：bundle 字节 -> 内存 -> 释放
+  // 重提取前清掉该皮肤的旧缓存目录（弃缓存与未命中共用此路径）：旧产物名/textureMode
+  // 切换/副烘增减都会让产物集变化，不清则旧文件永留磁盘成孤儿。经写盘队列串行，
+  // 新会话的落盘写排在删除之后，无需在此等待
+  fileStore.purge(dir);
   const resEntry = bundles.get(`${id}_res`);
-  onProgress?.(2, "读取 bundle");
+  onProgress?.(0, "读取 bundle");
   console.info(
     `[extract] 开始 ${id}（主 bundle ${Math.round(bundleSize / 1024 / 1024)}MB，textureMode ${textureMode}）`,
   );
   let mainBundleBytes = isImageSkin
-    ? await readWhole(`${gameRoot}/AssetBundles/painting/${id}`)
-    : await readWhole(`${gameRoot}/${entry.dir}/${id}`);
+    ? await readWhole(`${gameRoot}/AssetBundles/painting/${id}`, (p) =>
+        onProgress?.(Math.round(p.pct * 0.08), "读取 bundle"),
+      )
+    : await readWhole(`${gameRoot}/${entry.dir}/${id}`, (p) =>
+        onProgress?.(Math.round(p.pct * 0.08), "读取 bundle"),
+      );
   let resBundleBytes = resEntry
-    ? await readWhole(`${gameRoot}/${resEntry.dir}/${id}_res`)
+    ? await readWhole(`${gameRoot}/${resEntry.dir}/${id}_res`, (p) =>
+        onProgress?.(Math.round(8 + p.pct * 0.02), "读取依赖包"),
+      )
     : null;
   // lua 烘焙源不分形态加载：spine 的显示名与 dragData 也走 ship_skin_template/spinepaintingconst
   const lua = await loadLuaSources();
 
   const sessionId = fileStore.open(dir, bundleSize);
   const sink = (d, rel, bytes) => fileStore.put(sessionId, rel, bytes);
-  const progress = (pct, label) => onProgress?.(pct, label);
-  const meta = await extractSkin({
-    id,
-    mainBundleBytes,
-    resBundleBytes,
-    textureMode,
-    lua,
-    includeInventory: false,
-    pngEncode,
-    bundlePath: isImageSkin
-      ? `${gameRoot}/AssetBundles/painting/${id}`
-      : `${gameRoot}/${entry.dir}/${id}`,
-    sink,
-    onProgress: progress,
-    warn: (msg) => console.warn(`[extract] ${msg}`),
-    info: (msg) => console.info(`[extract] ${msg}`),
-  });
+  // 主形态烘焙映射进宏进度 10-75：管线内部自带 0-100 段（L2D 贴图/动作、spine 骨架/贴图），
+  // 直接透传会与后面的副烘段串联倒卷（进度条从 100 跳回个位数）
+  const progress = (pct, label) =>
+    onProgress?.(Math.round(10 + pct * 0.65), label);
+  let meta;
+  try {
+    meta = await extractSkin({
+      id,
+      mainBundleBytes,
+      resBundleBytes,
+      textureMode,
+      lua,
+      includeInventory: false,
+      pngEncode,
+      bundlePath: isImageSkin
+        ? `${gameRoot}/AssetBundles/painting/${id}`
+        : `${gameRoot}/${entry.dir}/${id}`,
+      sink,
+      onProgress: progress,
+      warn: (msg) => console.warn(`[extract] ${msg}`),
+      info: (msg) => console.info(`[extract] ${msg}`),
+    });
+  } catch (e) {
+    // 失败即刻回收：内存会话 blob 释放 + 半成品目录整删（meta 未落盘不会被水合，
+    // 重试 purge 与启动清扫本会兜底，这里提前清省掉磁盘占用窗口）
+    fileStore.revoke(sessionId);
+    fileStore.purge(dir);
+    throw e;
+  }
   // 主包字节即刻释放（置空解引用）：静态侧副烘只驻留立绘闭包字节（峰值内存两段错开）
   mainBundleBytes = null;
   resBundleBytes = null;
@@ -175,17 +197,24 @@ export async function ensureSkin(
   // img 条目主包即 prefab，不重烘。副烘失败不拖垮主形态（动态产物已就绪，仅静态缺）
   let sideBaked = false;
   if (!isImageSkin && !id.startsWith("changeskin") && paintingSizes.has(id)) {
+    // 副烘素材/烘焙占宏进度 75-100：散件包按个数均分 75-81，prefab 83-85，
+    // 副烘管线 0-100 映射 85-100
     try {
-      onProgress?.(2, "静态立绘");
+      onProgress?.(75, "静态立绘");
+      const parts = staticPartsFor(id, depManifest, paintingSizes);
       const paintingParts = [];
-      for (const part of staticPartsFor(id, depManifest, paintingSizes)) {
+      for (const [idx, part] of parts.entries()) {
         paintingParts.push({
           name: part,
           bytes: await readWhole(`${gameRoot}/AssetBundles/painting/${part}`, (p) =>
-            onProgress?.(Math.round(p.pct * 0.4), `静态立绘·${part}`),
+            onProgress?.(
+              Math.round(75 + ((idx + p.pct / 100) * 6) / parts.length),
+              `静态立绘·${part}`,
+            ),
           ),
         });
       }
+      onProgress?.(81, "静态立绘·表情与背景");
       const faceBundleBytes = faceSizes.has(id)
         ? await readWhole(`${gameRoot}/AssetBundles/paintingface/${id}`)
         : null;
@@ -200,7 +229,7 @@ export async function ensureSkin(
         id,
         mainBundleBytes: await readWhole(
           `${gameRoot}/AssetBundles/painting/${id}`,
-          (p) => onProgress?.(Math.round(40 + p.pct * 0.2), "静态立绘·prefab"),
+          (p) => onProgress?.(Math.round(83 + p.pct * 0.02), "静态立绘·prefab"),
         ),
         paintingParts,
         faceBundleBytes,
@@ -211,7 +240,8 @@ export async function ensureSkin(
         pngEncode,
         bundlePath: `${gameRoot}/AssetBundles/painting/${id}`,
         sink,
-        onProgress: (pct, label) => onProgress?.(pct, `静态立绘·${label}`),
+        onProgress: (pct, label) =>
+          onProgress?.(Math.round(85 + pct * 0.15), `静态立绘·${label}`),
         warn: (msg) => console.warn(`[extract] ${msg}`),
         info: (msg) => console.info(`[extract] ${msg}`),
       });
