@@ -1,6 +1,6 @@
 <script setup>
 import { toRef } from 'vue'
-import { ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
+import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
 
@@ -25,6 +25,8 @@ const open = defineModel('open', { type: Boolean, default: false })
 const {
   query,
   filtered,
+  sortMode,
+  toggleSort,
   STATE_FILTERS,
   stateFilter,
   counts,
@@ -55,7 +57,6 @@ const rollObserver = new ResizeObserver((entries) => {
 
 const vRoll = {
   mounted(el) {
-    checkRoll(el)
     rollObserver.observe(el)
   },
   updated: checkRoll,
@@ -78,6 +79,13 @@ const vRoll = {
             <X :size="14" />
           </button>
         </div>
+        <button class="sort-toggle" :class="{ on: sortMode === 'newest' }" type="button"
+          :title="sortMode === 'newest' ? '当前：最新优先（点击切换名称排序）' : '当前：名称排序（点击切换最新优先）'"
+          @click="toggleSort">
+          <ArrowDownWideNarrow v-if="sortMode === 'newest'" :size="15" />
+          <ArrowDownAZ v-else :size="15" />
+          <span>{{ sortMode === 'newest' ? '最新' : '名称' }}</span>
+        </button>
         <button class="filter-toggle" :class="{ on: showFilters || filterActive }" type="button" title="状态与阵营筛选"
           @click="showFilters = !showFilters">
           <ListFilter :size="15" />
@@ -417,7 +425,35 @@ const vRoll = {
   border-color: rgba(0, 0, 0, 0.55);
 }
 
-/* 筛选开关：与搜索框同圆角的方块，实底不透出模型画面；展开或生效时高亮主题色 */
+/* 筛选与排序开关：与搜索框同圆角，实底不透出模型画面；激活时高亮主题色 */
+.sort-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: #1c1c23;
+  color: #8a8a93;
+  font: 600 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.sort-toggle:hover {
+  background: #26262e;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #e8e8ee;
+}
+
+.sort-toggle.on {
+  border-color: #4fc08d;
+  background: rgba(79, 192, 141, 0.08);
+  color: #4fc08d;
+}
+
 .filter-toggle {
   flex: none;
   display: grid;
@@ -473,6 +509,11 @@ const vRoll = {
   gap: 0.75rem;
   padding: 0.25rem 1.25rem 1.5rem;
   list-style: none;
+}
+
+.list li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
 }
 
 .card {

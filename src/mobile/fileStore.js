@@ -14,7 +14,7 @@
 import { Capacitor } from "@capacitor/core";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { isAstcBin, parseAstcBinHeader } from "./astcBin.js";
-import { registerAstcUrl, unregisterAstcUrl } from "./astcTexture.js";
+import { registerAstcUrl, releaseBlobTexture } from "./astcTexture.js";
 
 // 持久层根目录（Directory.Cache 下）：与桌面 models/ 布局同构
 const CACHE_BASE = "models";
@@ -162,6 +162,40 @@ class FileStore {
     return url;
   }
 
+  static _fromB64(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  /** 将指定会话移至最近使用位（LRU 淘汰顺序） */
+  touch(sessionId) {
+    const s = this.sessions.get(sessionId);
+    if (!s) return;
+    this.sessions.delete(sessionId);
+    this.sessions.set(sessionId, s);
+  }
+
+  /** 淘汰超出上限的最早闲置皮肤会话（保护当前皮肤、双形态与转场会话），返回已回收的 sessionId 列表 */
+  evictUnused(keepSessionIds, maxSessions = 6) {
+    const keep = keepSessionIds instanceof Set ? keepSessionIds : new Set(keepSessionIds ?? []);
+    const candidates = [];
+    for (const [id, s] of this.sessions) {
+      if (!s.dir.startsWith("changeskin")) candidates.push(id);
+    }
+    const evicted = [];
+    let count = candidates.length;
+    for (const id of candidates) {
+      if (count <= maxSessions) break;
+      if (keep.has(id)) continue;
+      this.revoke(id);
+      evicted.push(id);
+      count--;
+    }
+    return evicted;
+  }
+
   /**
    * 缓存命中水合：cacheDir 里该皮肤目录的文件全部读回内存，返回会话 id；
    * 未命中 / bundle 大小不符（版本变了）返回 null（调用方走提取）。
@@ -215,7 +249,7 @@ class FileStore {
       // readFile 无 encoding：native 返回 base64 字符串，web 实现返回 Blob——统一解码回字节
       return data instanceof Blob
         ? new Uint8Array(await data.arrayBuffer())
-        : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        : FileStore._fromB64(data);
     };
     for (const f of direct) {
       const bytes = await readFileBytes(f.rel);
@@ -375,12 +409,12 @@ class FileStore {
     return this.sessions.get(sessionId)?.blobs.has(rel) ?? false;
   }
 
-  /** 会话 blob 回收：换挂揭幕完成后调用（所有 blob URL revoke + 表清空） */
+  /** 会话 blob 回收：释放全部 blob URL、Pixi 纹理缓存与内存表 */
   revoke(sessionId) {
     const s = this.sessions.get(sessionId);
     if (!s) return;
     for (const url of s.urls.values()) {
-      if (s.astc.size) unregisterAstcUrl(url);
+      releaseBlobTexture(url);
       URL.revokeObjectURL(url);
     }
     s.urls.clear();

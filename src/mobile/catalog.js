@@ -19,9 +19,9 @@ import { idbGet, idbPut, loadCatalogLua } from "./lua.js";
 
 const CATALOG_KEY = "catalogJson";
 const META_KEY = "catalogMeta";
-// 目录形态版本：buildCatalog 入参形态变更（落 img/static/bgBundle/character/type 等新字段）
+// 目录形态版本：buildCatalog 入参形态变更（落 img/static/bgBundle/character/type/shop_id 等新字段）
 // 时递增，对账不一致即重排——否则游戏未更新（CRC/版本串不变）时旧形态目录会被一直复用
-const CATALOG_SHAPE = 3;
+const CATALOG_SHAPE = 4;
 
 /** 目录重排状态（App.vue 居中蒙版）：active 时全屏阻断操作，failed 时蒙版给出
  * 「仍要继续」出口（保留旧目录可用，不把离线用户锁死在启动屏） */

@@ -167,6 +167,7 @@ export function templatesFromSharecfg(entries) {
       painting: entry.painting,
       ship_group: entry.ship_group,
       skin_type: entry.skin_type,
+      shop_id: entry.shop_id ? Number(entry.shop_id) || 0 : 0,
       bg: entry.bg,
       change_skin: changeSkin,
     });
@@ -326,6 +327,8 @@ export function buildCatalog(
         ship_group: template.ship_group,
         skin_id: template.id,
       };
+      if (template.shop_id > 0) entry.shop_id = template.shop_id;
+      if (template.skin_type === -1) entry.default_skin = true;
     } else {
       const derived = deriveName(painting, byPainting);
       shipGroup = derived.base?.ship_group;
@@ -378,6 +381,9 @@ export function buildCatalog(
       const l2dExists = (existing.l2d ?? true) || (entry.l2d ?? true);
       if (l2dExists) delete existing.l2d;
       else existing.l2d = false;
+      const shopId = Math.max(existing.shop_id ?? 0, entry.shop_id ?? 0);
+      if (shopId > 0) existing.shop_id = shopId;
+      if (!entry.default_skin) delete existing.default_skin;
       if (entry.changeSkins)
         existing.changeSkins = {
           ...entry.changeSkins,

@@ -144,9 +144,12 @@ function paramListReadout(ctx) {
 
 /**
  * @param ctx 舞台上下文（见 stage/Stage.vue）
+ * @param opts 可选面板可见性读取器（调试/注入面板关闭时跳过每帧调试快照与全参数拷贝）
  * @returns {(deltaMS: number) => void} 挂到 pixi ticker 的回调
  */
-export function createTickerCallback(ctx) {
+export function createTickerCallback(ctx, opts = {}) {
+  const isDebugVisible = opts.isDebugVisible ?? (() => true);
+  const isInjectVisible = opts.isInjectVisible ?? (() => true);
   ctx.paramOverride ??= createParamOverride();
   let lastDiffAt = 0;
   // 差分采样已注册的模型实例：每次挂载换新模型，逐模型注册一次 beforeModelUpdate 钩子
@@ -155,52 +158,66 @@ export function createTickerCallback(ctx) {
     // 拖拽参数机每帧步进（平滑趋近/回弹倒计时/点击确认窗口/触发调度）
     ctx.orch?.step(ctx.app.ticker.deltaMS / 1000);
     const live = ctx.hintsCtl.update();
-    const rt = ctx.runtime;
-    // 调色板读数一次采齐（read 对已换挂/销毁的旧模型返回 null）
-    const paletteRead = ctx.palette?.read();
     // 动作差分采样挂 beforeModelUpdate 事件（低频 0.12s 窗）：该事件在主动作/视线/物理/机器各层落笔之后、
     // 内核 update() 之前触发——update 返回后 save/load 已把参数还原成动作基值，事后读数看不到叠加层
     // 差分采样钩子挂在 Live2D 的 internalModel 上；spine 皮肤（Ani 类）无该层，整段跳过
     if (ctx.model?.internalModel && diffModel !== ctx.model) {
       diffModel = ctx.model;
+      motionJsonCache.clear();
+      ctx.motionDiff = null;
       ctx.model.internalModel.on("beforeModelUpdate", () => {
-        const now = performance.now();
-        if (now - lastDiffAt >= 120) {
-          lastDiffAt = now;
-          ctx.motionDiff = motionDiffReadout(ctx);
+        if (isDebugVisible()) {
+          const now = performance.now();
+          if (now - lastDiffAt >= 120) {
+            lastDiffAt = now;
+            ctx.motionDiff = motionDiffReadout(ctx);
+          }
         }
-        // 参数覆盖层在差分采样之后落笔：注入值压过动作/物理/机器/视线全部层，也不污染差分读数
-        const core = ctx.model.internalModel.coreModel;
-        ctx.paramOverride.apply(core);
-        // 落笔实值在 update 前快照：update 返回后 save/load 已把参数还原成动作基值，事后读数看不到落笔值
-        const live = (ctx.paramOverrideLive ??= new Map());
-        live.clear();
-        for (const id of ctx.paramOverride.entries.keys())
-          live.set(id, core.getParameterValueById(id));
+        if (ctx.paramOverride.entries.size > 0) {
+          // 参数覆盖层在差分采样之后落笔：注入值压过动作/物理/机器/视线全部层，也不污染差分读数
+          const core = ctx.model.internalModel.coreModel;
+          ctx.paramOverride.apply(core);
+          if (isInjectVisible()) {
+            // 落笔实值在 update 前快照：update 返回后 save/load 已把参数还原成动作基值，事后读数看不到落笔值
+            const liveMap = (ctx.paramOverrideLive ??= new Map());
+            liveMap.clear();
+            for (const id of ctx.paramOverride.entries.keys())
+              liveMap.set(id, core.getParameterValueById(id));
+          }
+        }
       });
     }
+    const showDebug = isDebugVisible();
+    const showInject = isInjectVisible();
+    // 调试与注入面板均关闭时零开销跳过 HUD 响应式对象组装，避免每帧拷贝上百参数触发 GC 顿挫
+    if (!showDebug && !showInject) return;
+
+    const rt = ctx.runtime;
+    // 调色板读数一次采齐（read 对已换挂/销毁的旧模型返回 null）
+    const paletteRead = showDebug ? ctx.palette?.read() : null;
     ctx.hud.value = {
       zones: live?.state ?? [],
       carried: live?.carried ?? [],
       rings: live?.rings ?? [],
       dots: live?.dots ?? [],
-      machine: ctx.orch?.hudInfo() ?? null,
+      machine: showDebug ? (ctx.orch?.hudInfo() ?? null) : null,
       scale: ctx.dragScale,
       // 挂起/播放中的动作（有向图 pending）：对照特效开关读数与动作的对应关系
       // idleFallback = 最近一次 idle 起播的路由依据（显式路由/引擎回落/来源）
-      motion: rt
-        ? {
-            name: rt.pending,
-            idle: rt.pendingIdle,
-            fallback: ctx.idleFallback ?? null,
-          }
-        : null,
+      motion:
+        showDebug && rt
+          ? {
+              name: rt.pending,
+              idle: rt.pendingIdle,
+              fallback: ctx.idleFallback ?? null,
+            }
+          : null,
       // 在播动作参数差分（曲线应值 vs 模型实值）
-      motionDiff: ctx.motionDiff ?? null,
+      motionDiff: showDebug ? (ctx.motionDiff ?? null) : null,
       // 参数覆盖层（注入测试）：增删改由 HudPanel 直调，量程/实值每帧读数
-      override: overrideReadout(ctx),
+      override: showInject ? overrideReadout(ctx) : null,
       // 模型全参数清单（注入备选）：点行注入，过滤在展示层做
-      paramList: paramListReadout(ctx),
+      paramList: showInject ? paramListReadout(ctx) : null,
       // 取景微调（注入面板三轴，L2D/spine 通用）：zoom/offX/offY 读 ctx.userView，
       // set 直改状态并走 camera.fitModel 重适配（spine 皮肤由 fitModel 转发 _spineFit）
       view: {
@@ -214,12 +231,13 @@ export function createTickerCallback(ctx) {
         },
       },
       // 强播入口（诊断）：任意 clip 直接起播，走 playLuaAction 全套路由入账，差分面板随动
-      play: ctx.actions
-        ? {
-            clips: ensurePlayClips(ctx),
-            run: (name) => ctx.actions.playLuaAction(name),
-          }
-        : null,
+      play:
+        showDebug && ctx.actions
+          ? {
+              clips: ensurePlayClips(ctx),
+              run: (name) => ctx.actions.playLuaAction(name),
+            }
+          : null,
       // 调色板：面板开合（BANZI）+ 色轴实时值 + 循环/复位回调（HudPanel 点击用）
       palette: paletteRead
         ? {

@@ -9,8 +9,9 @@ import StateTab from './components/sidebar/StateTab.vue'
 import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels, typeLabel } from './catalog'
 import './mobile/platform.js'
 import { ensureSkin } from './mobile/extractor.js'
+import { fileStore } from './mobile/fileStore.js'
 import { catalogStatus } from './mobile/catalog.js'
-import { getDeviceContext, markReady } from './mobile/manifest.js'
+import { getDeviceContext, markReady, unmarkReadyBySessions } from './mobile/manifest.js'
 
 const isMobile = Capacitor.isNativePlatform()
 
@@ -61,10 +62,34 @@ const activeModel = computed(() => {
   return MODELS.find((m) => m.id === activeId.value)
 })
 
+function sessionIdOf(url) {
+  if (typeof url !== 'string' || !url.startsWith('siren://')) return null
+  const slash = url.indexOf('/', 'siren://'.length)
+  return slash > 0 ? url.slice('siren://'.length, slash) : null
+}
+
+function pruneMobileSessions(extraSessionId = null) {
+  if (!isMobile) return
+  const keep = new Set()
+  if (extraSessionId) keep.add(extraSessionId)
+  const protectIds = [activeId.value, ...(activeEntry.value?.altPaintings ?? [])].filter(Boolean)
+  for (const pid of protectIds) {
+    const m = MODELS.find((x) => x.id === pid)
+    const sid = sessionIdOf(m?.url)
+    if (sid) {
+      keep.add(sid)
+      fileStore.touch(sid)
+    }
+  }
+  const evicted = fileStore.evictUnused(keep, 6)
+  if (evicted.length) unmarkReadyBySessions(evicted)
+}
+
 watch(activeId, () => {
   // 换皮肤一律回到动态基底形态（游戏默认态；不跨会话记忆形态选择）
   dynamicOn.value = true
   formSide.value = 'l2d'
+  pruneMobileSessions()
 })
 
 /** 待拉取确认的皮肤条目（SkinTab 灰色条目/形态开关点击时设置，PullDialog 关闭时清空）；form 标记发起来源（'ani' = 形态开关的 spine 侧按需拉取，'static' = 动态开关的静态侧按需拉取） */
@@ -243,16 +268,18 @@ async function pullMobile(target) {
     const group = catEntry
       ? [catEntry.painting, ...(catEntry.altPaintings ?? [])]
       : [id]
+    let lastSessionId = null
     for (let i = 0; i < group.length; i++) {
       const gid = group[i]
       const suffix = group.length > 1 ? `（${i + 1}/${group.length}）` : ''
-      const { virtualRoot, meta } = await ensureSkin(gid, ctx, (pct, label) => {
+      const { sessionId, virtualRoot, meta } = await ensureSkin(gid, ctx, (pct, label) => {
         // 整组宏进度：第 i 个皮肤的 0-100 均分进组窗口，皮肤间不回卷
         extractProgress.value = {
           percent: Math.round((i * 100 + pct) / group.length),
           label: `${label}${suffix}`,
         }
       })
+      lastSessionId = sessionId
       // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）；
       // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）；
       // 侧栏缩略图在会话内时随条目登记 thumb（SkinTab 竖版卡立绘位）
@@ -271,6 +298,7 @@ async function pullMobile(target) {
     if (form === 'ani' && entry?.altPaintings?.includes(id)) await setSide('ani')
     else if (form === 'static' && (id === activeId.value || entry?.altPaintings?.includes(id))) await setDynamic(false)
     else if (!form) activeId.value = id
+    pruneMobileSessions(lastSessionId)
   } catch (e) {
     console.error('[pull] 提取失败', e?.message ?? e, e?.stack ?? '')
     // 转错误态（浮层保持，可关闭或重试）；extractProgress 不清，关浮层时一并清
@@ -329,8 +357,10 @@ const tabs = computed(() =>
       l2d: e.l2d ?? true,
       img: e.img ?? false,
       alt: e.altPaintings?.[0] ?? null,
+      shopId: e.shop_id ?? 0,
+      defaultSkin: !!e.default_skin,
     }))
-    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null })),
+    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null, shopId: 0, defaultSkin: false })),
 )
 
 const stageRef = ref(null)

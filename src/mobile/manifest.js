@@ -228,3 +228,15 @@ export function markReady(id, name, url, staticUrl = null, thumb = null) {
   if (i >= 0) MODELS.splice(i, 1, entry);
   else MODELS.push(entry);
 }
+
+/** 随会话内存回收同步摘除失效 MODELS 条目（回退为已缓存状态，再点直接水合） */
+export function unmarkReadyBySessions(sessionIds) {
+  if (!sessionIds?.length) return;
+  const set = new Set(sessionIds);
+  for (let i = MODELS.length - 1; i >= 0; i--) {
+    const url = MODELS[i]?.url ?? "";
+    if (!url.startsWith("siren://")) continue;
+    const sid = url.slice("siren://".length, url.indexOf("/", "siren://".length));
+    if (set.has(sid)) MODELS.splice(i, 1);
+  }
+}

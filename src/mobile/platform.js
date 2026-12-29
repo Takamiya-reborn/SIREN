@@ -130,13 +130,9 @@ Live2DFactory.live2DModelMiddlewares.splice(
       const original = settings.resolveURL.bind(settings);
       settings.resolveURL = (path) => {
         const joined = original(path);
-        const resolved = joined.startsWith("siren://")
+        return joined.startsWith("siren://")
           ? fileStore.resolve(joined)
           : joined;
-        console.info(
-          `[platform] resolveURL ${path} -> ${joined.slice(0, 70)} -> ${resolved.slice(0, 46)}`,
-        );
-        return resolved;
       };
     }
     return next();
