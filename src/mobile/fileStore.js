@@ -212,13 +212,13 @@ class FileStore {
         encoding: Encoding.UTF8,
       });
       const meta = JSON.parse(data);
-      // 设备侧 bundle 更新过，或产物集版本不符（含旧版本无 schema 字段）：弃缓存，
-      // 提取路径的 purge 顺带清掉旧目录
-      if (meta.bundleSize !== bundleSize || meta.schema !== CACHE_SCHEMA) return null;
+      // 设备侧 bundle 更新过，或产物集版本不符（含旧版本无 schema 字段）：弃缓存；
+      // 离线模式（bundleSize == null）仅校验 schema，放行完整缓存
+      if (meta.schema !== CACHE_SCHEMA || (bundleSize != null && meta.bundleSize !== bundleSize)) return null;
     } catch {
       return null; // 无缓存
     }
-    const id = this.open(dir, bundleSize);
+    const id = this.open(dir, bundleSize ?? 0);
     const s = this.sessions.get(id);
     const files = await walkDir(joinSafe(CACHE_BASE, dir));
     // part 分块归组（persist 对大产物写 <rel>.partN）：baseRel -> 按 n 升序的分块清单
@@ -420,6 +420,67 @@ class FileStore {
     s.urls.clear();
     s.blobs.clear();
     this.sessions.delete(sessionId);
+  }
+
+  /** 扫描本地已完整缓存的皮肤目录（含 _cache.json），返回 [{ id, dir, size, isChangeSkin }] */
+  async listCachedSkins() {
+    if (!isNative()) return [];
+    let topEntries;
+    try {
+      topEntries = (
+        await Filesystem.readdir({ path: CACHE_BASE, directory: Directory.Cache })
+      ).files;
+    } catch {
+      return [];
+    }
+    const candidates = [];
+    for (const f of topEntries) {
+      if (f.type !== "directory") continue;
+      if (f.name.startsWith("changeskin")) {
+        candidates.push({ id: f.name, dir: f.name, isChangeSkin: true });
+        continue;
+      }
+      try {
+        const sub = (
+          await Filesystem.readdir({
+            path: joinSafe(CACHE_BASE, f.name),
+            directory: Directory.Cache,
+          })
+        ).files;
+        for (const sf of sub) {
+          if (sf.type === "directory") {
+            candidates.push({
+              id: sf.name,
+              dir: `${f.name}/${sf.name}`,
+              isChangeSkin: false,
+            });
+          }
+        }
+      } catch {}
+    }
+    const items = [];
+    for (const c of candidates) {
+      try {
+        const files = await walkDir(joinSafe(CACHE_BASE, c.dir));
+        if (!files.some((x) => x.rel === CACHE_META)) continue;
+        const size = files.reduce((sum, x) => sum + (Number(x.size) || 0), 0);
+        items.push({ ...c, size });
+      } catch {}
+    }
+    items.sort((a, b) => b.size - a.size);
+    return items;
+  }
+
+  /** 删除单套皮肤的本地磁盘缓存（不动正在播放的舞台内存会话） */
+  async deleteCachedSkin(dir) {
+    if (!isNative() || !dir) return;
+    try {
+      await Filesystem.rmdir({
+        path: joinSafe(CACHE_BASE, dir),
+        directory: Directory.Cache,
+        recursive: true,
+      });
+    } catch {}
   }
 
   /** 设置页「清除缓存」：只清 Directory.Cache 下的产物目录 */

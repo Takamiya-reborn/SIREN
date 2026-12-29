@@ -1,6 +1,10 @@
 <script setup>
 import { ref } from 'vue'
+import { Capacitor } from '@capacitor/core'
 import { QUALITY_LABELS, QUALITY_ORDER } from '../../stage/renderQuality.js'
+import { openCacheManager } from '../../mobile/cacheManager.js'
+
+const isMobile = Capacitor.isNativePlatform()
 
 /** 舞台右下角工具排（开关转发给 Stage 的 refs；画质/交互点/誓约戒指是用户功能，不随 dev 隐藏收起） */
 const props = defineProps({
@@ -61,6 +65,9 @@ function onQualityInput(e) {
     </button>
     <button class="hint-toggle" type="button" @click="$emit('toggle-hidedev')">
       {{ hideDev ? '显示dev功能' : '隐藏dev功能' }}
+    </button>
+    <button v-if="isMobile" class="hint-toggle" type="button" @click="openCacheManager()">
+      缓存
     </button>
     <div class="quality-wrap">
       <div v-if="qualityOpen" class="quality-slider debug-panel">

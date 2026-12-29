@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core'
 import FormToggle from './components/FormToggle.vue'
 import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
+import CacheDialog from './components/CacheDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
 import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels, typeLabel } from './catalog'
@@ -258,14 +259,13 @@ async function pullMobile(target) {
   pullTarget.value = target // target 置真即开 PullDialog（mobile 直进进度态）
   try {
     const ctx = getDeviceContext()
-    if (!ctx) throw new Error('设备资源不可达（Shizuku 未就绪）')
     // 双形态配对展开（对齐桌面 pull_bundles 整组拉取）：点名任一侧即基底+alt 整组
     // 提取，各侧静态退化随主形态副烘；已就绪侧走缓存水合秒级返回。alt 侧不跟拉的
-    // 话切形态时才发现没资源，还得再等一轮提取
+    // 话切形态时才发现没资源，还得再等一轮提取；离线时仅加载本地已缓存侧
     const catEntry = CATALOG.entries.find(
       (e) => e.painting === id || e.altPaintings?.includes(id),
     )
-    const group = catEntry
+    const group = ctx && catEntry
       ? [catEntry.painting, ...(catEntry.altPaintings ?? [])]
       : [id]
     let lastSessionId = null
@@ -438,6 +438,7 @@ function playTrigger(item) {
     <PullDialog :target="pullTarget" :catalog="catalogDialog" :mobile="isMobile"
       :mobile-progress="extractProgress" :mobile-error="mobileError" @close="closePullDialog" @baked="onBaked"
       @catalog-generated="onCatalogGenerated" @retry="onMobileRetry" />
+    <CacheDialog v-if="isMobile" />
     <!-- 目录重排阻断蒙版（游戏更新后的启动对账，mobile/catalog.js）：重排期间禁止
          操作，保证目录重灌发生在无交互窗口；失败态给出「仍要继续」出口 -->
     <div v-if="catalogStatus.active" class="catalog-mask">

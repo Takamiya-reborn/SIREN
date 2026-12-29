@@ -15,6 +15,8 @@ import {
   readBundleNames,
 } from "../../scripts/catalog_core.js";
 import { resolveCatalog, regenCatalog } from "./catalog.js";
+import { fileStore } from "./fileStore.js";
+import { idbGet } from "./lua.js";
 import {
   findGameRoot,
   listDir,
@@ -27,9 +29,27 @@ import {
 /** 设备侧资源上下文（提取编排消费）：{ gameRoot, bundles: Map<名, {size, dir}>,
  * paintingSizes/faceSizes/bgSizes: Map<名, size>, depManifest: Map<"painting/<名>", 依赖名[]> } */
 let deviceCtx = null;
+let offlineMode = false;
 
 export function getDeviceContext() {
   return deviceCtx;
+}
+
+export function isOfflineMode() {
+  return offlineMode;
+}
+
+/** 离线模式下按本地磁盘缓存实时刷新目录条目可用状态（删除/清空缓存后立即同步侧栏） */
+export async function refreshOfflineStates() {
+  if (!offlineMode) return;
+  const cachedSkins = await fileStore.listCachedSkins();
+  const cachedIds = new Set(
+    cachedSkins.filter((s) => !s.isChangeSkin).map((s) => s.id),
+  );
+  CATALOG.entries = CATALOG.entries.map((e) => ({
+    ...e,
+    state: cachedIds.has(e.painting) ? "cached" : "remote",
+  }));
 }
 
 // hashes.csv 行匹配：paintingface/<名> 与 bg/<名> 段（与桌面 pull_bundles.js readFaceIndex/
@@ -113,9 +133,38 @@ export async function initManifest() {
   if (!Capacitor.isNativePlatform()) return;
   const root = await findGameRoot();
   if (!root) {
-    console.warn("[manifest] 游戏目录不可达（未装游戏 / Shizuku 未授权 / ROM 收紧）");
+    // 离线回退模式（未启动 Shizuku / 无 Wi-Fi / 关闭开发者选项）：读取本地保存的目录与已缓存皮肤，
+    // 让之前提取缓存过的皮肤无需 Shizuku 也能离线畅玩
+    offlineMode = true;
+    deviceCtx = null;
+    const [savedCatalog, cachedSkins] = await Promise.all([
+      idbGet("catalogJson").catch(() => null),
+      fileStore.listCachedSkins().catch(() => []),
+    ]);
+    const cachedIds = new Set(
+      cachedSkins.filter((s) => !s.isChangeSkin).map((s) => s.id),
+    );
+    MODELS.splice(0, MODELS.length);
+    if (savedCatalog?.entries?.length) {
+      CATALOG.version = savedCatalog.version ?? "";
+      CATALOG.entries = savedCatalog.entries.map((e) => ({
+        ...e,
+        state: cachedIds.has(e.painting) ? "cached" : "remote",
+      }));
+    } else if (cachedIds.size) {
+      CATALOG.version = "";
+      CATALOG.entries = [...cachedIds].map((id) => ({
+        painting: id,
+        name: id,
+        state: "cached",
+      }));
+    }
+    console.info(
+      `[manifest] 离线模式（未连接 Shizuku）：本地已缓存 ${cachedIds.size} 套皮肤，目录 ${CATALOG.entries.length} 条`,
+    );
     return;
   }
+  offlineMode = false;
   // 设备侧 bundle 双目录：L2D 在 AssetBundles/live2d/、spine 在 AssetBundles/spinepainting/
   //（含 <painting>_res 依赖对）。bundles: Map<名字, {size, dir}>，提取编排按 dir 拼路径。
   // 静态立绘 bundle（painting/paintingface/bg 三目录）不进本表：裸名 prefab 与动态主包
