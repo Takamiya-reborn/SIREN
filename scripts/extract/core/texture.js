@@ -6,6 +6,19 @@
 
 import Decoder from "texture2ddecoder-wasm";
 
+// 浏览器环境显式初始化（Node 自动装载包内 wasm 不走此路，App 是首个浏览器消费者）：
+// wasmPath 指向构建期随包拷入 public/wasm/ 的解码器资产。模块级点火，decodeAstcRgba
+// 先等它完成——避免 decode_* 内部的 ensureInitialized 兜底触发无 wasmPath 的二次
+// 初始化（浏览器下必抛 "Browser environment requires wasmPath parameter"）
+const decoderReady =
+  typeof window !== "undefined"
+    ? Decoder.initialize({ wasmPath: "/wasm" }).catch((e) => {
+        console.warn("[texture] ASTC 解码器初始化失败（遇压缩贴图的提取将失败）", e);
+        throw e;
+      })
+    : Promise.resolve();
+decoderReady.catch(() => {}); // 兜底标记已处理：L2D 直通路径不解码，避免悬挂 rejection
+
 const ASTC_BLOCKS = {
   ASTC_RGB_4x4: [4, 4],
   ASTC_RGB_5x5: [5, 5],
@@ -40,6 +53,7 @@ function resolveTextureData(tex, manager) {
 // 默认翻转为标准 top-down 行序（与 PNG 行序约定一致）；flip=false 保留 Unity
 // 原始行序（自底向上）仅供特殊采样语义使用
 export async function decodeAstcRgba(tex, manager, { flip = true } = {}) {
+  await decoderReady;
   const [blockWidth, blockHeight] = ASTC_BLOCKS[tex.textureFormat];
   const data = resolveTextureData(tex, manager);
   const bgra = await Decoder.decode_astc(
