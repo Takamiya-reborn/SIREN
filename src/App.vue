@@ -12,7 +12,13 @@ import './mobile/platform.js'
 import { ensureSkin } from './mobile/extractor.js'
 import { fileStore } from './mobile/fileStore.js'
 import { catalogStatus } from './mobile/catalog.js'
-import { getDeviceContext, markReady, unmarkReadyBySessions } from './mobile/manifest.js'
+import {
+  getDeviceContext,
+  manifestLoading,
+  markReady,
+  unmarkReadyBySessions,
+  waitManifestReady,
+} from './mobile/manifest.js'
 
 const isMobile = Capacitor.isNativePlatform()
 
@@ -259,26 +265,38 @@ async function pullMobile(target) {
   pullTarget.value = target // target 置真即开 PullDialog（mobile 直进进度态）
   try {
     const ctx = getDeviceContext()
+    const waitContext = !ctx && manifestLoading.value
+      ? async () => {
+        extractProgress.value = { percent: null, label: '正在连接设备索引…' }
+        await waitManifestReady()
+        return getDeviceContext()
+      }
+      : null
     // 双形态配对展开（对齐桌面 pull_bundles 整组拉取）：点名任一侧即基底+alt 整组
     // 提取，各侧静态退化随主形态副烘；已就绪侧走缓存水合秒级返回。alt 侧不跟拉的
     // 话切形态时才发现没资源，还得再等一轮提取；离线时仅加载本地已缓存侧
     const catEntry = CATALOG.entries.find(
       (e) => e.painting === id || e.altPaintings?.includes(id),
     )
-    const group = ctx && catEntry
+    const group = (ctx || waitContext) && catEntry
       ? [catEntry.painting, ...(catEntry.altPaintings ?? [])]
       : [id]
     let lastSessionId = null
     for (let i = 0; i < group.length; i++) {
       const gid = group[i]
       const suffix = group.length > 1 ? `（${i + 1}/${group.length}）` : ''
-      const { sessionId, virtualRoot, meta } = await ensureSkin(gid, ctx, (pct, label) => {
-        // 整组宏进度：第 i 个皮肤的 0-100 均分进组窗口，皮肤间不回卷
-        extractProgress.value = {
-          percent: Math.round((i * 100 + pct) / group.length),
-          label: `${label}${suffix}`,
-        }
-      })
+      const { sessionId, virtualRoot, meta } = await ensureSkin(
+        gid,
+        getDeviceContext(),
+        (pct, label) => {
+          // 整组宏进度：第 i 个皮肤的 0-100 均分进组窗口，皮肤间不回卷
+          extractProgress.value = {
+            percent: Math.round((i * 100 + pct) / group.length),
+            label: `${label}${suffix}`,
+          }
+        },
+        waitContext,
+      )
       lastSessionId = sessionId
       // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）；
       // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）；
@@ -427,8 +445,8 @@ function playTrigger(item) {
       @motions="onStageMotions" />
     <!-- 空态提示：本地一个皮肤都没有（models/ 空或烘焙失败），指路左侧皮肤列表拉取 -->
     <div v-if="!activeModel" class="empty-hint">
-      <h2>还没有任何皮肤</h2>
-      <button type="button" @click="skinListOpen = true">打开皮肤列表</button>
+      <h2>{{ isMobile && manifestLoading && !tabs.length ? '正在读取皮肤目录…' : '还没有任何皮肤' }}</h2>
+      <button v-if="!(isMobile && manifestLoading && !tabs.length)" type="button" @click="skinListOpen = true">打开皮肤列表</button>
     </div>
     <FormToggle v-if="isMulti && activeModel" :side="formSide" :sides="sideSegments" :dynamic="dynamicOn"
       :switching="switching" @side="setSide" @dynamic="setDynamic" />

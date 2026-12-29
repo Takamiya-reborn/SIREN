@@ -68,36 +68,30 @@ function resolveBgName(id, lua) {
  * @returns { sessionId, virtualRoot, meta } virtualRoot 供挂载层作 model URL 基座；
  *   meta.image = 静态立绘产物是否在会话内（动态皮肤的静态退化 / img 条目本体）
  */
-export async function ensureSkin(id, ctx, onProgress) {
-  const {
-    gameRoot,
-    bundles = new Map(),
-    paintingSizes = new Map(),
-    faceSizes = new Map(),
-    bgSizes = new Map(),
-    depManifest = new Map(),
-  } = ctx ?? {};
+export async function ensureSkin(id, ctx, onProgress, waitContext = null) {
+  let activeCtx = ctx;
   const dir = id.startsWith("changeskin") ? id : `${charName(id)}/${id}`;
-  const entry = bundles.get(id);
-  // 纯静态立绘（img 条目）：设备无动态主包、painting/ 索引有裸名 prefab——主包即
-  // prefab，贴图在散件闭包。静态链恒 png（桌面 extract.js 同约定，不涉 ASTC 直通）
-  const isImageSkin = !!ctx && !entry && paintingSizes.has(id);
-  // 在线模式传设备 bundle 大小用于更新失效对账；离线模式（ctx == null）传 null 直接命中完整本地缓存
-  const bundleSize = ctx
-    ? isImageSkin
-      ? (paintingSizes.get(id) ?? 0)
-      : (entry?.size ?? 0)
-    : null;
-  // ASTC 直通按运行时能力翻转（P2a）：支持则贴图不解码直接喂 GPU，提取零 wasm；
-  // 不支持（模拟器等）回退 png 模式。pngEncode 恒传：spine 分支贴图固定 png
-  // （atlas 页名由 .png 键承载），ASTC 页需它解码；静态立绘恒 png
-  const textureMode = isImageSkin
-    ? "png"
-    : detectAstcSupport()
-      ? "astc"
-      : "png";
+  const resolveMeta = (c) => {
+    const bundles = c?.bundles ?? new Map();
+    const paintingSizes = c?.paintingSizes ?? new Map();
+    const entry = bundles.get(id);
+    const isImageSkin = !!c && !entry && paintingSizes.has(id);
+    const bundleSize = c
+      ? isImageSkin
+        ? (paintingSizes.get(id) ?? 0)
+        : (entry?.size ?? 0)
+      : null;
+    const textureMode = isImageSkin
+      ? "png"
+      : detectAstcSupport()
+        ? "astc"
+        : "png";
+    return { entry, isImageSkin, bundleSize, textureMode };
+  };
 
-  // 1) cacheDir 命中：直接水合（跳过提取，消除冷启动卡顿；离线无 Shizuku 时同样可直接加载）。
+  let { entry, isImageSkin, bundleSize, textureMode } = resolveMeta(activeCtx);
+
+  // 1) cacheDir 命中：直接水合（跳过提取，消除冷启动卡顿；离线或后台索引同步中同样可秒开）。
   //    缓存可挂载性：astc 产物仅在支持直通的运行时可挂，且历史块行逆序旧缓存需弃用重提
   //    （消除块内上下颠倒毛刺）；png 产物恒可挂
   const hit = await fileStore.hydrate(dir, bundleSize);
@@ -132,12 +126,27 @@ export async function ensureSkin(id, ctx, onProgress) {
     fileStore.revoke(hit);
   }
 
-  if (!ctx) {
+  // 未命中本地缓存且后台设备同步尚在进行中：无缝等后台索引就绪再提取，不误报离线
+  if (!activeCtx && waitContext) {
+    activeCtx = await waitContext();
+    ({ entry, isImageSkin, bundleSize, textureMode } = resolveMeta(activeCtx));
+  }
+
+  if (!activeCtx) {
     throw new Error("未连接 Shizuku，仅可打开本地已缓存的皮肤");
   }
   if (!isImageSkin && !entry) {
     throw new Error(`设备未找到该皮肤资源（${id}）`);
   }
+
+  const {
+    gameRoot,
+    bundles = new Map(),
+    paintingSizes = new Map(),
+    faceSizes = new Map(),
+    bgSizes = new Map(),
+    depManifest = new Map(),
+  } = activeCtx;
 
   // 2) 实时提取：bundle 字节 -> 内存 -> 释放
   // 重提取前清掉该皮肤的旧缓存目录（弃缓存与未命中共用此路径）：旧产物名/textureMode
