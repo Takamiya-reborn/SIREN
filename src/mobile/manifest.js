@@ -303,7 +303,9 @@ async function runInitManifest() {
           shipyardIcons.set(e.name.toLowerCase(), e.name);
         }
       }
-    } catch {}
+    } catch (e) {
+      console.warn("[manifest] shipyardicon 目录读取失败", e);
+    }
     deviceCtx = {
       gameRoot: root.root,
       bundles,
@@ -322,7 +324,7 @@ async function runInitManifest() {
       // resetReady=false：保留用户在后台同步期间从本地缓存秒开的 MODELS 会话
       applyCatalog(catalog, bundles, indexCtx, false);
       console.info(
-        `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}，painting 索引 ${paintingSizes.size}），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
+        `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}，painting 索引 ${paintingSizes.size}，shipyardicon ${shipyardIcons.size}），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
       );
       // 后台重排：重排完成把新目录重灌 CATALOG（MODELS 就绪条目保留，state 重算）
       if (needsRegen) {

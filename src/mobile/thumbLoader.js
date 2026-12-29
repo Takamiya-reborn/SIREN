@@ -28,7 +28,12 @@ const missingOffline = new Set();
 const missingOnline = new Set();
 let running = 0;
 let bundleLoaderPromise = null;
-let reusableCanvas = null;
+let errorLogCount = 0;
+
+function blobFromBytes(bytes) {
+  const type = bytes[0] === 0x89 && bytes[1] === 0x50 ? "image/png" : "image/webp";
+  return new Blob([bytes], { type });
+}
 
 function isNative() {
   return Capacitor.isNativePlatform();
@@ -69,7 +74,7 @@ function loadBundleModule() {
 }
 
 async function rgbaToWebpBytes(rgba, width, height) {
-  const canvas = (reusableCanvas ??= document.createElement("canvas"));
+  const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx2d = canvas.getContext("2d");
@@ -89,7 +94,7 @@ async function readCachedThumb(id) {
       directory: Directory.Cache,
     });
     if (data instanceof Blob) return data;
-    return new Blob([b64ToU8(data)]);
+    return blobFromBytes(b64ToU8(data));
   } catch {
     return null;
   }
@@ -117,7 +122,10 @@ async function decodeShipyardIcon(gameRoot, fileName) {
     const { width, height, rgba } = await decodeAstcRgba(tex, bundle.manager, { flip: true });
     return await rgbaToWebpBytes(rgba, width, height);
   }
-  const exported = await bundle.manager.exportFile(texInfo, { type: "uint8Array" });
+  const exported = await bundle.manager.exportFile(texInfo, {
+    type: "uint8Array",
+    worker: false,
+  });
   return toU8(exported.data.raw);
 }
 
@@ -170,11 +178,15 @@ async function loadOne(id) {
       missingOnline.add(id);
       return;
     }
-    const blob = new Blob([imgBytes]);
+    const blob = blobFromBytes(imgBytes);
     thumbUrls.set(id, URL.createObjectURL(blob));
     saveCachedThumb(id, imgBytes);
-  } catch {
+  } catch (e) {
     missingOnline.add(id);
+    if (errorLogCount < 5) {
+      errorLogCount++;
+      console.warn(`[thumb] 解码失败 ${id} (${fileName}):`, e);
+    }
   }
 }
 

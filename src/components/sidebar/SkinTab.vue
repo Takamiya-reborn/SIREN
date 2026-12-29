@@ -5,8 +5,14 @@ import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose,
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
 import { observeThumbEnter, observeThumbLeave, thumbUrls } from '../../mobile/thumbLoader.js'
+import { resolveAsset } from '../../platform/assets.js'
 
 const isMobile = Capacitor.isNativePlatform()
+
+function thumbSrc(tab) {
+  if (tab.thumb) return resolveAsset(tab.thumb)
+  return thumbUrls.get(tab.id) ?? null
+}
 
 const props = defineProps({
   /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
@@ -184,7 +190,7 @@ const vRoll = {
                 :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
                 <span class="portrait">
-                  <img v-if="tab.thumb || thumbUrls.get(tab.id)" class="thumb" :src="tab.thumb || thumbUrls.get(tab.id)" alt="" loading="lazy" />
+                  <img v-if="thumbSrc(tab)" class="thumb" :src="thumbSrc(tab)" alt="" />
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">

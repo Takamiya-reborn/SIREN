@@ -30,6 +30,7 @@ export const manifestUrl = () => impl.manifestUrl();
 export const catalogUrl = () => impl.catalogUrl();
 export const changeskinUrl = (action, file) => impl.changeskinUrl(action, file);
 export const modelDir = (modelUrl) => impl.modelDir(modelUrl);
+export const resolveAsset = (url) => (url ? impl.resolve(url) : url);
 
 /**
  * 模型同目录子资源 URL。两种形态，勿混用：
