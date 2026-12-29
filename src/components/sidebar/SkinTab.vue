@@ -12,6 +12,8 @@ const props = defineProps({
   title: { type: String, default: '' },
   /** 皮肤目录尚未生成（首次使用）：置顶引导条，点按钮发起设备侧目录生成 */
   catalogMissing: { type: Boolean, default: false },
+  /** 移动端紧凑档：手机横屏视口矮，卡片/搜索/筛选同步收缩（App 传 isMobile） */
+  compact: { type: Boolean, default: false },
 })
 
 defineEmits(['update:modelValue', 'pull-request', 'generate'])
@@ -64,14 +66,14 @@ const vRoll = {
 </script>
 
 <template>
-  <aside class="side-tabs" :class="{ collapsed: !open }">
+  <aside class="side-tabs" :class="{ collapsed: !open, compact }">
     <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索固定，筛选与列表同区滚动（下滑后靠悬浮 top 按钮回顶） -->
     <div class="panel">
       <h2 v-if="title" class="title">{{ title }}</h2>
       <div class="search-row">
         <div class="search">
           <Search class="search-icon" :size="15" />
-          <input v-model="query" type="text" placeholder="搜索皮肤…" spellcheck="false" />
+          <input v-model="query" type="text" placeholder="搜索皮肤…" spellcheck="false" @keydown.enter="$event.target?.blur()" />
           <button v-if="query" class="clear" type="button" title="清空搜索" @click="query = ''">
             <X :size="14" />
           </button>
@@ -576,6 +578,76 @@ const vRoll = {
 .overflowing .roll {
   display: inline-block;
   animation: roll 9s ease-in-out infinite;
+}
+
+/* 移动端紧凑档（compact）：手机横屏视口矮，目录卡列宽下限、名字条、搜索与筛选
+   同步收缩，一屏容下更多条目；桌面不挂 compact 类，尺寸原样 */
+.compact .list {
+  grid-template-columns: repeat(auto-fill, minmax(min(clamp(96px, 11vw, 116px), 100%), 1fr));
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem 1rem;
+}
+
+.compact .label {
+  font: 600 11px/1.3 system-ui, sans-serif;
+}
+
+.compact .character {
+  font: 500 10px/1.4 system-ui, sans-serif;
+}
+
+.compact .label-wrap {
+  padding: 24px 8px 6px;
+}
+
+.compact .card .dot {
+  top: 6px;
+  right: 6px;
+}
+
+.compact .title {
+  margin: 0 0 10px;
+  padding: 7px 12px;
+  font: 600 12px/1.4 system-ui, sans-serif;
+}
+
+.compact .search-row {
+  margin: 0 12px 12px;
+}
+
+.compact .search input {
+  padding: 6px 8px;
+  font: 500 12px/1.4 system-ui, sans-serif;
+}
+
+.compact .filter-toggle {
+  width: 32px;
+  height: 30px;
+}
+
+.compact .chips {
+  gap: 6px;
+}
+
+.compact .chip {
+  padding: 4px 10px;
+  font: 600 12px/1.4 system-ui, sans-serif;
+}
+
+.compact .chip .count {
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.compact .filter-group {
+  margin: 0 12px 12px;
+}
+
+.compact .group-label {
+  margin: 0 -12px 8px;
+  padding: 5px 12px;
+  font: 600 12px/1.2 system-ui, sans-serif;
 }
 
 @keyframes roll {

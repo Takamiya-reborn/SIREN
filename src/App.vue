@@ -75,6 +75,7 @@ const catalogDialog = ref(false)
 function closePullDialog() {
   pullTarget.value = null
   catalogDialog.value = false
+  mobileError.value = null
 }
 
 /** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录 */
@@ -113,13 +114,15 @@ async function setDynamic(on) {
   if (switching.value || on === dynamicOn.value) return
   const entry = activeEntry.value
   if (!entry || (!on && !staticAvailable.value)) return
-  // 静态退化未烘焙：走按需拉取链（拉当前侧动态 id，烘焙随主形态一次产出静态侧）
+  // 静态退化未烘焙：走按需拉取链（拉当前侧动态 id，烘焙随主形态一次产出静态侧）；
+  // 经统一分流（App 内直接提取，桌面弹 PullDialog），不得直置 pullTarget——
+  // 那会让移动端弹出桌面 adb 确认浮层
   if (!on && !staticModel.value) {
-    pullTarget.value = {
+    onPullRequest({
       id: formSide.value === 'ani' ? entry.altPaintings[0] : activeId.value,
       label: `${entry.name}（静态形态）`,
       form: 'static',
-    }
+    })
     return
   }
   await curtainSwap(() => {
@@ -140,9 +143,10 @@ async function setSide(next) {
   if (switching.value || next === formSide.value || (next !== 'l2d' && next !== 'ani')) return
   const entry = activeEntry.value
   if (!entry) return
-  // 目标侧缺产物走按需拉取链：动态侧未烘焙（或动态关而其静态退化未副烘），烘完 onBaked 接着切
+  // 目标侧缺产物走按需拉取链：动态侧未烘焙（或动态关而其静态退化未副烘），烘完接着切；
+  // 经统一分流，理由同 setDynamic
   if (next === 'ani' && (!altModel.value || (!dynamicOn.value && !staticOf(altModel.value?.id)))) {
-    pullTarget.value = { id: entry.altPaintings[0], label: `${entry.name}（Ani 形态）`, form: 'ani' }
+    onPullRequest({ id: entry.altPaintings[0], label: `${entry.name}（Ani 形态）`, form: 'ani' })
     return
   }
   if (!dynamicOn.value) {
@@ -208,31 +212,59 @@ async function setSide(next) {
   }
 }
 
-// App 内提取：产物直接进内存 FileStore（cacheDir 透明加速），不经桌面 PullDialog 的 adb 流程
+// App 内提取：产物直接进内存 FileStore（cacheDir 透明加速），不经桌面 PullDialog 的
+// adb 流程；进度走 PullDialog 的 mobile 模式（跳过设备确认直进进度态，浮层锁死防乱点）
 const extracting = ref(false)
-const extractMsg = ref('')
+/** PullDialog mobile 进度（{ percent, label }，percent null = 不定态） */
+const extractProgress = ref(null)
+/** PullDialog mobile 错误消息（非 null 转错误态） */
+const mobileError = ref(null)
+/** 重试目标：mobile 错误态「重试」按钮重跑上一次拉取 */
+let lastMobileTarget = null
 
 async function pullMobile(target) {
   if (extracting.value) return
   const id = target.id
   const form = target.form
+  lastMobileTarget = target
   extracting.value = true
-  extractMsg.value = '读取 bundle…'
+  mobileError.value = null
+  extractProgress.value = { percent: null, label: '读取 bundle…' }
+  pullTarget.value = target // target 置真即开 PullDialog（mobile 直进进度态）
   try {
     const ctx = getDeviceContext()
     if (!ctx) throw new Error('设备资源不可达（Shizuku 未就绪）')
-    const { virtualRoot, meta } = await ensureSkin(id, ctx, (pct, label) => {
-      extractMsg.value = `${label} ${pct}%`
-    })
-    // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）；
-    // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）；
-    // 侧栏缩略图在会话内时随条目登记 thumb（SkinTab 竖版卡立绘位）
-    const entryFile = meta.type === 'spine' ? `${id}.spine.json`
-      : meta.type === 'image' ? `${id}.image.json` : `${id}.model3.json`
-    markReady(id, target.label ?? id, `${virtualRoot}${entryFile}`,
-      meta.image && meta.type !== 'image' ? `${virtualRoot}${id}.image.json` : null,
-      meta.thumb ? `${virtualRoot}${id}.thumb.png` : null)
+    // 双形态配对展开（对齐桌面 pull_bundles 整组拉取）：点名任一侧即基底+alt 整组
+    // 提取，各侧静态退化随主形态副烘；已就绪侧走缓存水合秒级返回。alt 侧不跟拉的
+    // 话切形态时才发现没资源，还得再等一轮提取
+    const catEntry = CATALOG.entries.find(
+      (e) => e.painting === id || e.altPaintings?.includes(id),
+    )
+    const group = catEntry
+      ? [catEntry.painting, ...(catEntry.altPaintings ?? [])]
+      : [id]
+    for (let i = 0; i < group.length; i++) {
+      const gid = group[i]
+      const suffix = group.length > 1 ? `（${i + 1}/${group.length}）` : ''
+      const { virtualRoot, meta } = await ensureSkin(gid, ctx, (pct, label) => {
+        // 整组宏进度：第 i 个皮肤的 0-100 均分进组窗口，皮肤间不回卷
+        extractProgress.value = {
+          percent: Math.round((i * 100 + pct) / group.length),
+          label: `${label}${suffix}`,
+        }
+      })
+      // 入口文件按产物形态：L2D 是 model3.json，spine 是 spine.json，静态立绘是 image.json（changeskin 不进侧栏）；
+      // 静态退化产物在会话内时随条目登记 staticUrl（动态立绘开关据挂当前侧静态）；
+      // 侧栏缩略图在会话内时随条目登记 thumb（SkinTab 竖版卡立绘位）
+      const entryFile = meta.type === 'spine' ? `${gid}.spine.json`
+        : meta.type === 'image' ? `${gid}.image.json` : `${gid}.model3.json`
+      markReady(gid, gid === id ? (target.label ?? gid) : gid, `${virtualRoot}${entryFile}`,
+        meta.image && meta.type !== 'image' ? `${virtualRoot}${gid}.image.json` : null,
+        meta.thumb ? `${virtualRoot}${gid}.thumb.png` : null)
+    }
+    // 提取完成收浮层再走形态续接（切形态的转场不该被浮层盖着）
     pullTarget.value = null
+    extractProgress.value = null
     // 形态开关发起的拉取（form:'ani'=切 alt 侧 / form:'static'=关动态立绘）按当前皮肤
     // 停留处接着走，停留处已换走则只登记不切
     const entry = CATALOG.entries.find((e) => e.painting === activeId.value)
@@ -241,12 +273,16 @@ async function pullMobile(target) {
     else if (!form) activeId.value = id
   } catch (e) {
     console.error('[pull] 提取失败', e?.message ?? e, e?.stack ?? '')
-    extractMsg.value = `提取失败: ${e?.message ?? e}`
-    await new Promise((r) => setTimeout(r, 3000))
+    // 转错误态（浮层保持，可关闭或重试）；extractProgress 不清，关浮层时一并清
+    mobileError.value = e?.message ?? String(e)
   } finally {
     extracting.value = false
-    extractMsg.value = ''
   }
+}
+
+/** mobile 错误态重试：重跑上一次拉取目标 */
+function onMobileRetry() {
+  if (lastMobileTarget) pullMobile(lastMobileTarget)
 }
 
 /** 拉取入口分流：App 内走内存提取，桌面走 PullDialog 确认（adb 拉取 + 烘焙落盘） */
@@ -366,12 +402,12 @@ function playTrigger(item) {
     </div>
     <FormToggle v-if="isMulti && activeModel" :side="formSide" :sides="sideSegments" :dynamic="dynamicOn"
       :switching="switching" @side="setSide" @dynamic="setDynamic" />
-    <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表"
+    <SkinTab v-model:open="skinListOpen" v-model="activeId" :tabs="tabs" title="皮肤列表" :compact="isMobile"
       :catalog-missing="!isMobile && CATALOG.missing" @pull-request="onPullRequest" @generate="catalogDialog = true" />
-    <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" @select="playTrigger" />
-    <PullDialog :target="pullTarget" :catalog="catalogDialog" @close="closePullDialog" @baked="onBaked"
-      @catalog-generated="onCatalogGenerated" />
-    <div v-if="extracting" class="extract-chip">{{ extractMsg }}</div>
+    <StateTab :items="triggerItems" :active="activeTrigger" title="状态触发" :compact="isMobile" @select="playTrigger" />
+    <PullDialog :target="pullTarget" :catalog="catalogDialog" :mobile="isMobile"
+      :mobile-progress="extractProgress" :mobile-error="mobileError" @close="closePullDialog" @baked="onBaked"
+      @catalog-generated="onCatalogGenerated" @retry="onMobileRetry" />
     <!-- 目录重排阻断蒙版（游戏更新后的启动对账，mobile/catalog.js）：重排期间禁止
          操作，保证目录重灌发生在无交互窗口；失败态给出「仍要继续」出口 -->
     <div v-if="catalogStatus.active" class="catalog-mask">
@@ -401,19 +437,6 @@ function playTrigger(item) {
 .stage {
   width: 100%;
   height: 100%;
-}
-
-.extract-chip {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 50;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(20, 24, 32, 0.86);
-  color: #dfe5ee;
-  font-size: 12px;
-  pointer-events: none;
 }
 
 /* 目录重排阻断蒙版：盖住全部侧栏与舞台吃掉所有指针事件，卡片居中提示进展 */

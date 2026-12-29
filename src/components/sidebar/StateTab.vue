@@ -9,6 +9,8 @@ defineProps({
   /** 最近一次触发的动作组 id，用于高亮反馈 */
   active: { type: String, default: '' },
   title: { type: String, default: '' },
+  /** 移动端紧凑档：手机横屏视口矮，词条行同步收缩（App 传 isMobile） */
+  compact: { type: Boolean, default: false },
 })
 
 defineEmits(['select'])
@@ -18,7 +20,7 @@ const collapsed = ref(true)
 </script>
 
 <template>
-  <aside class="trigger-tabs" :class="{ collapsed }">
+  <aside class="trigger-tabs" :class="{ collapsed, compact }">
     <!-- 面板：蒙板式浮层，收起时整体滑出右缘；标题固定，滚动条只管列表区 -->
     <div class="panel">
       <h2 v-if="title" class="title">{{ title }}</h2>
@@ -112,10 +114,11 @@ const collapsed = ref(true)
   letter-spacing: 0.08em;
 }
 
-/* 窄栏：纵向单列行式卡片，比左侧大卡片紧凑 */
+/* 窄栏：纵向单列行式卡片，比左侧大卡片紧凑；列宽钳到容器内
+   （1fr 的自动最小宽取内容宽，nowrap 词条 + shrink-0 动作组 id 会把列撑出面板被裁掉） */
 .list {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 4px 20px 24px 48px;
   list-style: none;
@@ -127,6 +130,7 @@ const collapsed = ref(true)
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   padding: 10px 14px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
@@ -186,5 +190,29 @@ const collapsed = ref(true)
   padding: 12px 16px;
   color: #55555e;
   font: 13px/1.6 system-ui, sans-serif;
+}
+
+/* 移动端紧凑档（compact）：手机横屏视口矮，词条行与列表留白同步收缩；桌面原样 */
+.compact .card {
+  padding: 5px 10px;
+  border-radius: 9px;
+}
+
+.compact .label {
+  font: 600 12px/1.3 system-ui, sans-serif;
+}
+
+/* 手机窄栏不展示卡尾的原始动作组 id 小字（对照 model3.json 用的调试标注），词条名 + 差分角标即足 */
+.compact .id {
+  display: none;
+}
+
+.compact .list {
+  gap: 6px;
+  padding: 2px 12px 16px 40px;
+}
+
+.compact .title {
+  padding: 10px 14px 8px 44px;
 }
 </style>

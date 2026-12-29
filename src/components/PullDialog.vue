@@ -14,8 +14,15 @@ const props = defineProps({
   target: { type: Object, default: null },
   /** 目录生成模式：target 为 null，仅设备选择与进度流程复用 */
   catalog: { type: Boolean, default: false },
+  /** 移动端模式：跳过确认/设备选择直接进进度态，进度由父层经 mobileProgress 推送
+   * （App 内 Shizuku 本机提取，无 adb 设备可选）；提取期间浮层锁死防乱点 */
+  mobile: { type: Boolean, default: false },
+  /** 移动端进度（{ percent, label }，percent 为 null 表示不定态）：父层提取回调推送 */
+  mobileProgress: { type: Object, default: null },
+  /** 移动端错误消息（非 null 转错误态）：父层提取失败时设置 */
+  mobileError: { type: String, default: null },
 })
-const emit = defineEmits(['close', 'baked', 'catalog-generated'])
+const emit = defineEmits(['close', 'baked', 'catalog-generated', 'retry'])
 
 const phase = ref('confirm') // confirm | progress | error
 const devices = ref([])
@@ -53,11 +60,17 @@ const targetLabel = computed(() => (props.catalog ? '皮肤目录' : props.targe
 /** 双形态条目（SkinTab 条目带 alt，基底 L2D 或 spine）：一次拉全两套资源，切形态不再二次拉取 */
 const isDual = computed(() => !props.catalog && !!props.target?.alt)
 const phaseText = computed(() =>
-  job.value?.phase === 'extract' ? '正在解包烘焙…' : '正在拉取 bundle…',
+  props.mobile
+    ? '正在提取…'
+    : job.value?.phase === 'extract'
+      ? '正在解包烘焙…'
+      : '正在拉取 bundle…',
 )
 const logTail = computed(() => (job.value?.log ?? []).slice(-5).join('\n'))
-/** 服务端聚合的进度（{ percent, label }，percent 为 null 表示不定态） */
-const progress = computed(() => job.value?.progress ?? null)
+/** 展示相位：mobile 模式的错误由父层推送（mobileError），其余走桌面自身状态机 */
+const shownPhase = computed(() => (props.mobile && props.mobileError ? 'error' : phase.value))
+/** 进度（{ percent, label }，percent 为 null 表示不定态）：mobile 由父层推送，桌面读轮询 job */
+const progress = computed(() => (props.mobile ? props.mobileProgress : (job.value?.progress ?? null)))
 
 /** 设备选项文案：型号（代表端口，n 个端口） */
 function deviceLabel(d) {
@@ -143,9 +156,10 @@ watch(
   ([target, catalog]) => {
     stopPoll()
     if (target || catalog) {
-      phase.value = 'confirm'
+      // mobile 模式无确认/设备步骤：直接进进度态，进度/错误由父层推送
+      phase.value = props.mobile ? 'progress' : 'confirm'
       job.value = null
-      loadDevices()
+      if (!props.mobile) loadDevices()
     }
   },
 )
@@ -156,15 +170,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="isOpen" class="overlay" @click.self="phase !== 'progress' && close()">
+  <div v-if="isOpen" class="overlay" @click.self="shownPhase !== 'progress' && close()">
     <div class="dialog">
-      <button class="close" type="button" title="关闭" @click="close">
+      <!-- 进度态不给关闭钮（提取中途不可弃），锁死浮层防乱点；确认/错误态可关 -->
+      <button v-if="shownPhase !== 'progress'" class="close" type="button" title="关闭" @click="close">
         <X :size="16" />
       </button>
 
       <!-- 确认态：bundle 全在盘时不要求设备（needPull=false 只提示直接烘焙）；
-           需要拉取时展示 adb 设备，无在线设备禁用确认 -->
-      <template v-if="phase === 'confirm'">
+           需要拉取时展示 adb 设备，无在线设备禁用确认。mobile 模式无此态（直进进度） -->
+      <template v-if="shownPhase === 'confirm'">
         <h3 class="title">{{ catalog ? '生成皮肤目录？' : needPull ? `拉取皮肤「${targetLabel}」？` : `烘焙皮肤「${targetLabel}」？` }}</h3>
         <p v-if="catalog" class="hint">将从设备拉取资源索引与数据表并生成本地皮肤目录，完成后侧栏展示全部皮肤。</p>
         <p v-else-if="needPull" class="hint">将从设备拉取 bundle 并解包烘焙到 models/，完成后自动加载。</p>
@@ -205,7 +220,7 @@ onBeforeUnmount(() => {
       </template>
 
       <!-- 进度态：进度条（不定态走滑动动画），不再刷日志 -->
-      <template v-else-if="phase === 'progress'">
+      <template v-else-if="shownPhase === 'progress'">
         <h3 class="title">{{ progress?.label ?? phaseText }}</h3>
         <div class="bar" :class="{ indeterminate: progress?.percent == null }">
           <div class="fill" :style="progress?.percent != null ? { width: progress.percent + '%' } : null" />
@@ -213,14 +228,15 @@ onBeforeUnmount(() => {
         <p class="pct">{{ progress?.percent != null ? Math.round(progress.percent) + '%' : '处理中…' }}</p>
       </template>
 
-      <!-- 失败态：错误原文 + 重试 -->
+      <!-- 失败态：错误原文 + 重试（mobile 错误由父层推送，重试交回父层重跑） -->
       <template v-else>
-        <h3 class="title">{{ catalog ? '生成目录失败' : '拉取失败' }}</h3>
-        <pre class="log error">{{ job?.error }}</pre>
+        <h3 class="title">{{ catalog ? '生成目录失败' : mobile ? '提取失败' : '拉取失败' }}</h3>
+        <pre class="log error">{{ mobile ? mobileError : job?.error }}</pre>
         <pre v-if="logTail" class="log">{{ logTail }}</pre>
         <div class="actions">
           <button class="btn" type="button" @click="close">关闭</button>
-          <button class="btn primary" type="button" @click="start">重试</button>
+          <button v-if="mobile" class="btn primary" type="button" @click="emit('retry')">重试</button>
+          <button v-else class="btn primary" type="button" @click="start">重试</button>
         </div>
       </template>
     </div>

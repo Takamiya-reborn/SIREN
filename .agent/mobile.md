@@ -31,6 +31,21 @@
 - 内存注意：静态侧闭包字节（prefab+散件+face+bg）整读同驻内存，主包字节在副烘前置空解引用使峰值两段错开；闭包总和大的皮肤（rw 多层）对主进程 Java 堆 256MB 有 OOM 距离，真机峰值未实测。
 - 老客户端旁路：hashes-painting.csv 缺失时 paintingSizes 为空表 → 目录无 static/img 条目、副烘判定恒假，行为与静态功能合入前一致。
 
+## 提取缓存孤儿治理（fileStore，2026-12-29，待实机复测）
+
+- 失效键 = bundleSize + **CACHE_SCHEMA**（fileStore.js，现值 2）：schema 是产物集版本，产物名/贴图形态/副烘增减等提取逻辑变化时 bump。旧版本 meta 无 schema 字段 → 升级 APK 后首启旧缓存全量清空、皮肤按需重提取（进度 UI 走拉取浮层）。
+- 重提取前 `purge(dir)`：递归删 cacheDir `models/<dir>`，排进写盘队列串行（旧残余写先落完再删，防删后被队列旧写复活）。调用点在 extractor.js 实时提取路径（弃缓存与未命中共用），不 await——与新会话落盘写同队列天然有序、seal 收尾兜底。语义定案：**一个会话目录 = 一次提取的产物集合**（幂等），旧产物名/textureMode 切换/副烘增减不留孤儿。
+- 启动清扫 `purgeStale()`：main.js native 启动点火（不阻塞首帧），models/ **两级遍历**（顶层是角色目录、meta 在 `<角色>/<皮肤>/` 层，扫浅一层会把整个角色目录判无效连好缓存一起删——首版 bug，每次启动清光缓存）逐皮肤目录读 meta，缺失/损坏/schema 不符整删（含提取中途崩溃留下的无 meta 半成品——此前无任何删除出口的一类）。promise 记忆化，`hydrate` 前先 await 收尾防清扫与水合同目录赛跑；提取写盘只可能发生在 hydrate 返回之后，竞态天然封死。
+- `hydrate` 校验 `meta.schema !== CACHE_SCHEMA` 即弃缓存 → 提取路径 purge 顺带清旧目录：清扫没跑到也能单皮肤自愈。
+- `revoke` 仍只回收内存（by design）：磁盘出口 = purge（重提取）/ purgeStale（启动）/ clearCache（设置页全量）；「不再访问的皮肤按皮肤回收/LRU」未做（低优先级），存量孤儿由各皮肤下次重提取或升级清扫兜底。
+
+## 拉取链统一（PullDialog mobile 模式，2026-12-29，待实机复测）
+
+- 入口统一 `onPullRequest` 分流（App.vue）：mobile → pullMobile（Shizuku 内存提取），桌面 → PullDialog 确认态。形态开关缺资源（`setDynamic` 关动态缺静态侧 / `setSide` 切 ani 缺动态侧）必须走 onPullRequest，**不得直置 pullTarget**——直置会让移动端弹桌面 adb 确认浮层（「未检测到 adb 设备」文案出现在本机场景）。
+- pullMobile **双形态配对展开**（对齐桌面 pull_bundles 整组拉取）：CATALOG 按 painting/altPaintings 命中找条目 → `[基底, ...altPaintings]` 整组 ensureSkin，进度缀（1/n）；已就绪侧缓存水合秒级过。不整组拉的话切形态时才发现另一半没资源，得再等一轮提取。副烘失败边缘：setDynamic(false) 在 pullMobile 内被 await 时 extracting 仍 true，再触发拉取被闸静默拦下，不循环。
+- PullDialog mobile 模式（props `mobile`/`mobileProgress`/`mobileError`，emit `retry`）：跳过设备确认直进进度态；进度态**锁死**（无 × 关闭钮、蒙层点击无效）防乱点；进度父层推送（`{percent, label}`，percent null 不定态滑动动画）；错误态错误原文 + 重试（重跑 lastMobileTarget）；完成先收浮层再走形态续接/自动加载。extract-chip 已删（进度浮层取代）。
+- 桌面行为变化：进度态 × 关闭钮隐藏（原来可中途弃拉）——锁死语义拉齐；确认态/错误态不变。
+
 ## ASTC 直通（P2a）
 - 注入点是 `Texture.fromURL`（astcTexture.js + blob URL 注册表），非 Loader parse 插件——pixi-live2d-display 0.4 贴图不走 Loader；v6 CompressedTextureResource 对 ASTC 不可用，自写 AstcResource。
 - 容器 packAstcTexture/astcBin.js：头 20 字节对齐布局，第 8 字节为 flags（bit0 = ASTCBIN_FLAG_RAW_BOTTOM_UP，Unity 原始自底向上块序），单测 test_astcbin.mjs；能力探测不支持时回退 png，缓存可挂载性按 hasAstcTextures 校验。
