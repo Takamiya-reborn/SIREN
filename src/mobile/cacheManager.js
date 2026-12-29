@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { CATALOG } from '../catalog.js'
 import { fileStore } from './fileStore.js'
 import { refreshOfflineStates } from './manifest.js'
+import { clearThumbCache, getThumbCacheStats } from './thumbLoader.js'
 
 export const cacheState = reactive({
   open: false,
@@ -10,6 +11,8 @@ export const cacheState = reactive({
   confirmClear: false,
   items: [],
   totalSize: 0,
+  thumbCount: 0,
+  thumbSize: 0,
 })
 
 /** 将扫描到的本地缓存目录补齐皮肤显示名与所属舰名（供缓存管理弹窗展示） */
@@ -44,10 +47,15 @@ export function enrichCachedItems(rawItems, catalogEntries = CATALOG.entries) {
 export async function refreshCacheList() {
   cacheState.loading = true
   try {
-    const raw = await fileStore.listCachedSkins()
+    const [raw, thumbs] = await Promise.all([
+      fileStore.listCachedSkins(),
+      getThumbCacheStats(),
+    ])
     const { items, totalSize } = enrichCachedItems(raw)
     cacheState.items = items
-    cacheState.totalSize = totalSize
+    cacheState.thumbCount = thumbs.count
+    cacheState.thumbSize = thumbs.size
+    cacheState.totalSize = totalSize + thumbs.size
   } finally {
     cacheState.loading = false
   }
@@ -82,6 +90,7 @@ export async function clearAllCachedSkins() {
   cacheState.clearing = true
   try {
     await fileStore.clearCache()
+    await clearThumbCache()
     cacheState.confirmClear = false
     await refreshCacheList()
     await refreshOfflineStates()

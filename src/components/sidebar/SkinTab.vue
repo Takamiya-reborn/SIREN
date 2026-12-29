@@ -1,8 +1,12 @@
 <script setup>
-import { toRef } from 'vue'
+import { onBeforeUnmount, toRef } from 'vue'
+import { Capacitor } from '@capacitor/core'
 import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
+import { observeThumbEnter, observeThumbLeave, thumbUrls } from '../../mobile/thumbLoader.js'
+
+const isMobile = Capacitor.isNativePlatform()
 
 const props = defineProps({
   /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
@@ -53,6 +57,49 @@ function checkRoll(el) {
 
 const rollObserver = new ResizeObserver((entries) => {
   for (const entry of entries) checkRoll(entry.target)
+})
+
+const thumbMeta = new WeakMap()
+const thumbObserver =
+  isMobile && typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const meta = thumbMeta.get(entry.target)
+          if (!meta) continue
+          if (entry.isIntersecting) observeThumbEnter(meta.id, meta.alt)
+          else observeThumbLeave(meta.id)
+        }
+      },
+      { rootMargin: '200px 0px' },
+    )
+    : null
+
+const vThumb = {
+  mounted(el, binding) {
+    if (!thumbObserver || !binding.value?.id) return
+    thumbMeta.set(el, { id: binding.value.id, alt: binding.value.alt ?? null })
+    thumbObserver.observe(el)
+  },
+  updated(el, binding) {
+    if (!thumbObserver || !binding.value?.id) return
+    const prev = thumbMeta.get(el)
+    if (prev?.id === binding.value.id) return
+    if (prev?.id) observeThumbLeave(prev.id)
+    thumbMeta.set(el, { id: binding.value.id, alt: binding.value.alt ?? null })
+  },
+  unmounted(el) {
+    if (!thumbObserver) return
+    const meta = thumbMeta.get(el)
+    if (meta?.id) observeThumbLeave(meta.id)
+    thumbObserver.unobserve(el)
+    thumbMeta.delete(el)
+  },
+}
+
+onBeforeUnmount(() => {
+  rollObserver.disconnect()
+  thumbObserver?.disconnect()
 })
 
 const vRoll = {
@@ -131,13 +178,13 @@ const vRoll = {
           </div>
         </div>
         <ul v-if="filtered.length" class="list">
-          <li v-for="tab in filtered" :key="tab.id">
+          <li v-for="tab in filtered" :key="tab.id" v-thumb="tab">
             <slot name="item" :tab="tab" :active="tab.id === modelValue">
               <button class="card" :class="{ active: tab.id === modelValue }" type="button"
                 :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
                 <span class="portrait">
-                  <img v-if="tab.thumb" class="thumb" :src="tab.thumb" alt="" loading="lazy" />
+                  <img v-if="tab.thumb || thumbUrls.get(tab.id)" class="thumb" :src="tab.thumb || thumbUrls.get(tab.id)" alt="" loading="lazy" />
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">

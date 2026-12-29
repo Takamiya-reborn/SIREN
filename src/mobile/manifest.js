@@ -18,6 +18,7 @@ import {
 import { resolveCatalog, regenCatalog } from "./catalog.js";
 import { fileStore } from "./fileStore.js";
 import { idbGet, idbPut } from "./lua.js";
+import { setThumbDeviceContext } from "./thumbLoader.js";
 import {
   findGameRoot,
   listDir,
@@ -209,6 +210,7 @@ async function runInitManifest() {
     if (!root) {
       offlineMode = true;
       deviceCtx = null;
+      setThumbDeviceContext(null);
       console.info(
         `[manifest] 离线模式（未连接 Shizuku）：本地已缓存 ${cachedIds.size} 套皮肤，目录 ${CATALOG.entries.length} 条`,
       );
@@ -293,7 +295,26 @@ async function runInitManifest() {
         deviceIndex.version = "";
       }
     }
-    deviceCtx = { gameRoot: root.root, bundles, spineIndex, paintingSizes, faceSizes, bgSizes, depManifest };
+    // 游戏自带竖版卡图目录（AssetBundles/shipyardicon，单张 20~60KB）：供侧栏按视野懒加载缩略图
+    const shipyardIcons = new Map();
+    try {
+      for (const e of await listDir(`${root.root}/AssetBundles/shipyardicon`)) {
+        if (e.isFile && !e.name.endsWith("_hx")) {
+          shipyardIcons.set(e.name.toLowerCase(), e.name);
+        }
+      }
+    } catch {}
+    deviceCtx = {
+      gameRoot: root.root,
+      bundles,
+      spineIndex,
+      paintingSizes,
+      faceSizes,
+      bgSizes,
+      depManifest,
+      shipyardIcons,
+    };
+    setThumbDeviceContext(deviceCtx);
     const indexCtx = { paintingSizes, bgSizes, depManifest };
 
     if (deviceIndex) {

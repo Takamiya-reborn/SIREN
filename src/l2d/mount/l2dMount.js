@@ -73,6 +73,13 @@ export async function mountL2dModel(ctx, url) {
     return;
   }
   ctx.model = model;
+  // 快照挂载初始部件透明度：供「重置交互」复原被 PartOpacity 曲线隐藏的部件
+  {
+    const core = model.internalModel?.coreModel;
+    ctx._initialPartOpacities = core?._partOpacities
+      ? Float32Array.from(core._partOpacities)
+      : null;
+  }
   // 按当前画质档位提升 Cubism 遮罩离屏缓冲（默认 256×256 眼部/发丝遮罩易呈锯齿）并应用各向异性过滤
   {
     const quality = getRenderQuality();

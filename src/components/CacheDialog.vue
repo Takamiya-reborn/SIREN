@@ -19,17 +19,23 @@ const totalLabel = computed(() => formatBytes(cacheState.totalSize) || '0 KB')
       <div class="cache-head">
         <h3>本地皮肤缓存</h3>
         <span class="cache-meta">
-          共 {{ skinCount }} 套皮肤 · 占用 {{ totalLabel }}
+          共 {{ skinCount }} 套皮肤<template v-if="cacheState.thumbCount"> · {{ cacheState.thumbCount }} 张缩略图</template> · 占用 {{ totalLabel }}
           <em v-if="isOfflineMode()"> · 离线模式</em>
         </span>
       </div>
 
       <p v-if="cacheState.loading" class="cache-empty">正在统计本地缓存…</p>
-      <p v-else-if="!cacheState.items.length" class="cache-empty">
+      <p v-else-if="!cacheState.items.length && !cacheState.thumbCount" class="cache-empty">
         暂无本地皮肤缓存（点开过的皮肤会自动保存在本地，支持无 Shizuku 离线查看）
       </p>
 
       <ul v-else class="cache-list">
+        <li v-if="cacheState.thumbCount" class="cache-row">
+          <div class="cache-info">
+            <span class="cache-name">目录缩略图缓存</span>
+            <span class="cache-sub">共 {{ cacheState.thumbCount }} 张 · {{ formatBytes(cacheState.thumbSize) || '0 KB' }}</span>
+          </div>
+        </li>
         <li v-for="item in cacheState.items" :key="item.dir" class="cache-row">
           <div class="cache-info">
             <span class="cache-name">{{ item.label }}</span>
@@ -47,7 +53,7 @@ const totalLabel = computed(() => formatBytes(cacheState.totalSize) || '0 KB')
       </ul>
 
       <div class="cache-actions">
-        <template v-if="cacheState.items.length">
+        <template v-if="cacheState.items.length || cacheState.thumbCount">
           <button
             v-if="!cacheState.confirmClear"
             class="btn-danger"
