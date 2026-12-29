@@ -8,8 +8,8 @@
  * 文件划分：本文件是工厂壳（闭包状态 + rebuild/destroy/update），路由在 route.js、几何件在 geometry.js、标签在 labels.js、判定引导环子工厂在 judgeRings.js、锚点元凶诊断在 anchorSweep.js。
  */
 import { Container, Graphics, Text } from "pixi.js";
-import { boundaryEdges, boundaryLoops, meshHitTest } from "../hitTest.js";
-import { routeWinner, resolveRoute } from "./route.js";
+import { boundaryLoops } from "../hitTest.js";
+import { resolveRoute } from "./route.js";
 import { zoneParams, hintText } from "./labels.js";
 import { createJudgeRings } from "./judgeRings.js";
 
@@ -31,8 +31,6 @@ export function createInteractionHints(
   let hints = [];
   /** drawable 下标 -> 边界环拓扑（顶点下标序列），随模型切换在 rebuild 清空 */
   let loopCache = new Map();
-  /** 环序号 -> 全局坐标扁平数组（每帧复用，只重写值） */
-  let scratchPolys = new Map();
   /** 分区质心路由缓存：key = idle 变体|在播动作，变了才整体重算——meshHitTest 全 drawable 遍历太重，不能每帧×每分区跑；姿态在变体间漂移小，够诊断用 */
   let routeKey = null;
   const routeMap = new Map();
@@ -72,7 +70,6 @@ export function createInteractionHints(
       }
       hints = [];
       loopCache = new Map();
-      scratchPolys = new Map();
       routeMap.clear();
       routeKey = null;
     },
@@ -235,60 +232,9 @@ export function createInteractionHints(
         // 标签 = 分区驱动的参数（见 hintText 注释）：同名不重复、错位分区拼数字差（drag14:21），比全名短一个量级
         const text = hintText(h.name, params);
         if (h.label.text !== text) h.label.text = text;
-        // 绿框恒画（含 dotLost）：出画/被盖只藏点与标签，网格露在画布内的部分仍是真实判定范围（= 游戏 CubismRaycaster 的判定几何），框必须可见；整网格出画时框画在画布外自然不可见
-        h.dot.visible = true;
-        h.dot.position.set(0, 0);
-        h.dot.clear();
-        // 走到这里的都是当前可交互的分区，恒绿
-        const color = 0x4fc08d;
-        if (loops) {
-          // 顶点下标序列 -> 全局坐标扁平数组（缓存复用，每帧只重写值）
-          const polys = loops.map((loop, li) => {
-            let pts = scratchPolys.get(li);
-            if (!pts || pts.length !== loop.length * 2) {
-              pts = new Array(loop.length * 2);
-              scratchPolys.set(li, pts);
-            }
-            for (let j = 0; j < loop.length; j++) {
-              const p = runtime.model.toGlobal({
-                x: verts[loop[j] * 2],
-                y: verts[loop[j] * 2 + 1],
-              });
-              pts[j * 2] = p.x;
-              pts[j * 2 + 1] = p.y;
-            }
-            return pts;
-          });
-          h.dot.lineStyle(1, color, 0.8);
-          for (const pts of polys) {
-            h.dot.moveTo(pts[0], pts[1]);
-            for (let j = 1; j < pts.length / 2; j++) {
-              h.dot.lineTo(pts[j * 2], pts[j * 2 + 1]);
-            }
-            h.dot.lineTo(pts[0], pts[1]);
-          }
-        } else {
-          // 非流形网格连不成干净边界环：退化为逐条描边界边（boundaryEdges，只被一个三角形使用的边）——形状与环描边一致，只是没串成回路
-          // 不做形状填充，统一只画绿框
-          h.dot.lineStyle(1, color, 0.8);
-          for (const [a, b] of boundaryEdges(indices)) {
-            const pa = runtime.model.toGlobal({
-              x: verts[a * 2],
-              y: verts[a * 2 + 1],
-            });
-            const pb = runtime.model.toGlobal({
-              x: verts[b * 2],
-              y: verts[b * 2 + 1],
-            });
-            h.dot.moveTo(pa.x, pa.y);
-            h.dot.lineTo(pb.x, pb.y);
-          }
-        }
-        // 质心圆钉在 spot（画布内的可点位置，出画/被盖时已搬走）；真实质心不留痕（空心环会被当成第二个交互点的"幽灵点"），网格本尊的位置看绿框即可
-        // dotLost（出画/被盖且画布内采不到落脚点）只藏点与标签：物理上点不到的位置不画误导性的点，绿框上面已照画
+        // 仅画交互圆点与编号标签（不画网格范围绿框，避免遮挡画面和干扰操作）；dotLost 时整组隐藏
         if (dotLost) {
-          h.label.visible = false;
-          // 出画 = 整网格在画布外（框也不可见，泊位标记常态）；无采样/被盖 = 框在画布上却没点，诊断重点
+          h.dot.visible = h.label.visible = false;
           dotReads.push({
             name: h.name,
             status: lostWhy === "出画" ? "无点:出画" : `框无点:${lostWhy}`,
@@ -299,7 +245,10 @@ export function createInteractionHints(
           });
           continue;
         }
-        h.label.visible = true;
+        const color = 0x4fc08d;
+        h.dot.visible = h.label.visible = true;
+        h.dot.position.set(0, 0);
+        h.dot.clear();
         h.dot.beginFill(color, 0.35);
         h.dot.drawCircle(spot.x, spot.y, 9);
         h.dot.endFill();
