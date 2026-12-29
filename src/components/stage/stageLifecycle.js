@@ -60,12 +60,15 @@ export function createStageLifecycle(deps) {
     });
   }
 
-  /** 应用锁帧：maxFPS=0 表示不锁。跳帧时 ticker 的 deltaMS 仍为真实流逝时间，机器 step 的 dt 语义不变 */
+  /** 应用锁帧：maxFPS=0 表示不锁；PixiJS v6 节流对 delta 整毫秒截断，60 在 60/120Hz 易多跳一帧，取 63 贴齐 16.67ms 周期并对齐双 ticker 相位 */
   function applyFrameLock() {
     if (!app) return;
-    const max = lockFrame.value ? 60 : 0;
+    const max = lockFrame.value ? 63 : 0;
     app.ticker.maxFPS = max;
     Ticker.shared.maxFPS = max;
+    if (max && Ticker.shared._lastFrame >= 0) {
+      app.ticker._lastFrame = Ticker.shared._lastFrame;
+    }
   }
 
   /** 按当前设备像素比与画质档位计算渲染分辨率（超清档轻度超采样并受 GPU 上限封顶） */
@@ -90,7 +93,7 @@ export function createStageLifecycle(deps) {
     if (model?.internalModel) {
       applyClippingMaskSize(
         model.internalModel,
-        resolveClippingMaskSize(quality, maxTex),
+        resolveClippingMaskSize(quality, maxTex, { isMobile }),
       );
       for (const tex of model.textures ?? []) {
         applyTextureQuality(tex?.baseTexture, quality, {
@@ -199,6 +202,7 @@ export function createStageLifecycle(deps) {
     resizeObserver = new ResizeObserver(() => ctx.camera.fitModel());
     resizeObserver.observe(canvasHost.value);
     await mountModel(ctx, deps.modelUrl());
+    applyFrameLock();
   }
 
   function unmount() {

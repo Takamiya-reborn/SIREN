@@ -1,8 +1,8 @@
 /**
  * 舞台渲染画质档位（桌面 / 移动共用）：
- *   - low   流畅（默认，低内存占用）：移动端 ASTC 压缩直通 + 修复块内倒置、遮罩 512
- *   - high  高清：移动端 GPU 将 ASTC 解码为预乘 RGBA8 并生成完整 mipmap、各向异性 8x、遮罩 1024
- *   - ultra 超清：高清全部特性 + 轻度超采样渲染（受 GPU 帧缓冲上限封顶）、各向异性 16x、遮罩 2048
+ *   - low   流畅（默认，低内存占用）：移动端 ASTC 压缩直通 + 修复块内倒置、遮罩 256（桌面 512）
+ *   - high  高清：移动端 GPU 将 ASTC 解码为预乘 RGBA8 并生成完整 mipmap、各向异性 2x（桌面 8x）、遮罩 512（桌面 1024）
+ *   - ultra 超清：高清全部特性 + 轻度超采样渲染（受 GPU 帧缓冲上限封顶）、各向异性 4x（桌面 16x）、遮罩 1024（桌面 2048）
  */
 
 export const QUALITY_STORAGE_KEY = "l2d.renderQuality";
@@ -23,8 +23,10 @@ const BASE_PRESETS = {
     resolutionScaleMobile: 1,
     maxResolutionDesktop: 3,
     maxResolutionMobile: 2.5,
-    clippingMaskSize: 512,
-    anisotropicLevel: 0,
+    clippingMaskSizeDesktop: 512,
+    clippingMaskSizeMobile: 256,
+    anisotropicLevelDesktop: 0,
+    anisotropicLevelMobile: 0,
     astcDecodeToRgba: false,
     preferMipmap: false,
   },
@@ -34,9 +36,11 @@ const BASE_PRESETS = {
     resolutionScaleDesktop: 1,
     resolutionScaleMobile: 1,
     maxResolutionDesktop: 4,
-    maxResolutionMobile: 3.5,
-    clippingMaskSize: 1024,
-    anisotropicLevel: 8,
+    maxResolutionMobile: 3,
+    clippingMaskSizeDesktop: 1024,
+    clippingMaskSizeMobile: 512,
+    anisotropicLevelDesktop: 8,
+    anisotropicLevelMobile: 2,
     astcDecodeToRgba: true,
     preferMipmap: true,
   },
@@ -44,11 +48,13 @@ const BASE_PRESETS = {
     key: "ultra",
     label: QUALITY_LABELS.ultra,
     resolutionScaleDesktop: 1.5,
-    resolutionScaleMobile: 1.25,
+    resolutionScaleMobile: 1.15,
     maxResolutionDesktop: 4.5,
-    maxResolutionMobile: 4,
-    clippingMaskSize: 2048,
-    anisotropicLevel: 16,
+    maxResolutionMobile: 3.25,
+    clippingMaskSizeDesktop: 2048,
+    clippingMaskSizeMobile: 1024,
+    anisotropicLevelDesktop: 16,
+    anisotropicLevelMobile: 4,
     astcDecodeToRgba: true,
     preferMipmap: true,
   },
@@ -74,8 +80,12 @@ export function getQualityPreset(quality, { isMobile = false } = {}) {
     maxResolution: isMobile
       ? base.maxResolutionMobile
       : base.maxResolutionDesktop,
-    clippingMaskSize: base.clippingMaskSize,
-    anisotropicLevel: base.anisotropicLevel,
+    clippingMaskSize: isMobile
+      ? base.clippingMaskSizeMobile
+      : base.clippingMaskSizeDesktop,
+    anisotropicLevel: isMobile
+      ? base.anisotropicLevelMobile
+      : base.anisotropicLevelDesktop,
     astcDecodeToRgba: base.astcDecodeToRgba,
     preferMipmap: base.preferMipmap,
   };
@@ -100,9 +110,9 @@ export function computeEffectiveResolution({
 }
 
 /** 遮罩离屏缓冲边长：按 GPU MAX_TEXTURE_SIZE 向下取 2 的幂（最小 256） */
-export function resolveClippingMaskSize(quality, maxTextureSize = 4096) {
+export function resolveClippingMaskSize(quality, maxTextureSize = 4096, { isMobile = false } = {}) {
   const limit = Math.min(
-    BASE_PRESETS[normalizeQuality(quality)].clippingMaskSize,
+    getQualityPreset(quality, { isMobile }).clippingMaskSize,
     Math.max(256, maxTextureSize),
   );
   let pow2 = 256;

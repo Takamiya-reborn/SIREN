@@ -81,7 +81,7 @@ export async function mountL2dModel(ctx, url) {
     const isMobile = typeof url === "string" && url.startsWith("siren://");
     applyClippingMaskSize(
       model.internalModel,
-      resolveClippingMaskSize(quality, maxTex),
+      resolveClippingMaskSize(quality, maxTex, { isMobile }),
     );
     for (const tex of model.textures ?? []) {
       applyTextureQuality(tex?.baseTexture, quality, {

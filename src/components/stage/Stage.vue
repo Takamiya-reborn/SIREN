@@ -111,7 +111,11 @@ watch(renderQuality, async (next, prev) => {
 onMounted(() => lifecycle.mount())
 onBeforeUnmount(() => lifecycle.unmount())
 
-watch(() => props.modelUrl, (url) => url && mountModel(ctx, url))
+watch(() => props.modelUrl, async (url) => {
+  if (!url) return
+  await mountModel(ctx, url)
+  lifecycle.applyFrameLock()
+})
 
 /** 供外部（状态触发面板）直接播放指定动作组；spine 侧走 _spineTrigger 分派
  * （变体名重挂切换、动画名就地单发播完回落 starting 循环）。
