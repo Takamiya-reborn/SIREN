@@ -4,6 +4,49 @@
 
 锚点格式为「文件 + 函数符号」，grep 函数名即达实现；改代码时同步更新本文锚点。
 
+## 实现纲领（自 README 迁入，2026-12-31）
+
+游戏资源的目录、文件职责与开发技术见 docs/azurlane.md；提取、解析以及如何将结果还原为可运行模型见 docs/unpack.md。查看器本身只保留以下几条实现纲领：
+
+- 前端使用 Vue 3 + Vite，PixiJS 与 pixi-live2d-display 负责模型加载和渲染；bundled 的 Cubism Core 为 5.x，向后兼容加载 4/5 两代 moc3。
+- dev server 实时扫描 `models/<角色>/<皮肤id>/`，前端按模型入口加载皮肤，无需手工登记。
+- 标准 Cubism 资源负责渲染，`char.json`、`interaction.json`、`l2d.json` 和 `profile.json` 作为本项目扩展数据，分别承载基础交互参数、动作状态信息、参数机配置和档案页词条按钮清单。
+- `fades.json` 保存 Unity Animator 按动作提取的 AnyState 转场时长；查看器按 clip 应用交叉渐变，并让交互参数复位使用同一时长，缺失时回退到 300ms。
+- 侧栏未烘焙条目的缩略图自动回退游戏自带 dock 卡：dev server `/api/thumb` 按目录白名单两档拉取（热更目录对账 → 装机 APK `shipyardicon` 单条流式抽取，模拟器优先于远程设备），解码走 worker 线程不阻塞挂载期资产请求，与游戏内「缩略图与模型加载并行」的懒加载节奏同款；产物落 `.tmp/thumbs` 磁盘缓存（机制详见 extract.md 缩略图节）。
+- 侧栏皮肤清单支持「最新/名称」排序：「最新」按商城上架计数器从新到旧（`shop_id` 随目录生成烘焙——游戏侧不维护皮肤发布时间，活动/婚纱皮无上架记录排后面，初始立绘殿后，是数据边界内的安置而非伪精确），「名称」按目录名称序；切档持久化。
+- 状态触发面板对齐游戏舰船档案页：按钮清单按游戏词条表（`character_voice`）与台词数据筛选烘焙为 `profile.json`，主界面词条按台词数截断、差分 Ex 按钮齐全；未烘焙时回退为动作组清单。
+- 设置面板提供四档渲染画质（标准/高清/超清/极致，滑条松手提交、原地秒切）：渲染分辨率倍率与超采样、Cubism 遮罩缓冲、各向异性过滤与 mipmap 随档联动，均受 GPU 上限自动收敛；默认高清。
+- 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
+- 舞台恒定锁 60fps 对齐游戏节拍（闸值取 63 绕开 pixi v6 节流的整数毫秒截断）；`pixi-live2d-display` 与动作库补丁走挂载链异步 chunk，主包（目录页首载）不含 L2D 库。
+- 帧耗时剖析随调试面板内置（模型求值/内核重建/渲染/参数机/提示层/HUD 六段每帧毫秒读数），每帧读数组装仅在调试面板在场时进行，交互点提示层带量化签名跳重画——普通游玩态每帧只剩模型求值与渲染。
+- `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留「播放中」状态。
+- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景），`src/l2d/`、`src/spine/` 与 `src/image/` 是三条平行的皮肤链（L2D / ani / 纯静态立绘），拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 docs/unpack.md 为准（下方各表为文件级锚点）。
+- ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按直通 alpha 渲染（4.x 导出实测，atlas 文本的 `pma:` 假声明剥离）；拖拽交互对齐游戏 SpinePainting 状态机（`ship_drag_datas` 烘焙为 `dragData`，hit_area 白名单 + 触区可见性门控后按 Unity 射线口径分发）；提取与烘焙见 docs/unpack.md 3.4 节。
+- 双形态皮肤（L2D 与 ani 并存，或 ani↔ani 两段动态皮肤）提供游戏同款「动态立绘开关 + 形态段位」：开关控制动态/静态（关 = 当前形态侧的静态退化立绘，两套退化各随其动态形态烘焙），段位在两条动态形态间切换（切换动画由独立的 changeskin 转场覆盖层播放，事件驱动换挂与换入时机），拉取链对配对条目整组拉取；实现细节与已知限制见 docs/unpack.md 3.5 节（语义见 changeskin.md）。
+- 纯静态立绘（painting 类别，9.8 散件拼装格式）走独立挂载链：散件 mesh 重组 + 档案页背景独立垫底（恒 cover，不吃取景注入）+ 表情差分（脸槽点击循环，状态面板词条按 `ship_skin_expression` 表换脸），取景 = 根摆位缩放 + 居中（有意不同于游戏内的偏移定位：查看器状态面板悬浮不占位），作为动态皮肤的可选形态（默认仍动态）；详见 docs/unpack.md 3.6 节（机制见 static-image.md）。
+- 未烘焙 `l2d.json` 的皮肤仍可加载，但会跳过参数机层，退回基础交互路径。
+- 未烘焙 `profile.json` 的皮肤状态触发面板回退为动作组清单，不影响加载与交互。
+- 档案页「获取」词条的解锁演出自动烘焙：profile.json 带 `unlock` 词条的皮肤自动拉取 `originsource/cpk/unlock_<id>.cpk`，按 libcri 解密算法还原为 MPEG-2 裸流并经 ffmpeg-static 转码为 `<painting>.video.mp4`，词条点击全屏播放（游戏 ShipProfileScene.PlayCpkMovie 同语义）；设备离线或缺包时词条照常出、点击 no-op。算法与容器口径见 docs/unpack.md 3.7 节（解密链见 cpk-usm.md）。
+
+## 仓库布局
+
+```
+scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取 + 数据表/scripts64 拉取）、clear.js（缓存清理）、extract.js + extract/（解包重组并烘焙交互配置、词条清单与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；lua/（设备直解 Lua 域：scripts64/luachunk/sharecfg 解码链、luaText 规范文本渲染、lua.js 规范表解析器、sources.js 数据源 I/O、lzma.js 自研 LZMA 解码）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
+tools/adb/            # Android 平台工具（Apache 2.0，NOTICE 随目录分发）
+tools/Il2CppDumper/   # 游戏 C# 程序集 dump 工具（MIT，逆向期参考，仅保留 x64 主程序与 config.json）
+models/               # 导出的标准 Cubism 模型（moc3 v4/v5），按 <角色>/<皮肤id> 两级目录组织（不入库）；changeskin/ 顶级目录例外，存放双形态换装转场覆盖层（跨皮肤共享，不入侧栏）
+src/                  # Vue 前端（图鉴 + 舞台 + 交互层）
+├── catalog.js        # 皮肤清单与目录（MODELS/CATALOG，唯一带 Vue 依赖的模块）
+├── components/       # UI：stage/（Stage 双类型通用舞台壳 + ctx 装配 + 生命周期）、hud/（HUD 面板：壳 + 工具排 + 折叠组壳 + 6 面板组 + 共享样式）、sidebar/（SkinTab/StateTab 侧栏 + 筛选/排序状态 + 缩略图回退）
+├── stage/            # 皮肤类型无关的舞台共享层（普通模块 + ctx 对象，不依赖 vue）：mount（挂载总入口，按 url 分流两条皮肤链）、reveal（揭幕时序）、gestures（指针手势）、camera（取景）、clickEffect（触点涟漪）
+├── l2d/              # L2D 皮肤链：mount/（挂载链 + 诊断）、motion/（动作库补丁、播放 API、曲线差分）、hud/（每帧读数、参数注入）、fx/（氛围层、调色板、誓约戒指）、dragmachine/（拖拽参数机）、interaction/（交互状态机）
+├── spine/            # spine 皮肤链：mount/（挂载链 + 取景几何 + 停格诊断）、interaction（触区交互状态机）、expressions（表情覆盖层）、changeskin（双形态换装转场覆盖层）
+├── image/            # 静态立绘皮肤链：mount/（Sprite 挂载 + contain 取景 + 表情差分点击循环）
+└── platform/         # 资源寻址（皮肤目录、changeskin 覆盖层 URL）
+```
+
+`.tmp/` 为管线工作目录（gitignore），由脚本按需自动创建：`pull_bundles.js` 建 `.tmp/bundles/`（含 scripts64 与 sharecfgdata 数据表）与 `.tmp/luabuilds/` 解包缓存；侧栏缩略图链落 `.tmp/thumbs/`（dock 卡解码产物）与 `.tmp/apk-icon-index.json`（装机 APK dock 卡清单）。
+
 ## 查看器运行时（src/stage/ + src/l2d/ + src/spine/）
 
 src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目录；src/l2d/、src/spine/ 与 src/image/ 是三条平行的皮肤链（mesh 命中由 l2d 挂载链经 ctx.meshHitTest 注入给手势层，spine 走 ctx.spineInteract 分支，image 无交互全旁路）。

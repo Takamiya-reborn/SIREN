@@ -60,7 +60,7 @@
 ## 皮肤目录（gen_catalog.js / update.js）
 
 - 一键更新：`npm run update`（scripts/update.js）串 `pull_bundles.js --index` → `gen_catalog.js`，末尾 diff 报版本变化与新增/移除皮肤；任一步失败即中止。
-- 大版本更新后的标准流程：`npm run clear`（scripts/clear.js，清 bundle 缓存 + 设备索引 + models/ 烘焙产物；列清单确认后删除，只动管线自管路径，models/ 保留 .gitkeep）→ `npm run update` → 设备在线逐皮肤重拉重烘。动机：重导出后本地旧缓存按旧版本对账失效，混版本对会毒化烘焙（traps.md Ani 节）。
+- 大版本更新后的标准流程：`npm run clear`（scripts/clear.js，清 bundle 缓存 + 缩略图缓存 + APK dock 卡清单 + 设备索引 + models/ 烘焙产物；列清单确认后删除，只动管线自管路径，models/ 保留 .gitkeep）→ `npm run update` → 设备在线逐皮肤重拉重烘。动机：重导出后本地旧缓存按旧版本对账失效，混版本对会毒化烘焙（traps.md Ani 节）。
 - UI 拉取缓存直烘：`/api/extract` 对 bundle 全部就绪的皮肤跳过 pull_bundles 直接烘焙（`bundlesReady()`：主包在盘且大小与设备索引一致；ani 的 `_res` 与索引对账，索引无条目而本地残留判不就绪）；`/api/device?painting=` 返回 `needPull`，PullDialog 据此放行「无需设备直接烘焙」。
 - 判据：`painting ∈ hashes`，**大小写不敏感**（模板 painting 可含大写如 Z46_2；lua/lua.js `readTemplateByPainting()`）。静态立绘判据 = painting 类别 `<名>_tex` 在册且模板在册（见上节）；动态皮肤带静态退化落 `static: true + staticParts`（可选形态，默认仍动态）。dock 判据 = 模板 `ship_group` 在 ship_data_statistics 在册（`dockGroupsFromSharecfg`；换装 UI 锚定 dock 船只展示，NPC 立绘/CG 用图/老版本遗留模板与查无模板散件的 group 不在 statistics，整层剔除；statistics bundle 缺席空集时判据旁路保持收录）。同 painting 被 NPC twin 与真身共享时 byPainting 取在册条目（文件序首条可能是 NPC 模板，真身才携带舰名）。
 - **900000+ 模板段语义**：新阵营实装舰（晶环联盟 nationality 12）、META/飓风/联动的皮肤都编在该段（老皮肤在该段有镜像条目，同 painting 由 byPainting 文件序去重）——**不可按 id 整层剔除**（会错杀 542 条真皮肤），改按名过滤 `isPlaceholderName()`（全问号/十六进制码名/乱块名三种占位形态）。阵营 nationality 12 = 晶环联盟（CAMP_ORDER 与游戏筛选序一致）。
@@ -70,7 +70,17 @@
 - 索引/目录错位陷阱：UI 拉取（api.js `/api/extract` → pull_bundles）无条件顺带刷新设备索引但不刷目录——catalog 落后于 .tmp 索引不是 gen_catalog 的 bug，重跑 update.js 平账。目录同时是 UI 执行白名单（api.js `/api/extract` 校验 painting ∈ catalog），新皮肤必须先进目录才可在 UI 拉取。
 - 「新增」语义 = 设备侧新出现的 L2D/Ani bundle：游戏内未触发下载的皮肤不进目录，属正常。ani 动态皮肤走 `spinepainting/` 类别、不在 live2d 索引内——拉取与索引经 hashes.csv 全类别总索引（pull_bundles.js `readSpineIndex()`，`syncIndex()` 已前移到拉取之前），提取/烘焙/目录接入见 spine.md（例：新奥尔良 103122 深夜的亲密触诊、jianwu_2/3）。纯静态立绘走 `painting/` 类别（hashes-painting.csv + 依赖表闭包，见上节），img 条目拉取 = 散件闭包整组（prefab `<名>_painting` + 散件 + paintingface + bg）。
 - scripts/dev/api.js 有接口白名单与单任务槽约束，新增接口先过白名单。
+- **目录条目 `shop_id` / `default_skin`（2026-12-31）**：侧栏「最新」排序数据源。`shop_id` = 商城首次上架计数器（`templatesFromSharecfg` 烘焙时 Number 归一，非商城皮肤无字段），双形态同名合并取两侧 max；`default_skin` = `skin_type === -1` 初始立绘。**排序语义定案：这是商城上架序、不是发布时间序**——游戏侧不维护皮肤上架/发布时间，活动/婚纱皮无上架记录、复刻不影响首上架号，是数据边界内的妥协（前端比较器 `compareByNewest`，同名称预处理序稳定继承；UI 悬浮提示同步写明）。
 - GBK 约束只适用于 bundle 内文本（表解码产物均 UTF-8），搜索模板前先确认编码。
+
+## 侧栏 dock 卡缩略图（api.js `handleThumb`，GET /api/thumb?painting=）
+
+- 未烘焙条目的缩略图回退链（已烘焙条目用烘焙产物 `<id>.thumb.png`，不经过此接口）：目录白名单 → `.tmp/thumbs/<名>.png` 磁盘缓存 → 按需拉取 → worker 线程解码 → PNG 落盘回传（`Cache-Control: public, max-age=3600`）。404 一律降级（前端记会话内失败表回占位块，刷新重试），不是错误态。
+- **拉取两档**：热更目录档 = hashes.csv `shipyardicon/` 段（设备按需下载过的子集）走 adb pull 大小对账；APK 基础集档 = 设备装机自带 `assets/AssetBundles/shipyardicon/<名>.ys`，`adb exec-out unzip -p` 单条流式抽取（无 PTY 二进制安全）。清单 `unzip -l` 按 pm path 的 APK 路径缓存 `.tmp/apk-icon-index.json`（重装/换设备即失效重建，构建 in-flight 去重——并发首拉会让 adb shell 大输出互踩出残缺清单，曾实证 2670 行只剩 1835）。候选序（`shipyardCandidates`）：基底 painting → altPaintings → 去 `_asmr`。
+- **覆盖率**：APK 内置 dock 卡约 2600 条（装机自带），目录候选序命中 97.8%；未命中的是新上架皮（游戏内看过即进热更档自动补上）。
+- **解码走 worker 线程**（scripts/dev/thumbDecodeWorker.js，懒创建单实例、崩溃退回主线程）：bundle 解析 + ASTC 解码 + PNG 编码是同步 CPU 块，在主线程跑会把挂载期舞台资产请求切碎（「初始化舞台」被拖慢）。execArgv 须过滤 `--input-type` 类求值旗标（worker 继承主进程 execArgv，冒烟进程带旗标会炸 worker）。
+- **设备选择**：`pickLocalSerial()` 模拟器端口（`127.0.0.1:*`/`emulator-*`）优先、TLS/mDNS 远程殿后——connect.js `pickRepresentative` 按「无冒号优先」恰会把 TLS 条目排前，不能拿设备组代表端口直接用。缩略图链的设备表走 10s memo（`queryDevicesCached`；逐请求身份 token 收集是秒级 adb 往返浪费），弹层与拉取链仍走实时 `queryDevices()`。
+- 并发闸 `withThumbSlot`：全局 2 路 + 同名去重（并发请求共享同一 Promise）；磁盘缓存命中不进闸（4-5ms 直出）。热更新窗口：`npm run clear` 会清 `.tmp/thumbs` 与 `.tmp/apk-icon-index.json`。
 
 ## 硬边界
 
