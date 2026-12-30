@@ -72,6 +72,8 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 - 状态触发面板对齐游戏舰船档案页：按钮清单按游戏词条表（`character_voice`）与台词数据筛选烘焙为 `profile.json`，主界面词条按台词数截断、差分 Ex 按钮齐全；未烘焙时回退为动作组清单。
 - 设置面板提供四档渲染画质（标准/高清/超清/极致，滑条松手提交、原地秒切）：渲染分辨率倍率与超采样、Cubism 遮罩缓冲、各向异性过滤与 mipmap 随档联动，均受 GPU 上限自动收敛；默认高清。
 - 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
+- 舞台恒定锁 60fps 对齐游戏节拍（闸值取 63 绕开 pixi v6 节流的整数毫秒截断）；`pixi-live2d-display` 与动作库补丁走挂载链异步 chunk，主包（目录页首载）不含 L2D 库。
+- 帧耗时剖析随调试面板内置（模型求值/内核重建/渲染/参数机/提示层/HUD 六段每帧毫秒读数），每帧读数组装仅在调试面板在场时进行，交互点提示层带量化签名跳重画——普通游玩态每帧只剩模型求值与渲染。
 - `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留“播放中”状态。
 - `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景），`src/l2d/`、`src/spine/` 与 `src/image/` 是三条平行的皮肤链（L2D / ani / 纯静态立绘），拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
 - ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按直通 alpha 渲染（4.x 导出实测，atlas 文本的 `pma:` 假声明剥离）；拖拽交互对齐游戏 SpinePainting 状态机（`ship_drag_datas` 烘焙为 `dragData`，hit_area 白名单 + 触区可见性门控后按 Unity 射线口径分发）；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。

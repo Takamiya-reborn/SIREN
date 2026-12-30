@@ -249,9 +249,11 @@ async function installFaceCycle(ctx, app, model, meta, base, stale) {
 /**
  * 立绘取景两档（缩放档对齐游戏、位置刻意居中——用户要求，不照搬游戏偏移）：
  * 1. 根摆位缩放（meta.frame）：scale = 视口高/REF_H × 根摆位 scale（REF_H = 1100，
- *    用户定档：L2D 基底静态立绘 ~120% 视口高，刻意大于满高，个性化走 HUD 注入微调；
- *    spine 基底（画布更大）同基准下溢出裁切更多）；位置 = 视口居中（对称边距，刻意
- *    与游戏内偏移定位不同）；
+ *    用户定档：L2D 基底静态立绘 ~120% 视口高，刻意大于满高，个性化走 HUD 注入微调）；
+ *    位置 = 根 pivot 点落视口中心：游戏容器按根 RectTransform pivot 定位立绘（offset
+ *    另计），pivot 是作者钦定的取景锚点（全 prefab 恒 (0.49, 0.67) = 胸位）；大画布
+ *    皮肤（背景机械远超人物，如 nuomandi 画布 4×视口高）按画布几何中心锚定会框到
+ *    人物以外的区域，按 pivot 锚定才与游戏取景同框；
  * 2. contain 拟合（无摆位数据的历史产物）。
  * zoom/offX/offY 同 camera.fitModel 语义叠加。
  */
@@ -269,7 +271,11 @@ function fitImage(ctx) {
   if (meta.frame) {
     const scale = (viewH / REF_H) * meta.frame.scale * zoom;
     model.scale.set(scale);
-    model.position.set(viewW / 2 + offX, viewH / 2 + offY);
+    // pivot 点在画布中心系的偏移（y-down：pivot 在纵轴 1−pivotY 处，高于中心为正）
+    model.position.set(
+      viewW / 2 + (0.5 - meta.frame.pivotX) * meta.width * scale + offX,
+      viewH / 2 + (meta.frame.pivotY - 0.5) * meta.height * scale + offY,
+    );
   } else {
     const scale =
       Math.min(viewW / meta.width, viewH / meta.height) * ctx.fill() * zoom;

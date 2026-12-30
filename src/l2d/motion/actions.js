@@ -1,5 +1,5 @@
 /** 动作播放 API：状态触发面板入口（playMotion）、拖拽参数机的播放回调（playLuaAction）、命中分区处理（handleHitAreas）、重置入口（resetInteraction）与形态切换过渡（playTransition）。读取 ctx.model / ctx.orch / ctx.runtime / ctx.lastGesture（gestures.js 写入）。 */
-import { MotionPriority } from "pixi-live2d-display/cubism4";
+import { MotionPriority } from "./priority.js";
 
 /**
  * @param ctx 舞台上下文（见 stage/Stage.vue）；须先于 mount/l2dMount.js 装配并存入 ctx.actions

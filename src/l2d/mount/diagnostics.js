@@ -6,14 +6,15 @@ import { anchorCulpritSweep } from "../interaction/hints/anchorSweep.js";
  * 交互点出画，跑一次元凶扫描（逐参数写 moc 默认看锚点是否归位，点名失控参数；单参全败
  * 再跑全量还原测试，切开"多参数耦合"与"参数系外损坏"）。条件触发、每模型至多一次，
  * 常态静默；逐点状态与参数值榜的常规读数在 HUD 交互点/状态组，console 不再定时倾倒。
- * @param ctx 舞台上下文（读 ctx.hud.value?.dots / ctx.runtime / ctx._anchorSwept）
+ * @param ctx 舞台上下文（读 ctx._hintsRead?.dots（hints 层每帧返回的最新读数，不依赖
+ *   HUD 面板开着）/ ctx.runtime / ctx._anchorSwept）
  * @param stale () => boolean 挂载时序令牌过期判定
  */
 export function maybeAnchorSweep(ctx, stale) {
   if (ctx._anchorSwept) return;
   setTimeout(() => {
     if (stale() || !ctx.runtime || ctx._anchorSwept) return;
-    const dots = ctx.hud.value?.dots ?? [];
+    const dots = ctx._hintsRead?.dots ?? ctx.hud.value?.dots ?? [];
     const gone = dots.filter((d2) => /出画/.test(d2.status)).length;
     if (!dots.length || gone <= dots.length / 2) return;
     ctx._anchorSwept = true;

@@ -1,5 +1,5 @@
 /** 交互状态机运行时（InteractionRuntime）：把 interaction.json 实现成显式有向图——节点 = 状态参数的值向量，动作 = 边。协议背景与字段语义见同目录 index.js 头注释。 */
-import { MotionPriority } from "pixi-live2d-display/cubism4";
+import { MotionPriority } from "../motion/priority.js";
 import { fetchJson, metaSibling, modelDir } from "../../platform/assets.js";
 
 /** 加载与模型同目录的交互状态机数据；缺失（旧产物/无交互的模型）返回 null */

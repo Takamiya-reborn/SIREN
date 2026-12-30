@@ -100,6 +100,17 @@ node scripts/tests/probe/moc3.mjs <皮肤目录> hits [--at clip@t ...] [--param
 - `textures`：drawable 的 textureIndex 分布、part/drawable 计数；`uvs`：按 textureIndex 汇总 UV 范围；`parts`：初始 part opacity 分布及由此推算的 drawable 可见性；`hitop`：HitAreas 对应 drawable 的初始透明度与渲染顺序。
 - `hits`：还原 pixi-live2d-display 的 HitAreas 解析（Name -> drawable 下标），打印各命中区网格包围盒（画布 px；数值天然巨大是正常的——moc3 画布空间，wuzang_3 画布 8000×8000，背景板级判定区即 4374×4000 量级），并与 l2d.json 的 draw_able_name 按查看器同规则归一化核对，标出"命中分区但机器没接管/机器配了但网格缺失"两侧错位。keyform 开关参数会整体拽动判定面网格，`--at clip@t`（动作曲线@t 姿态）/ `--param pid=v`（覆盖值）可重算判定框位移。屏幕 px / 占视口高比例依赖实时取景，静态探针不可复算，只出画布 px。
 
+### eval_bench.mjs — Cubism 求值耗时基准
+
+```
+node scripts/tests/probe/eval_bench.mjs --scan [根目录] [--frames N] [--warmup N]
+node scripts/tests/probe/eval_bench.mjs <皮肤目录>...
+```
+
+Node 真引擎链（Core wasm + Framework motion + 磁盘直读的物理/姿态层，补装自 settings.physics/pose——Node harness 不走 factory middleware）按 60fps 步进实测两段每帧毫秒：`core` = coreModel.update() 裸核求值（形变器重建地板）；`full` = internal.update() 完整链（浏览器「模型」项的主体，不含 GL draw）。输出 p50/p95/max 与 60fps 帧预算（16.7ms）占比。
+
+用途：评估求值 Worker 化的收益上限（full 里裸核占比大则 Worker 搬走的越多）、为帧率/画质决策供数（full p50 接近帧预算的皮肤即高帧无解，恒锁帧是正解）。耗时数字随机器漂移，只读分布不做跨机断言；性能决策背景见 .agent/runtime.md 每帧开销节。
+
 ### lua_disasm.mjs — scripts64 view 脚本字节码反汇编
 
 ```
