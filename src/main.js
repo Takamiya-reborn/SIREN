@@ -5,6 +5,7 @@ import { loadCatalog, loadModels } from "./catalog";
 import { initManifest } from "./mobile/manifest.js";
 import { fileStore } from "./mobile/fileStore.js";
 import { installProbe } from "./mobile/shizuku.js";
+import { startupUpdateCheck } from "./mobile/updater.js";
 import "./style.css";
 
 // App 宿主内暴露 M3 验收探针（chrome://inspect 控制台用，桌面 dev 不注入）
@@ -15,6 +16,7 @@ if (Capacitor.isNativePlatform()) {
   fileStore.purgeStale();
   createApp(App).mount("#app");
   initManifest();
+  startupUpdateCheck();
 } else {
   Promise.all([loadModels(), loadCatalog()]).finally(() =>
     createApp(App).mount("#app"),

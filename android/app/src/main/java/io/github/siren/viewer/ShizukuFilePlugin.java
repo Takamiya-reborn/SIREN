@@ -206,6 +206,23 @@ public class ShizukuFilePlugin extends Plugin {
         });
     }
 
+    /** shell uid 静默安装下载好的更新 APK（pm install -r，成功后应用进程被替换即等效重启） */
+    @PluginMethod
+    public void installUpdate(PluginCall call) {
+        String path = call.getString("path");
+        if (path == null) {
+            call.reject("missing-path");
+            return;
+        }
+        withBridge(call, (bridge) -> {
+            String output = bridge.installApk(path);
+            JSObject out = new JSObject();
+            out.put("ok", output.startsWith("exit=0"));
+            out.put("output", output);
+            call.resolve(out);
+        });
+    }
+
     /** 枚举已安装游戏 APK（含分包）内指定前缀下的单层资源条目（如 assets/AssetBundles/shipyardicon/） */
     @PluginMethod
     public void listApkAssets(PluginCall call) {

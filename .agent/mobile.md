@@ -5,10 +5,21 @@
 分支铁律（merge 单向下行、共享文件归属回 main、lockfile 冲突解法等）见 [conventions.md](conventions.md)「分支工作流」节；本分支职责：吸收 main 更新保证功能同步，只叠移动端壳代码。
 
 ## 构建链路
-- `npm run apk`（scripts/mobile/build_apk.mjs）= vite build → cap sync → gradle → 产物提升 android/SIREN.apk；`--skip-web` 只跑 gradle。环境要点（JDK 21 自动探测 / sdk.dir 正斜杠 / GRADLE_USER_HOME=.tmp/gradle-home）见脚本头注。
+- `npm run apk`（scripts/mobile/build_apk.mjs）= vite build → cap sync → gradle → 产物提升 android/SIREN.apk；`--skip-web` 只跑 gradle。环境要点（JDK 21 自动探测 / sdk.dir 正斜杠 / GRADLE_USER_HOME=.tmp/gradle-home）见脚本头注。**跑法坑**：前台管道接 `| tail` 之类的缓输出读法会全程无输出、久挂像卡死（gradle 非 TTY 时输出缓冲，tail 又攒到最后才吐）——脚本跑法一律后台执行 + 日志落文件（如 `> .tmp/apk-build.log 2>&1`），完事读日志尾部。
+- `npm run release <版本号>`（scripts/mobile/release.mjs）= 写回版本号 → 复用 build_apk.mjs 全量 debug 构建 → 产物改名归档 release/SIREN-v<版本>.apk（仓库根 gitignore 目录，与 android/SIREN.apk 开发产物分开）。版本号唯一来源是 android/app/build.gradle（versionCode = major*10000 + minor*100 + patch 推导，versionName 直写），package.json version 只跟随；产出 debug 签名包可直接分发。**发版收尾须把 release/SIREN-v<版本>.apk 原名上传到 GitHub Release 对应 tag**——应用自更新按资产名 `SIREN-vX.Y.Z.apk` 找包（命名即协议，改名/漏传则检查不到更新）。
 - `npm run release <版本号>`（scripts/mobile/release.mjs）= 写回版本号 → 复用 build_apk.mjs 全量 debug 构建 → 产物改名归档 release/SIREN-v<版本>.apk（仓库根 gitignore 目录，与 android/SIREN.apk 开发产物分开）。版本号唯一来源是 android/app/build.gradle（versionCode = major*10000 + minor*100 + patch 推导，versionName 直写），package.json version 只跟随；产出 debug 签名包可直接分发。
 - lua 随包基线 public/lua/（gitignore）由构建期供给（本地 .tmp/lua/CN 快照优先，curl 社区仓库兜底）；lua.js 三层取数（随包 → IndexedDB → 社区双源），清单含表情差分两张表（ship_skin_expression / _ex，spine 表情层烘焙源）。社区仓库已按 `<服务器>/` 前缀分目录（CN/…），无前缀旧路径 404——lua.js 与 build_apk 兜底均已改 CN/ 前缀。
 - 启动图标由 scripts/mobile/gen_launcher_icons.mjs 从 public/logo.png 生成全部密度 mipmap（自适应前景保留透明由背景层垫色，legacy/round 黑底合成）；logo 更新后重跑该脚本，垫色在 res/values/ic_launcher_background.xml。
+
+## 应用自更新（2026-12-31，待实机复测）
+
+- **更新源 = 本仓库 GitHub Releases**：`api.github.com/repos/Takamiya-reborn/SIREN/releases/latest`（WebView fetch，CORS `*`，10s 超时）→ 资产按 `SIREN-vX.Y.Z.apk` 名匹配（release.mjs 产物约定，命名即协议）→ 远端 versionCode > 本地才算更新（versionCode 由 release.mjs 按 major*10000+minor*100+patch 推导；相等/降级/解析失败一律不算）。纯版本逻辑独立在 src/mobile/updateVersion.js（无 vue/@capacitor 依赖，test_update_version.mjs 单测直测）。
+- **链路分层**（src/mobile/updater.js 模块级 reactive 状态机）：检查（`idle/checking/available/none/error`）→ 下载走**原生层**（SirenUpdate 插件 `download`：HttpURLConnection 流式写 `getExternalFilesDir("update")/SIREN-update.apk`，每 256KB notify progress，尺寸对账失败清残包）——不走 WebView fetch，Release 资产重定向 objects.githubusercontent.com 的 CORS 不保证，且流式落盘顺带解决大文件内存与进度上报 → 安装分流。
+- **安装分流**：Shizuku granted 优先走 `ShizukuFile.installUpdate` → FileBridgeService（shell uid UserService）新增 AIDL 方法 `installApk(path)` 跑 `pm install -r`（合并输出回传退出码+尾段 4000 字符，签名不符 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 原样带出提示卸载重装）；成功即 done 态——**pm install -r 会杀进程，等效重启，是预期行为**。Shizuku 不可用走 `SirenUpdate.installSystem`：`canRequestPackageInstalls()` 假 → 跳系统「安装未知应用」设置页并置 need-permission 态（授权后点重试，包已在盘只走安装段）；真 → FileProvider + ACTION_VIEW 拉起系统安装确认。
+- **AIDL 变更已 bump FileBridgeService.VERSION 1→2**（同版本 UserService 不重绑陷阱）；APK 下载落应用专属外部目录是因为 shell uid 读 `/sdcard/Android/data/<本应用>/` 与读游戏目录同前提，主进程不用跨 binder 传 APK 字节。
+- manifest 加 `REQUEST_INSTALL_PACKAGES`（仅系统兜底路径需要）；file_paths.xml 加 `external-files-path update/`（FileProvider 供系统安装器读包）。
+- 检查时机：main.js native 分支 `startupUpdateCheck()` 启动静默检查（失败回落 idle 不打扰首屏）+ 设置面板「应用更新」行手动入口（SettingsDialog，`Capacitor.isNativePlatform()` 自查渲染，桌面零影响）；行内状态文案 + 进度条（total 未知走不定态滑动动画）+ 错误文案限高滚动（容纳 pm install 失败输出）。
+- 编译坑：JSONObject 的 `getLong` 等取值方法是受检异常（throws JSONException），Capacitor PluginCall 里取 JS number 参数沿用 ShizukuFilePlugin readChunk 的 `opt("x") instanceof Number` 收窄写法。
 
 ## 目录自动重排（游戏更新适配）
 

@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
             android.util.Log.e("SIREN-DBG", "插件实例化失败根因", t);
         }
         registerPlugin(ShizukuFilePlugin.class);
+        registerPlugin(SirenUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         // 沉浸式全屏：隐藏状态栏/导航条（下拉/上滑短暂唤出，松手自动回落）——
         // 横版全屏体验，常驻系统条挡 UI 且下拉菜单不自动收起

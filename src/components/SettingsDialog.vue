@@ -1,7 +1,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { Capacitor } from '@capacitor/core'
 import { X } from 'lucide-vue-next'
 import { QUALITY_LABELS, QUALITY_ORDER } from '../stage/stageQuality.js'
+import { updateState, checkForUpdate, startUpdate } from '../mobile/updater.js'
 
 /** 舞台设置面板：右下角「设置」按钮打开的居中模态。设置项逐行排布（行 = 名称 + 说明 + 控件），
  * 浮层主题对齐 PullDialog；后续新增设置项加行即可 */
@@ -27,6 +29,26 @@ watch(qualityIndex, (i) => (hoverIndex.value = i))
 function onCommit(e) {
   emit('select-quality', QUALITY_ORDER[+e.target.value])
 }
+
+// 应用更新行仅 App 宿主渲染（桌面 dev 无 Capacitor 原生层）
+const isApp = Capacitor.isNativePlatform()
+const updateDesc = computed(() => {
+  const v = updateState.localVersion ? `当前 v${updateState.localVersion}` : ''
+  switch (updateState.status) {
+    case 'none': return `${v}，已是最新`
+    case 'checking': return '正在检查更新…'
+    case 'available': return `发现新版本 v${updateState.remoteVersion}`
+    case 'downloading': return updateState.percent != null
+      ? `下载中 ${updateState.percent}%`
+      : '下载中…'
+    case 'installing': return '正在安装…'
+    case 'done': return '安装完成，重启生效'
+    case 'system-install': return '已拉起系统安装器，请确认安装'
+    case 'need-permission': return '需先授予「安装未知应用」权限，授权后点重试'
+    case 'error': return updateState.message || '检查更新失败'
+    default: return v
+  }
+})
 </script>
 
 <template>
@@ -80,6 +102,25 @@ function onCommit(e) {
         <button class="switch" type="button" :class="{ on: devMode }" @click="$emit('toggle-devmode')">
           <span class="knob" />
         </button>
+      </div>
+      <div v-if="isApp" class="item">
+        <div class="item-text">
+          <p class="item-name">应用更新</p>
+          <p class="item-desc" :class="{ err: updateState.status === 'error' }">{{ updateDesc }}</p>
+          <div v-if="updateState.status === 'downloading' && updateState.percent == null"
+            class="update-bar indeterminate" />
+          <div v-else-if="updateState.status === 'downloading'" class="update-bar">
+            <div class="update-bar-fill" :style="{ width: updateState.percent + '%' }" />
+          </div>
+        </div>
+        <button v-if="updateState.status === 'idle' || updateState.status === 'none'"
+          class="update-btn" type="button" @click="checkForUpdate()">检查更新</button>
+        <button v-else-if="updateState.status === 'available' || updateState.status === 'need-permission'"
+          class="update-btn primary" type="button" @click="startUpdate()">
+          {{ updateState.status === 'available' ? '下载并安装' : '重试安装' }}</button>
+        <button v-else-if="updateState.status === 'error'" class="update-btn" type="button"
+          @click="checkForUpdate()">重试</button>
+        <span v-else class="update-state" />
       </div>
     </div>
   </div>
@@ -152,6 +193,84 @@ function onCommit(e) {
 .item-name {
   margin: 0;
   font: 500 13px/1.4 system-ui, sans-serif;
+}
+
+/* 更新行说明：状态/版本/错误文案；pm install 失败输出可能很长，限高滚动 */
+.item-desc {
+  margin: 2px 0 0;
+  font: 400 11px/1.5 system-ui, sans-serif;
+  color: #8a8a93;
+  overflow-wrap: anywhere;
+}
+
+.item-desc.err {
+  max-height: 60px;
+  overflow-y: auto;
+  color: #e07a6a;
+}
+
+/* 更新行按钮：紧凑描边款；主动作（下载安装/重试安装）主题绿描边 */
+.update-btn {
+  flex: none;
+  padding: 4px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: transparent;
+  font: 500 12px/1.4 system-ui, sans-serif;
+  color: #e8e8ee;
+  cursor: pointer;
+}
+
+.update-btn:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.update-btn.primary {
+  border-color: #4fc08d;
+  color: #4fc08d;
+}
+
+.update-btn.primary:hover {
+  background: rgba(79, 192, 141, 0.12);
+}
+
+/* 占位：忙态（检查/下载/安装中）与终态文本下不渲染可点控件 */
+.update-state {
+  flex: none;
+  width: 68px;
+}
+
+/* 下载进度条：不定态（total 未知）走循环滑动动画 */
+.update-bar {
+  position: relative;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.update-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: #4fc08d;
+  transition: width 0.2s linear;
+}
+
+.update-bar.indeterminate::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30%;
+  border-radius: 2px;
+  background: #4fc08d;
+  animation: update-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes update-slide {
+  from { left: -30%; }
+  to { left: 100%; }
 }
 
 /* 画质滑条：右列竖排（滑条 + 四档标尺），吸附位由标尺刻度对齐 */

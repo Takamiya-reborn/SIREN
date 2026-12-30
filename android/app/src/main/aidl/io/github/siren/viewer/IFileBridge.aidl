@@ -20,6 +20,9 @@ interface IFileBridge {
     /** 整读 UTF-8 文本（hashes.csv 等索引文件，单文件几 MB 内） */
     String readText(String path);
 
+    /** shell uid 静默安装：pm install -r <path>，返回退出码与输出尾段 */
+    String installApk(String path);
+
     /** 结束 UserService 进程（Shizuku 管理） */
     void exit();
 }

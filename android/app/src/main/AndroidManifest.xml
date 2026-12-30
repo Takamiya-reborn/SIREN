@@ -62,4 +62,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 应用自更新系统安装器兜底路径：拉起安装确认页所需的声明（Shizuku 静默路径不需要） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

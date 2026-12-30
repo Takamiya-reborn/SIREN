@@ -15,7 +15,7 @@ import java.util.ArrayList;
  */
 public class FileBridgeService extends IFileBridge.Stub {
     /** 接口版本：APK 更新后 Shizuku 按版本号重启服务（UserServiceArgs.version 对齐） */
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
 
     private final Context context;
 
@@ -96,6 +96,33 @@ public class FileBridgeService extends IFileBridge.Stub {
             } catch (IOException ignored) {
                 // 关闭失败不影响读取结果
             }
+        }
+    }
+
+    @Override
+    public String installApk(String path) {
+        Process p;
+        try {
+            p = new ProcessBuilder("pm", "install", "-r", path)
+                .redirectErrorStream(true)
+                .start();
+        } catch (IOException e) {
+            throw new IllegalStateException("pm install 启动失败", e);
+        }
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            try (java.io.InputStream is = p.getInputStream()) {
+                for (int n; (n = is.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            int code = p.waitFor();
+            String text = new String(out.toByteArray(), StandardCharsets.UTF_8).trim();
+            // 输出可能很长（Success 行在头），只回传尾段足够定位失败原因
+            if (text.length() > 4000) text = text.substring(text.length() - 4000);
+            return "exit=" + code + "\n" + text;
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new IllegalStateException("pm install 执行失败", e);
         }
     }
 
