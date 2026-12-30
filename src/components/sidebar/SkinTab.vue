@@ -3,6 +3,7 @@ import { toRef } from 'vue'
 import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
+import { markThumbFailed, thumbFailures, thumbFallbackUrl } from './thumbFallback.js'
 
 const props = defineProps({
   /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d, shopId, defaultSkin }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL，shopId 为商城上架计数器（排序用，可缺省），defaultSkin 为初始立绘标记（可缺省） */
@@ -142,6 +143,8 @@ const vRoll = {
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
                 <span class="portrait">
                   <img v-if="tab.thumb" class="thumb" :src="tab.thumb" alt="" loading="lazy" decoding="async" />
+                  <img v-else-if="!thumbFailures.has(tab.id)" class="thumb" :src="thumbFallbackUrl(tab.id)"
+                    alt="" loading="lazy" decoding="async" @error="markThumbFailed(tab.id)" />
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">
