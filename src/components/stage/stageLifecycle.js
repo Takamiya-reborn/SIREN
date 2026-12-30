@@ -61,7 +61,14 @@ export function createStageLifecycle(deps) {
     return renderQuality?.value ?? getQuality();
   }
 
-  /** 按设备像素比与画质档位计算渲染分辨率（超清/极致档超采样，受 GPU 帧缓冲上限钳制） */
+  /** 当前挂载是否走移动端链（siren:// 原生壳）：分辨率取预设的移动端钳制档 */
+  function isMobileUrl() {
+    const u = deps.modelUrl?.();
+    return typeof u === "string" && u.startsWith("siren://");
+  }
+
+  /** 按设备像素比与画质档位计算渲染分辨率（超清/极致档超采样，受 GPU 帧缓冲上限钳制；
+   * 移动端取预设的分辨率钳制档） */
   function currentResolution() {
     const el = canvasHost.value;
     const gl = app?.renderer?.gl;
@@ -71,6 +78,7 @@ export function createStageLifecycle(deps) {
       width: el?.clientWidth || window.innerWidth || 0,
       height: el?.clientHeight || window.innerHeight || 0,
       quality: currentQuality(),
+      isMobile: isMobileUrl(),
       maxRenderbufferSize: maxRb || 4096,
     });
   }

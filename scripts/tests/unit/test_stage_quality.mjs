@@ -95,6 +95,39 @@ section("渲染分辨率三重钳制");
   }
 }
 
+// ============ 移动端分辨率钳制档 ============
+section("移动端分辨率钳制档");
+{
+  // 移动端取预设的 resolutionScaleMobile/maxResolutionMobile（设备内存调优值）；
+  // dpr 3 屏：high 恰好 dpr 直通，超采样档按移动上限封顶
+  const cases = [
+    { args: { dpr: 3, quality: "high", isMobile: true }, want: 3 },
+    { args: { dpr: 3, quality: "standard", isMobile: true }, want: 2.5 },
+    { args: { dpr: 3, quality: "ultra", isMobile: true }, want: 3.25 },
+    { args: { dpr: 3, quality: "extreme", isMobile: true }, want: 3.5 },
+    // 低 dpr 屏按 scale 放大（2 × 1.15 = 2.2999…，两位小数向下取整）
+    { args: { dpr: 2, quality: "ultra", isMobile: true }, want: 2.29 },
+    // 桌面缺省（isMobile 缺省 false）不受移动档影响
+    { args: { dpr: 3, quality: "ultra" }, want: 4.5 },
+  ];
+  for (const { args, want } of cases) {
+    eq(
+      `mobile computeEffectiveResolution(${JSON.stringify(args)})`,
+      computeEffectiveResolution(args),
+      want,
+    );
+  }
+  check(
+    "移动端上限随档位单调不降",
+    QUALITY_ORDER.every(
+      (q, i, a) =>
+        i === 0 ||
+        getQualityPreset(q).maxResolutionMobile >=
+          getQualityPreset(a[i - 1]).maxResolutionMobile,
+    ),
+  );
+}
+
 // ============ 遮罩缓冲边长 ============
 section("遮罩缓冲 2 的幂收敛");
 {
