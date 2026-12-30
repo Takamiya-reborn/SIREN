@@ -14,7 +14,7 @@ export const sizeOf = async (path) =>
   Number((await native.sizeOf({ path })).size);
 
 // 游戏私有目录候选包名（CN/en/jp 三服），files/ 根含 AssetBundles 与索引文件
-const GAME_PACKAGES = [
+export const GAME_PACKAGES = [
   "com.bilibili.azurlane", // 国服
   "com.YoStarEN.AzurLane", // en 服
   "com.YoStarJP.AzurLane", // 日服
@@ -55,6 +55,17 @@ export async function listDir(path) {
 
 export async function readText(path) {
   return (await native.readText({ path })).text;
+}
+
+/** 枚举已安装游戏 APK 内指定前缀下的资源清单（不依赖 Shizuku） */
+export async function listApkAssets(pkg, prefix) {
+  return native.listApkAssets({ pkg, prefix });
+}
+
+/** 读取游戏 APK 内单个资源条目字节 */
+export async function readApkAsset(apkPath, entryName) {
+  const { base64 } = await native.readApkAsset({ apkPath, entryName });
+  return b64ToU8(base64);
 }
 
 /**

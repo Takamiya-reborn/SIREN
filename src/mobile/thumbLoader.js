@@ -9,7 +9,7 @@ import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { isAstcFormat, decodeAstcRgba } from "../../scripts/extract/core/texture.js";
 import { toU8 } from "../../scripts/extract/core/bytes.js";
-import { readFileBytes } from "./shizuku.js";
+import { readApkAsset, readFileBytes } from "./shizuku.js";
 
 export const THUMB_DIR = "thumbs";
 
@@ -56,7 +56,7 @@ function u8ToB64(bytes) {
   return btoa(bin);
 }
 
-/** 按 painting / alt / 去 _asmr 后缀在游戏 shipyardicon 名单里匹配实际文件名 */
+/** 按 painting / alt / 去 _asmr 后缀在游戏 shipyardicon 索引（热更优先 + APK 兜底）里匹配资源定位 */
 export function resolveShipyardIconName(id, iconMap, alt = null) {
   if (!iconMap || !id) return null;
   const candidates = [id, alt, String(id).replace(/_asmr$/i, "")].filter(Boolean);
@@ -114,8 +114,11 @@ function saveCachedThumb(id, bytes) {
   });
 }
 
-async function decodeShipyardIcon(gameRoot, fileName) {
-  const bytes = await readFileBytes(`${gameRoot}/AssetBundles/shipyardicon/${fileName}`);
+async function decodeShipyardIcon(target) {
+  const bytes =
+    target.source === "apk"
+      ? await readApkAsset(target.apkPath, target.entryName)
+      : await readFileBytes(target.path);
   const { loadBundleFromBytes } = await loadBundleModule();
   const bundle = await loadBundleFromBytes(bytes);
   const texInfo = bundle.byClass("Texture2D")[0];
@@ -173,13 +176,13 @@ async function loadOne(id) {
     missingOffline.add(id);
     return;
   }
-  const fileName = resolveShipyardIconName(id, ctx.shipyardIcons, altLookup.get(id));
-  if (!fileName) {
+  const target = resolveShipyardIconName(id, ctx.shipyardIcons, altLookup.get(id));
+  if (!target) {
     missingOnline.add(id);
     return;
   }
   try {
-    const imgBytes = await decodeShipyardIcon(ctx.gameRoot, fileName);
+    const imgBytes = await decodeShipyardIcon(target);
     if (!imgBytes?.length) {
       missingOnline.add(id);
       return;
@@ -191,7 +194,7 @@ async function loadOne(id) {
     missingOnline.add(id);
     if (errorLogCount < 5) {
       errorLogCount++;
-      console.warn(`[thumb] 解码失败 ${id} (${fileName}):`, e);
+      console.warn(`[thumb] 解码失败 ${id} (${target.entryName ?? target.path}):`, e);
     }
   }
 }

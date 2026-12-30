@@ -20,7 +20,9 @@ import { fileStore } from "./fileStore.js";
 import { idbGet, idbPut } from "./lua.js";
 import { setThumbDeviceContext } from "./thumbLoader.js";
 import {
+  GAME_PACKAGES,
   findGameRoot,
+  listApkAssets,
   listDir,
   readFileBytes,
   readGameIndex,
@@ -28,6 +30,47 @@ import {
   readText,
   sizeOf,
 } from "./shizuku.js";
+
+const APK_SHIPYARDICON_PREFIX = "assets/AssetBundles/shipyardicon/";
+
+/** 联合构建船坞小图索引：先铺游戏 APK 内置历史小图，再用外部热更新目录覆盖同名项 */
+async function loadShipyardIcons(gameRoot, pkg) {
+  const icons = new Map();
+  let apkCount = 0;
+  let hotfixCount = 0;
+  const pkgs = pkg ? [pkg] : GAME_PACKAGES;
+  for (const p of pkgs) {
+    try {
+      const { apks = [], entries = [] } = await listApkAssets(
+        p,
+        APK_SHIPYARDICON_PREFIX,
+      );
+      for (const [name, apkIdx, entryName] of entries) {
+        const apkPath = apks[apkIdx];
+        if (!apkPath) continue;
+        icons.set(name.toLowerCase(), { source: "apk", apkPath, entryName });
+        apkCount++;
+      }
+      if (apkCount > 0) break;
+    } catch {}
+  }
+  if (gameRoot) {
+    try {
+      for (const e of await listDir(`${gameRoot}/AssetBundles/shipyardicon`)) {
+        if (e.isFile && !e.name.endsWith("_hx")) {
+          icons.set(e.name.toLowerCase(), {
+            source: "file",
+            path: `${gameRoot}/AssetBundles/shipyardicon/${e.name}`,
+          });
+          hotfixCount++;
+        }
+      }
+    } catch (e) {
+      console.warn("[manifest] shipyardicon 热更新目录读取失败", e);
+    }
+  }
+  return { icons, apkCount, hotfixCount };
+}
 
 /** 设备侧资源上下文（提取编排消费）：{ gameRoot, bundles: Map<名, {size, dir}>,
  * paintingSizes/faceSizes/bgSizes: Map<名, size>, depManifest: Map<"painting/<名>", 依赖名[]> } */
@@ -210,9 +253,11 @@ async function runInitManifest() {
     if (!root) {
       offlineMode = true;
       deviceCtx = null;
-      setThumbDeviceContext(null);
+      // 无 Shizuku 时仍尝试直接读取游戏安装包内置小图，离线也可补全未缓存的缩略图
+      const { icons: apkIcons, apkCount } = await loadShipyardIcons(null, null);
+      setThumbDeviceContext(apkIcons.size ? { shipyardIcons: apkIcons } : null);
       console.info(
-        `[manifest] 离线模式（未连接 Shizuku）：本地已缓存 ${cachedIds.size} 套皮肤，目录 ${CATALOG.entries.length} 条`,
+        `[manifest] 离线模式（未连接 Shizuku）：本地已缓存 ${cachedIds.size} 套皮肤，目录 ${CATALOG.entries.length} 条，安装包内置小图 ${apkCount} 张`,
       );
       return;
     }
@@ -295,17 +340,12 @@ async function runInitManifest() {
         deviceIndex.version = "";
       }
     }
-    // 游戏自带竖版卡图目录（AssetBundles/shipyardicon，单张 20~60KB）：供侧栏按视野懒加载缩略图
-    const shipyardIcons = new Map();
-    try {
-      for (const e of await listDir(`${root.root}/AssetBundles/shipyardicon`)) {
-        if (e.isFile && !e.name.endsWith("_hx")) {
-          shipyardIcons.set(e.name.toLowerCase(), e.name);
-        }
-      }
-    } catch (e) {
-      console.warn("[manifest] shipyardicon 目录读取失败", e);
-    }
+    // 游戏竖版卡图索引（APK 内置历史小图 + 外部热更新目录优先覆盖）：供侧栏按视野懒加载
+    const {
+      icons: shipyardIcons,
+      apkCount,
+      hotfixCount,
+    } = await loadShipyardIcons(root.root, root.pkg);
     deviceCtx = {
       gameRoot: root.root,
       bundles,
@@ -324,7 +364,7 @@ async function runInitManifest() {
       // resetReady=false：保留用户在后台同步期间从本地缓存秒开的 MODELS 会话
       applyCatalog(catalog, bundles, indexCtx, false);
       console.info(
-        `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}，painting 索引 ${paintingSizes.size}，shipyardicon ${shipyardIcons.size}），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
+        `[manifest] 设备 bundle ${bundles.size} 个（spine 名单 ${spineIndex.size}，painting 索引 ${paintingSizes.size}，shipyardicon ${shipyardIcons.size}[APK ${apkCount}/热更 ${hotfixCount}]），目录 ${CATALOG.entries.length} 条（版本 ${CATALOG.version || "未知"}）`,
       );
       // 后台重排：重排完成把新目录重灌 CATALOG（MODELS 就绪条目保留，state 重算）
       if (needsRegen) {
