@@ -127,7 +127,7 @@ const vRoll = {
                 :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
                 <span class="portrait">
-                  <img v-if="tab.thumb" class="thumb" :src="tab.thumb" alt="" loading="lazy" />
+                  <img v-if="tab.thumb" class="thumb" :src="tab.thumb" alt="" loading="lazy" decoding="async" />
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">

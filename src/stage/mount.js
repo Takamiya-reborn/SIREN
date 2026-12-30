@@ -38,6 +38,8 @@ export async function mountModel(ctx, url) {
       ctx._mounting = false;
     }
   } finally {
+    // 帧耗时剖析挂新模型（换挂后旧包装随旧模型废弃；挂载失败 ctx.model 为空则跳过）
+    ctx.frameStats?.attach(ctx.model);
     settle();
   }
 }

@@ -14,8 +14,10 @@ const props = defineProps({
   renderQuality: { type: String, default: 'high' },
   /** 触点涟漪（游戏"触点特效"复刻）开关，Stage 持久化 */
   showRipple: { type: Boolean, default: true },
+  /** 誓约戒指（游戏 ship.propose 的外置显示开关，ring.js 逐帧写 Paramring）开关，Stage 持久化 */
+  showRing: { type: Boolean, default: false },
 })
-const emit = defineEmits(['toggle-devmode', 'toggle-hidezones', 'toggle-showripple', 'select-quality', 'close'])
+const emit = defineEmits(['toggle-devmode', 'toggle-hidezones', 'toggle-showripple', 'toggle-showring', 'select-quality', 'close'])
 
 const qualityIndex = computed(() => Math.max(0, QUALITY_ORDER.indexOf(props.renderQuality)))
 // 拖动只更新本地预览（标尺高亮+滑块位置），change（松手/键盘步进）才提交切档——
@@ -52,6 +54,14 @@ function onCommit(e) {
           <p class="item-name">触点涟漪</p>
         </div>
         <button class="switch" type="button" :class="{ on: showRipple }" @click="$emit('toggle-showripple')">
+          <span class="knob" />
+        </button>
+      </div>
+      <div class="item">
+        <div class="item-text">
+          <p class="item-name">誓约戒指显示</p>
+        </div>
+        <button class="switch" type="button" :class="{ on: showRing }" @click="$emit('toggle-showring')">
           <span class="knob" />
         </button>
       </div>

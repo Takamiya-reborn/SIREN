@@ -1,6 +1,5 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { installMotionPatches } from '../../l2d/motion/patches'
 import { createCamera } from '../../stage/camera'
 import { createActions } from '../../l2d/motion/actions'
 import { createGestures } from '../../stage/gestures'
@@ -37,14 +36,11 @@ const showDebug = ref(false)
 // 注入面板独立于调试信息开关；默认关闭
 const showInject = ref(false)
 const hud = ref(null)
-// 锁帧开关：默认高帧率（显示器刷新率），拖拽手感异常等问题出现时手动锁 60fps
-// 复刻游戏节拍；localStorage 持久化。模型 autoUpdate 挂在 Ticker.shared，锁帧要两个 ticker 一起盖
-const lockFrame = usePersistedFlag('l2d.lockFrame', false)
 // 渲染画质档位（stageQuality.js 四档：标准/高清/超清/极致）：ref 与模块级档位互为镜像（挂载链读模块），
 // watch 落 setQuality 持久化；切档原地刷新走 lifecycle.applyQuality
 const renderQuality = ref(getQuality())
 watch(renderQuality, (q) => setQuality(q))
-// 开发者模式：显示工具栏 dev 按钮（调试信息/注入/锁帧 60）与调试/注入面板；默认关，
+// 开发者模式：显示工具栏 dev 按钮（调试信息/注入）与调试/注入面板；默认关，
 // 非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
 const devMode = usePersistedFlag('l2d.devMode', false)
 // 设置面板（居中模态）开合
@@ -63,8 +59,8 @@ const ctx = createStageContext({
   emit,
 })
 
-// 动作库补丁（渐变归零 / Meta.Loop / idle 确定性选支）：安装一次，读 ctx
-installMotionPatches(ctx)
+// 动作库补丁不在此安装：它静态依赖 L2D 库，安装挪进挂载路径（stageLifecycle.mount），
+// 保持 L2D 库整体在异步 chunk（目录页首包不含它）
 // 黑幕桥：挂载链经 ctx 撤幕，App 经 stage.curtain 置幕
 ctx._curtain = (on) => (curtainOn.value = on)
 // 取景适配与动作播放 API
@@ -73,7 +69,7 @@ const actions = createActions(ctx)
 ctx.actions = actions
 const gestures = createGestures(ctx)
 
-// 舞台生命周期（pixi app/指针监听/ticker 装配/销毁），锁帧 watch 在此之后接线
+// 舞台生命周期（pixi app/指针监听/ticker 装配/销毁），画质 watch 在此之后接线
 const lifecycle = createStageLifecycle({
   ctx,
   canvasHost,
@@ -82,12 +78,13 @@ const lifecycle = createStageLifecycle({
   hideZones,
   showRipple,
   showRing,
-  lockFrame,
   renderQuality,
   fps,
+  devMode,
+  showDebug,
+  showInject,
   modelUrl: () => props.modelUrl,
 })
-watch(lockFrame, () => lifecycle.applyFrameLock())
 watch(renderQuality, () => lifecycle.applyQuality())
 
 onMounted(() => lifecycle.mount())
@@ -163,15 +160,15 @@ defineExpose({
     <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
     <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
-      :show-ring="showRing" :lock-frame="lockFrame" :dev-mode="devMode" :fps="fps"
+      :dev-mode="devMode" :fps="fps"
       @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
       @toggle-inject="showInject = !showInject"
-      @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
       @toggle-devmode="devMode = !devMode" @open-settings="settingsOpen = true"
       @reset="actions.resetInteraction()" />
     <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones" :show-ripple="showRipple"
-      :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
+      :show-ring="showRing" :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
       @toggle-hidezones="hideZones = !hideZones" @toggle-showripple="showRipple = !showRipple"
+      @toggle-showring="showRing = !showRing"
       @select-quality="renderQuality = $event" @close="settingsOpen = false" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>
