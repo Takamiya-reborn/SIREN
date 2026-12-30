@@ -40,9 +40,10 @@ const hud = ref(null)
 // watch 落 setQuality 持久化；切档原地刷新走 lifecycle.applyQuality
 const renderQuality = ref(getQuality())
 watch(renderQuality, (q) => setQuality(q))
-// 开发者模式：显示工具栏 dev 按钮（调试信息/注入）与调试/注入面板；默认关，
-// 非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
-const devMode = usePersistedFlag('l2d.devMode', false)
+// 开发者模式：显示工具栏 dev 按钮（调试信息/注入）与调试/注入面板；纯会话态不进
+// localStorage（每次启动恒为关，开发者每次会话现开——持久化会把误开的调试界面钉进
+// 日常会话）；非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
+const devMode = ref(false)
 // 设置面板（居中模态）开合
 const settingsOpen = ref(false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
