@@ -6,8 +6,9 @@
 // Destination.Id 排除）；fade 混合期 v=source+(curve-source)*w（w=easingSine 阻尼）里 w<1 的
 // 区段与裸曲线不可比——引擎 fadeOut 已按生产语义归零（见 helpers/engine.mjs），只剩 fadeIn 前段，
 // 采样点取 fadeIn 数倍之后即避开。
-// 已知且正常的两处分歧在对照前消化：物理输出参数会被物理求值在动作之后覆写（排除）；曲线值
-// 超出参数区间时引擎按区间钳制（对照值同样钳制，shengluyisi_5 的 14.7 超程曲线即此类）。
+// 已知且正常的分歧在对照前消化：物理输出参数会被物理求值在动作之后覆写（排除）；曲线值
+// 超出参数区间属合法姿态——落笔去钳位是生产语义（patches.js 直写原值，游戏本体同款），
+// 引擎不钳制，对照值同样用裸曲线值不钳。
 // 通用皮肤发现：models/ 下第一套带 idle 动作组的皮肤，不写皮肤名单；缺资产整支跳过。
 import fs from "fs";
 import path from "path";
@@ -114,13 +115,9 @@ for (const [group, index] of picked) {
     const expected = sampleMotionAt(motionJson, t);
     const diffs = [];
     let compared = 0;
-    for (const [pid, want0] of Object.entries(expected)) {
+    for (const [pid, want] of Object.entries(expected)) {
       if (skipIds.has(pid)) continue;
-      const i = coreModel.getParameterIndex(pid);
-      if (i < 0) continue;
-      const min = coreModel.getParameterMinimumValue(i);
-      const max = coreModel.getParameterMaximumValue(i);
-      const want = Math.min(max, Math.max(min, want0));
+      if (coreModel.getParameterIndex(pid) < 0) continue;
       compared++;
       const got = values[pid];
       if (got === undefined || Math.abs(got - want) > 0.01) {
