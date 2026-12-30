@@ -1,9 +1,16 @@
 /* HUD 面板共享样式（原 HudPanel.vue style 块整体平移，类名保持原名；由 HudPanel.vue 以非 scoped <style src> 引入一次） */
-/* 交互点/调试开关：右下角一排 + 状态机参数 HUD（测试用） */
+/* 交互点/调试开关：右下角按钮组 + 状态机参数 HUD（测试用）；开发者模式的 dev 按钮独立成行悬在常用行上方 */
 .stage-toolbar {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.toolbar-row {
   display: flex;
   gap: 8px;
 }
@@ -32,6 +39,14 @@
   color: #10221a;
 }
 
+/* 图标按钮（齿轮等）：定宽正方形、内容居中，高度与文字按钮一致 */
+.hint-toggle.icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 5px 0;
+}
+
 /* 调试面板（测试用）：分组折叠，组头收起时带单值摘要；整体向上生长不遮模型重心。
    高度钳在视口内，超出出滚动条（参数/状态组长列表撑开时收在屏内）；滚动需接管鼠标，
    面板区域内点击不再穿透到模型 */
@@ -40,9 +55,10 @@
   position: absolute;
   /* 层级压过 FormToggle(z:5)：面板展开时盖住右上角胶囊 */
   z-index: 6;
-  /* 右缘 40px：避开状态触发收起后探进屏幕 32px 的圆钮把手 */
+  /* 右缘 40px：避开状态触发收起后探进屏幕 32px 的圆钮把手。
+     底部锚点让开双行工具排（dev 行悬在常用行上方，两行高约 66px）；面板仅在开发者模式渲染，恒双行 */
   right: 40px;
-  bottom: 44px;
+  bottom: 86px;
   /* 定宽：收缩适配链路里 auto-fill 网格在可用宽度不定时按"全格单行"取 max-content，
      面板会被一路顶到上限；定宽后状态/注入两块面板同宽稳定，网格按实际宽度分列 */
   width: min(660px, 46%);

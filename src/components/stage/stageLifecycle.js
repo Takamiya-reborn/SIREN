@@ -10,7 +10,7 @@ import { mountModel } from "../../stage/mount.js";
 
 /**
  * @param deps ctx 舞台上下文、canvasHost 模板 ref、gestures 手势处理器（createGestures 产物）、
- *   showHints/showRipple/showRing 开关 ref、lockFrame 锁帧 ref、fps 读数 ref、
+ *   showHints/hideZones/showRipple/showRing 开关 ref、lockFrame 锁帧 ref、fps 读数 ref、
  *   modelUrl () => string 当前模型地址取值器
  */
 export function createStageLifecycle(deps) {
@@ -19,6 +19,7 @@ export function createStageLifecycle(deps) {
     canvasHost,
     gestures,
     showHints,
+    hideZones,
     showRipple,
     showRing,
     lockFrame,
@@ -95,6 +96,7 @@ export function createStageLifecycle(deps) {
       () => ctx.runtime,
       () => showHints.value,
       () => ctx.orch,
+      () => !hideZones.value,
     );
     // 触点涟漪：独立于模型，只依赖 canvas 指针事件；update 走同一 ticker
     rippleCtl = createClickEffect(app, view, () => showRipple.value);

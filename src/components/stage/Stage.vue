@@ -6,6 +6,7 @@ import { createActions } from '../../l2d/motion/actions'
 import { createGestures } from '../../stage/gestures'
 import { mountModel } from '../../stage/mount.js'
 import HudPanel from '../hud/HudPanel.vue'
+import SettingsDialog from '../SettingsDialog.vue'
 import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
 import { usePersistedFlag } from './usePersistedFlag.js'
@@ -23,6 +24,8 @@ const status = ref('正在初始化舞台…')
 const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
+// 交互框关闭子开关（设置面板持久化）：开 = 交互点照显但不画网格判定框，点与标签保留
+const hideZones = usePersistedFlag('l2d.hideZones', false)
 // 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
@@ -36,8 +39,11 @@ const hud = ref(null)
 // 锁帧开关：默认高帧率（显示器刷新率），拖拽手感异常等问题出现时手动锁 60fps
 // 复刻游戏节拍；localStorage 持久化。模型 autoUpdate 挂在 Ticker.shared，锁帧要两个 ticker 一起盖
 const lockFrame = usePersistedFlag('l2d.lockFrame', false)
-// 隐藏 dev 功能：收起工具栏 dev 按钮与调试/注入面板（非开发者的测试员/用户用）；交互点供测试者使用，不随之隐藏
-const hideDev = usePersistedFlag('l2d.hideDev', false)
+// 开发者模式：显示工具栏 dev 按钮（调试信息/注入/锁帧 60）与调试/注入面板；默认关，
+// 非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
+const devMode = usePersistedFlag('l2d.devMode', false)
+// 设置面板（居中模态）开合
+const settingsOpen = ref(false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
 const fps = ref(0)
 // 形态切换黑幕（App 对缺换出动画方向的黑屏补偿）：ctx._curtain 由挂载总入口消费
@@ -68,6 +74,7 @@ const lifecycle = createStageLifecycle({
   canvasHost,
   gestures,
   showHints,
+  hideZones,
   showRipple,
   showRing,
   lockFrame,
@@ -149,11 +156,15 @@ defineExpose({
     <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
     <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
-      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :hide-dev="hideDev" :fps="fps"
+      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :dev-mode="devMode" :fps="fps"
       @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
       @toggle-inject="showInject = !showInject" @toggle-ripple="showRipple = !showRipple"
       @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
-      @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />
+      @toggle-devmode="devMode = !devMode" @open-settings="settingsOpen = true"
+      @reset="actions.resetInteraction()" />
+    <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones"
+      @toggle-devmode="devMode = !devMode" @toggle-hidezones="hideZones = !hideZones"
+      @close="settingsOpen = false" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>
 </template>

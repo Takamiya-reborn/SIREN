@@ -1,5 +1,5 @@
 /**
- * 交互点可视化提示（测试用）：每个命中区一个半透明圆点标在其 drawable 网格顶点质心，外加网格实际形状的绿框轮廓（= 游戏 CubismRaycaster 的精确判定范围，与 meshHitTest 同一几何）。
+ * 交互点可视化提示（测试用）：每个命中区一个半透明圆点标在其 drawable 网格顶点质心，外加网格实际形状的绿框轮廓（= 游戏 CubismRaycaster 的精确判定范围，与 meshHitTest 同一几何；框可由设置子开关关闭，只门描边，点与标签保留）。
  * 只画当前可交互的分区（绿）；被挡下（冷却/单触发已播/播放中）、未实现触发类型、无机器的隐藏网格一律不画；机器分区的隐藏网格照画（游戏路由纯几何射线，隐藏但在位的标记照样可触发）；画布内采不到落脚点的出画/被盖分区同样不画（出屏分区游戏里物理上点不到）；位置每帧跟随模型，状态变化（冷却结束/变体切换）时点随之隐现。
  * 可交互判定按真实路由分家：机器分区（ship_l2d 有 draw_able_name 匹配）由拖拽参数机接管，不查 interaction.json 的参数门控——可见性按机器自身的可触发条件（冷却/单触发/播放中/重复 idle 豁免/type 9 点参档位，取编排器路由到的那台，与游戏 GetDragPart 的"注册顺序第一台赢"一致）判定；无机器的分区（touch_head/body 等 C# 路径）才按起播门控（canPlay）判定。
  * 标签显示分区驱动的参数（编排器 l2d.json 的 draw_able_name -> parameter），不用网格自己的名字：部分皮肤的网格名与反应编号是错位的（shengluyisi_5: TouchDrag23 网格驱动 touch_drag25、TouchDrag25 驱动 touch_drag29——游戏 sharecfg ship_l2d 原始数据即如此），按网格名标注会把 drag25 的范围/中心画到 TouchDrag25 网格上，与实际驱动参数对不上。
@@ -19,6 +19,7 @@ import { createJudgeRings } from "./judgeRings.js";
  * @param getRuntime () => InteractionRuntime | null，每帧取当前运行时
  * @param getVisible () => boolean，提示层开关
  * @param getOrch () => DragOrchestrator | null，拖拽参数机编排器
+ * @param getZonesVisible () => boolean，判定框（网格轮廓描边）开关；关后点与标签保留，缺省恒开
  * @returns {{ rebuild(model): void, destroy(): void, update(): {state: [string, number][], carried: [string, number][]} | null }}
  */
 export function createInteractionHints(
@@ -26,6 +27,7 @@ export function createInteractionHints(
   getRuntime,
   getVisible,
   getOrch = null,
+  getZonesVisible = null,
 ) {
   let layer = null;
   let hints = [];
@@ -235,13 +237,14 @@ export function createInteractionHints(
         // 标签 = 分区驱动的参数（见 hintText 注释）：同名不重复、错位分区拼数字差（drag14:21），比全名短一个量级
         const text = hintText(h.name, params);
         if (h.label.text !== text) h.label.text = text;
-        // 绿框恒画（含 dotLost）：出画/被盖只藏点与标签，网格露在画布内的部分仍是真实判定范围（= 游戏 CubismRaycaster 的判定几何），框必须可见；整网格出画时框画在画布外自然不可见
+        // 判定框是否随点显示（设置子开关，只门描边）：loops/verts 照算——路由重定位依赖同一几何
+        const drawZones = getZonesVisible?.() ?? true;
         h.dot.visible = true;
         h.dot.position.set(0, 0);
         h.dot.clear();
         // 走到这里的都是当前可交互的分区，恒绿
         const color = 0x4fc08d;
-        if (loops) {
+        if (drawZones && loops) {
           // 顶点下标序列 -> 全局坐标扁平数组（缓存复用，每帧只重写值）
           const polys = loops.map((loop, li) => {
             let pts = scratchPolys.get(li);
@@ -267,7 +270,7 @@ export function createInteractionHints(
             }
             h.dot.lineTo(pts[0], pts[1]);
           }
-        } else {
+        } else if (drawZones) {
           // 非流形网格连不成干净边界环：退化为逐条描边界边（boundaryEdges，只被一个三角形使用的边）——形状与环描边一致，只是没串成回路
           // 不做形状填充，统一只画绿框
           h.dot.lineStyle(1, color, 0.8);
