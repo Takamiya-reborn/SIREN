@@ -10,6 +10,7 @@ import SettingsDialog from '../SettingsDialog.vue'
 import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
 import { usePersistedFlag } from './usePersistedFlag.js'
+import { getQuality, setQuality } from '../../stage/stageQuality.js'
 
 const props = defineProps({
   modelUrl: { type: String, required: true },
@@ -39,6 +40,10 @@ const hud = ref(null)
 // 锁帧开关：默认高帧率（显示器刷新率），拖拽手感异常等问题出现时手动锁 60fps
 // 复刻游戏节拍；localStorage 持久化。模型 autoUpdate 挂在 Ticker.shared，锁帧要两个 ticker 一起盖
 const lockFrame = usePersistedFlag('l2d.lockFrame', false)
+// 渲染画质档位（stageQuality.js 四档：标准/高清/超清/极致）：ref 与模块级档位互为镜像（挂载链读模块），
+// watch 落 setQuality 持久化；切档原地刷新走 lifecycle.applyQuality
+const renderQuality = ref(getQuality())
+watch(renderQuality, (q) => setQuality(q))
 // 开发者模式：显示工具栏 dev 按钮（调试信息/注入/锁帧 60）与调试/注入面板；默认关，
 // 非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
 const devMode = usePersistedFlag('l2d.devMode', false)
@@ -78,10 +83,12 @@ const lifecycle = createStageLifecycle({
   showRipple,
   showRing,
   lockFrame,
+  renderQuality,
   fps,
   modelUrl: () => props.modelUrl,
 })
 watch(lockFrame, () => lifecycle.applyFrameLock())
+watch(renderQuality, () => lifecycle.applyQuality())
 
 onMounted(() => lifecycle.mount())
 onBeforeUnmount(() => lifecycle.unmount())
@@ -156,15 +163,16 @@ defineExpose({
     <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
     <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
-      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :dev-mode="devMode" :fps="fps"
+      :show-ring="showRing" :lock-frame="lockFrame" :dev-mode="devMode" :fps="fps"
       @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
-      @toggle-inject="showInject = !showInject" @toggle-ripple="showRipple = !showRipple"
+      @toggle-inject="showInject = !showInject"
       @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
       @toggle-devmode="devMode = !devMode" @open-settings="settingsOpen = true"
       @reset="actions.resetInteraction()" />
-    <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones"
-      @toggle-devmode="devMode = !devMode" @toggle-hidezones="hideZones = !hideZones"
-      @close="settingsOpen = false" />
+    <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones" :show-ripple="showRipple"
+      :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
+      @toggle-hidezones="hideZones = !hideZones" @toggle-showripple="showRipple = !showRipple"
+      @select-quality="renderQuality = $event" @close="settingsOpen = false" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>
 </template>

@@ -19,8 +19,6 @@ defineProps({
   showDebug: { type: Boolean, default: false },
   /** 注入面板（参数覆盖层）独立开关：不随调试信息面板收起 */
   showInject: { type: Boolean, default: false },
-  /** 触点涟漪（游戏"触点特效"复刻）开关 */
-  showRipple: { type: Boolean, default: true },
   /** 誓约戒指开关（l2d/fx/ring.js 写 Paramring 基值，游戏 ship.propose 语义） */
   showRing: { type: Boolean, default: false },
   /** 锁帧开关：开启后 app.ticker 与 Ticker.shared 都锁 60fps（游戏参数机节拍） */
@@ -31,14 +29,14 @@ defineProps({
   fps: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'toggle-devmode', 'open-settings', 'reset'])
+const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'toggle-devmode', 'open-settings', 'reset'])
 </script>
 
 <template>
-  <Toolbar :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject" :show-ripple="showRipple"
+  <Toolbar :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
     :show-ring="showRing" :lock-frame="lockFrame" :dev-mode="devMode" @toggle-hints="emit('toggle-hints')"
     @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
-    @toggle-ripple="emit('toggle-ripple')" @toggle-ring="emit('toggle-ring')"
+    @toggle-ring="emit('toggle-ring')"
     @toggle-lockframe="emit('toggle-lockframe')" @toggle-devmode="emit('toggle-devmode')"
     @open-settings="emit('open-settings')" @reset="emit('reset')" />
 

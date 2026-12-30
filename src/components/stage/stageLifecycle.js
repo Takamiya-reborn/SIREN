@@ -1,17 +1,24 @@
 /** 舞台生命周期：pixi Application 创建/销毁、DPR 监听、原生指针监听挂摘、ticker 装配
  * （提示层/涟漪/誓约戒指/HUD 每帧回调/FPS 采样）、ResizeObserver 重取景。
  * 消费方 Stage.vue（onMounted 调 mount、onBeforeUnmount 调 unmount）。 */
-import { Application, Ticker } from "pixi.js";
+import { Application, MIPMAP_MODES, Ticker } from "pixi.js";
 import { createInteractionHints } from "../../l2d/interaction";
 import { createClickEffect } from "../../stage/clickEffect";
 import { createOathRing } from "../../l2d/fx/ring";
 import { createTickerCallback } from "../../l2d/hud/index.js";
 import { mountModel } from "../../stage/mount.js";
+import {
+  applyClippingMaskSize,
+  applyTextureQuality,
+  computeEffectiveResolution,
+  getQuality,
+  resolveClippingMaskSize,
+} from "../../stage/stageQuality.js";
 
 /**
  * @param deps ctx 舞台上下文、canvasHost 模板 ref、gestures 手势处理器（createGestures 产物）、
- *   showHints/hideZones/showRipple/showRing 开关 ref、lockFrame 锁帧 ref、fps 读数 ref、
- *   modelUrl () => string 当前模型地址取值器
+ *   showHints/hideZones/showRipple/showRing 开关 ref、lockFrame 锁帧 ref、renderQuality 画质档位 ref、
+ *   fps 读数 ref、modelUrl () => string 当前模型地址取值器
  */
 export function createStageLifecycle(deps) {
   const {
@@ -23,6 +30,7 @@ export function createStageLifecycle(deps) {
     showRipple,
     showRing,
     lockFrame,
+    renderQuality,
     fps,
   } = deps;
   let app = null;
@@ -39,12 +47,63 @@ export function createStageLifecycle(deps) {
     Ticker.shared.maxFPS = max;
   }
 
-  /** 查询当前设备像素比并应用到渲染器（贴图为 4096，无需封顶）。 */
+  /** 当前画质档位取值器：依赖未就绪时回落模块级档位（localStorage 读档值） */
+  function currentQuality() {
+    return renderQuality?.value ?? getQuality();
+  }
+
+  /** 按设备像素比与画质档位计算渲染分辨率（超清/极致档超采样，受 GPU 帧缓冲上限钳制） */
+  function currentResolution() {
+    const el = canvasHost.value;
+    const gl = app?.renderer?.gl;
+    const maxRb = gl ? gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) : 4096;
+    return computeEffectiveResolution({
+      dpr: window.devicePixelRatio || 1,
+      width: el?.clientWidth || window.innerWidth || 0,
+      height: el?.clientHeight || window.innerHeight || 0,
+      quality: currentQuality(),
+      maxRenderbufferSize: maxRb || 4096,
+    });
+  }
+
   function applyResolution() {
-    const dpr = window.devicePixelRatio || 1;
-    if (!app || app.renderer.resolution === dpr) return;
-    app.renderer.resolution = dpr;
+    if (!app) return;
+    const target = currentResolution();
+    if (app.renderer.resolution === target) return;
+    app.renderer.resolution = target;
     app.resize(); // 让 resizeTo 按 CSS 尺寸以新分辨率重建缓冲
+    ctx.camera?.fitModel();
+  }
+
+  /** 原地刷新当前舞台画质（分辨率倍率 + Cubism 遮罩缓冲 + 已挂贴图各向异性/mipmap），换档即时生效无需重挂 */
+  function applyQuality() {
+    if (!app) return;
+    applyResolution();
+    const quality = currentQuality();
+    const gl = app.renderer?.gl;
+    const maxTex = gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 4096;
+    let touched = 0;
+    const model = ctx.model;
+    if (model?.internalModel) {
+      // L2D：遮罩缓冲 + 模型贴图
+      applyClippingMaskSize(model.internalModel, resolveClippingMaskSize(quality, maxTex));
+      for (const tex of model.textures ?? []) {
+        if (applyTextureQuality(tex?.baseTexture, quality, { mipmapModes: MIPMAP_MODES })) touched++;
+      }
+    } else if (model?.texture?.baseTexture) {
+      // 静态立绘：单 Sprite 贴图
+      if (applyTextureQuality(model.texture.baseTexture, quality, { mipmapModes: MIPMAP_MODES })) touched++;
+    }
+    if (ctx._imageBg?.texture?.baseTexture) {
+      if (applyTextureQuality(ctx._imageBg.texture.baseTexture, quality, { mipmapModes: MIPMAP_MODES })) touched++;
+    }
+    for (const bt of ctx._spineTextures ?? []) {
+      if (applyTextureQuality(bt, quality, { mipmapModes: MIPMAP_MODES })) touched++;
+    }
+    console.info(
+      `[quality] ${quality}：dpr=${window.devicePixelRatio || 1} resolution=${app.renderer.resolution} ` +
+        `buffer=${app.view.width}x${app.view.height} 遮罩=${resolveClippingMaskSize(quality, maxTex)} 贴图刷新=${touched}`,
+    );
   }
 
   /** DPR 变化只会改变 matchMedia 的匹配结果，用一次性查询实现持续监听。 */
@@ -62,17 +121,20 @@ export function createStageLifecycle(deps) {
   }
 
   async function mount() {
-    // resolution 按设备像素比渲染，否则高分屏上 canvas 被拉伸导致模糊；
+    // resolution 按设备像素比与画质档位渲染，否则高分屏上 canvas 被拉伸导致模糊；
     // autoDensity 让 canvas 的 CSS 尺寸仍等于容器尺寸，只是内部像素更密
     app = new Application({
       backgroundAlpha: 0,
       resizeTo: canvasHost.value,
-      resolution: window.devicePixelRatio || 1,
+      resolution: currentResolution(),
       autoDensity: true,
       antialias: true,
+      powerPreference: "high-performance",
     });
     ctx.app = app;
     ctx.view = app.view;
+    // 建好 GL 上下文后立刻按真实 MAX_RENDERBUFFER_SIZE 再校准一次，防构造期估算越界
+    applyResolution();
     // 读档锁帧开关：保存过锁帧档则开局即锁 60fps（applyFrameLock 读 lockFrame）
     applyFrameLock();
     watchDpr();
@@ -182,5 +244,5 @@ export function createStageLifecycle(deps) {
     ctx.view = null;
   }
 
-  return { applyFrameLock, mount, unmount };
+  return { applyFrameLock, applyQuality, mount, unmount };
 }

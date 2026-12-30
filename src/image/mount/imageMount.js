@@ -7,8 +7,12 @@
  * meshHitTest 未登记即旁路，触区交互不存在。取景经 ctx._imageFit
  * （camera.js 的 image 分支消费），换挂收旧与销毁时序沿用 spine 链的帧杀手纪律。
  */
-import { Loader, Sprite } from "pixi.js";
+import { Loader, MIPMAP_MODES, Sprite } from "pixi.js";
 import { fetchJson, fetchJsonStrict, modelDir } from "../../platform/assets.js";
+import {
+  applyTextureQuality,
+  getQuality,
+} from "../../stage/stageQuality.js";
 import { waitRevealGate } from "../../stage/reveal.js";
 
 export async function mountImageModel(ctx, url) {
@@ -159,7 +163,13 @@ function loadTexture(url) {
     loader.add(url, url);
     loader.load((ldr, res) => {
       const t = res[url]?.texture;
-      t ? resolve(t) : reject(res[url]?.error ?? new Error("贴图加载失败"));
+      if (t) {
+        // 画质档位在此统一应用：立绘本体/背景垫底/表情差分脸图全部经本函数加载
+        applyTextureQuality(t.baseTexture, getQuality(), { mipmapModes: MIPMAP_MODES });
+        resolve(t);
+      } else {
+        reject(res[url]?.error ?? new Error("贴图加载失败"));
+      }
     });
     loader.onError.add((err) => reject(err));
   });
