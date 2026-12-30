@@ -28,6 +28,8 @@ const status = ref('正在初始化舞台…')
 const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
+// 范围框（交互点层里的网格判定范围绿框，= 游戏 CubismRaycaster 判定几何）：默认显示，排查"点不到/判定范围"用，可整体隐藏
+const showZoneFrames = ref(true)
 // 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
@@ -82,6 +84,7 @@ const lifecycle = createStageLifecycle({
   showHints,
   showRipple,
   showRing,
+  showZoneFrames,
   showDebug,
   showInject,
   hideDev,
@@ -187,9 +190,10 @@ defineExpose({
     <div ref="canvasHost" class="canvas-host" />
     <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
     <div class="curtain" :class="{ on: curtainOn }" />
-    <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
-      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality"
-      :hide-dev="hideDev" :fps="fps" @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
+    <HudPanel :hud="hud" :show-hints="showHints" :show-zones="showZoneFrames" :show-debug="showDebug"
+      :show-inject="showInject" :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame"
+      :render-quality="renderQuality" :hide-dev="hideDev" :fps="fps" @toggle-hints="showHints = !showHints"
+      @toggle-zones="showZoneFrames = !showZoneFrames" @toggle-debug="showDebug = !showDebug"
       @toggle-inject="showInject = !showInject" @toggle-ripple="showRipple = !showRipple"
       @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
       @select-quality="selectQuality" @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />

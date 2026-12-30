@@ -30,6 +30,7 @@ export function createStageLifecycle(deps) {
     showHints,
     showRipple,
     showRing,
+    showZoneFrames,
     showDebug,
     showInject,
     hideDev,
@@ -63,15 +64,16 @@ export function createStageLifecycle(deps) {
     });
   }
 
-  /** 应用锁帧：maxFPS=0 表示不锁；PixiJS v6 节流对 delta 整毫秒截断，60 在 60/120Hz 易多跳一帧，取 63 贴齐 16.67ms 周期并对齐双 ticker 相位 */
+  /** 应用锁帧：maxFPS=0 表示不锁。pixi v6 节流判据对帧间隔做整毫秒截断（(now-lastFrame)|0
+   * < minElapsed 即跳帧），锁 60（minElapsed=16.667）时截断值 16 过不了判据，60/120Hz 屏
+   * 系统性跳帧、节奏在两个稳定吸引子间跳变——锁帧抖动的根因。取 63（minElapsed=15.87≤16）
+   * 让两格 vsync 间隔（截断 16）恒过判据，是满足该条件的唯一整数档；跳帧时 deltaMS 仍为
+   * 真实流逝时间，机器 step 的 dt 语义不变 */
   function applyFrameLock() {
     if (!app) return;
     const max = lockFrame.value ? 63 : 0;
     app.ticker.maxFPS = max;
     Ticker.shared.maxFPS = max;
-    if (max && Ticker.shared._lastFrame >= 0) {
-      app.ticker._lastFrame = Ticker.shared._lastFrame;
-    }
   }
 
   /** 按当前设备像素比与画质档位计算渲染分辨率（超清档轻度超采样并受 GPU 上限封顶） */
@@ -177,13 +179,15 @@ export function createStageLifecycle(deps) {
     view.addEventListener("pointercancel", gestures.onPointerCancel);
     view.addEventListener("pointerleave", gestures.onPointerCancel);
     // 交互点提示逐帧跟随模型（顶点/透明度/门控状态都在变），HUD 取其返回读数；
-    // 末参取编排器：提示标签按 l2d.json 显示分区驱动的参数（网格名与反应
-    // 编号在部分皮肤是错位的，如 shengluyisi_5 的 TouchDrag23 -> touch_drag25）
+    // 第 4 参取编排器：提示标签按 l2d.json 显示分区驱动的参数（网格名与反应
+    // 编号在部分皮肤是错位的，如 shengluyisi_5 的 TouchDrag23 -> touch_drag25）；
+    // 第 5 参取范围框开关（网格判定范围绿框）
     ctx.hintsCtl = createInteractionHints(
       app,
       () => ctx.runtime,
       () => showHints.value,
       () => ctx.orch,
+      () => showZoneFrames.value,
     );
     // 触点涟漪：独立于模型，只依赖 canvas 指针事件；update 走同一 ticker
     rippleCtl = createClickEffect(app, view, () => showRipple.value);

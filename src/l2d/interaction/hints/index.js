@@ -1,6 +1,6 @@
 /**
- * 交互点可视化提示（测试用）：每个命中区一个半透明圆点标在其 drawable 网格顶点质心，外加网格实际形状的绿框轮廓（= 游戏 CubismRaycaster 的精确判定范围，与 meshHitTest 同一几何）。
- * 只画当前可交互的分区（绿）；被挡下（冷却/单触发已播/播放中）、未实现触发类型、无机器的隐藏网格一律不画；机器分区的隐藏网格照画（游戏路由纯几何射线，隐藏但在位的标记照样可触发）；画布内采不到落脚点的出画/被盖分区同样不画（出屏分区游戏里物理上点不到）；位置每帧跟随模型，状态变化（冷却结束/变体切换）时点随之隐现。
+ * 交互点可视化提示（测试用）：每个命中区一个游戏内风格的呼吸圆点标在其 drawable 网格顶点质心，外加网格实际形状的绿框轮廓（= 游戏 CubismRaycaster 的精确判定范围，与 meshHitTest 同一几何；工具栏「范围框」开关，默认显示）。
+ * 只画当前可交互的分区；被挡下（冷却/单触发已播/播放中）、未实现触发类型、无机器的隐藏网格一律不画；机器分区的隐藏网格照画（游戏路由纯几何射线，隐藏但在位的标记照样可触发）；画布内采不到落脚点的出画/被盖分区藏点与标签、绿框照画（出屏分区游戏里物理上点不到，画布内露出的框仍是真实判定范围）；位置每帧跟随模型，状态变化（冷却结束/变体切换）时点随之隐现。
  * 可交互判定按真实路由分家：机器分区（ship_l2d 有 draw_able_name 匹配）由拖拽参数机接管，不查 interaction.json 的参数门控——可见性按机器自身的可触发条件（冷却/单触发/播放中/重复 idle 豁免/type 9 点参档位，取编排器路由到的那台，与游戏 GetDragPart 的"注册顺序第一台赢"一致）判定；无机器的分区（touch_head/body 等 C# 路径）才按起播门控（canPlay）判定。
  * 标签显示分区驱动的参数（编排器 l2d.json 的 draw_able_name -> parameter），不用网格自己的名字：部分皮肤的网格名与反应编号是错位的（shengluyisi_5: TouchDrag23 网格驱动 touch_drag25、TouchDrag25 驱动 touch_drag29——游戏 sharecfg ship_l2d 原始数据即如此），按网格名标注会把 drag25 的范围/中心画到 TouchDrag25 网格上，与实际驱动参数对不上。
  * 多台机器共用同一分区时参数用 "+" 连接，无机器的分区（摸头/普通触摸等）沿用网格名；标签整体走紧凑记法（hintText）：剥 touch_/Param 前缀、同族参数只写数字差。
@@ -8,7 +8,7 @@
  * 文件划分：本文件是工厂壳（闭包状态 + rebuild/destroy/update），路由在 route.js、几何件在 geometry.js、标签在 labels.js、判定引导环子工厂在 judgeRings.js、锚点元凶诊断在 anchorSweep.js。
  */
 import { Container, Graphics, Text } from "pixi.js";
-import { boundaryLoops } from "../hitTest.js";
+import { boundaryEdges, boundaryLoops } from "../hitTest.js";
 import { resolveRoute } from "./route.js";
 import { zoneParams, hintText } from "./labels.js";
 import { createJudgeRings } from "./judgeRings.js";
@@ -19,6 +19,7 @@ import { createJudgeRings } from "./judgeRings.js";
  * @param getRuntime () => InteractionRuntime | null，每帧取当前运行时
  * @param getVisible () => boolean，提示层开关
  * @param getOrch () => DragOrchestrator | null，拖拽参数机编排器
+ * @param getFrames () => boolean，网格范围绿框开关（默认显示，排查判定范围用）
  * @returns {{ rebuild(model): void, destroy(): void, update(): {state: [string, number][], carried: [string, number][]} | null }}
  */
 export function createInteractionHints(
@@ -26,11 +27,14 @@ export function createInteractionHints(
   getRuntime,
   getVisible,
   getOrch = null,
+  getFrames = null,
 ) {
   let layer = null;
   let hints = [];
   /** drawable 下标 -> 边界环拓扑（顶点下标序列），随模型切换在 rebuild 清空 */
   let loopCache = new Map();
+  /** 环序号 -> 全局坐标扁平数组（每帧复用，只重写值） */
+  let scratchPolys = new Map();
   /** 分区质心路由缓存：key = idle 变体|在播动作，变了才整体重算——meshHitTest 全 drawable 遍历太重，不能每帧×每分区跑；姿态在变体间漂移小，够诊断用 */
   let routeKey = null;
   const routeMap = new Map();
@@ -75,6 +79,7 @@ export function createInteractionHints(
       }
       hints = [];
       loopCache = new Map();
+      scratchPolys = new Map();
       routeMap.clear();
       routeKey = null;
     },
@@ -239,9 +244,64 @@ export function createInteractionHints(
         // 标签 = 分区驱动的参数（见 hintText 注释）：同名不重复、错位分区拼数字差（drag14:21），比全名短一个量级
         const text = hintText(h.name, params);
         if (h.label.text !== text) h.label.text = text;
-        // 仅画交互圆点与编号标签（不画网格范围绿框，避免遮挡画面和干扰操作）；dotLost 时整组隐藏
+        // 范围框 = 真实网格形状（边界环，模型空间顶点转全局坐标）：与 meshHitTest 同一几何 = 游戏 CubismRaycaster 的精确判定范围；包围盒会多出凹形/镂空处的大片空白，画框才能对照出"游戏点不到但包围盒覆盖"的区域
+        const showFrames = getFrames?.() ?? true;
+        const drawZoneFrame = () => {
+          const color = 0x4fc08d;
+          if (loops.length) {
+            // 顶点下标序列 -> 全局坐标扁平数组（缓存复用，每帧只重写值）
+            const polys = loops.map((loop, li) => {
+              let pts = scratchPolys.get(li);
+              if (!pts || pts.length !== loop.length * 2) {
+                pts = new Array(loop.length * 2);
+                scratchPolys.set(li, pts);
+              }
+              for (let j = 0; j < loop.length; j++) {
+                const p = runtime.model.toGlobal({
+                  x: verts[loop[j] * 2],
+                  y: verts[loop[j] * 2 + 1],
+                });
+                pts[j * 2] = p.x;
+                pts[j * 2 + 1] = p.y;
+              }
+              return pts;
+            });
+            h.dot.lineStyle(1, color, 0.8);
+            for (const pts of polys) {
+              h.dot.moveTo(pts[0], pts[1]);
+              for (let j = 1; j < pts.length / 2; j++) {
+                h.dot.lineTo(pts[j * 2], pts[j * 2 + 1]);
+              }
+              h.dot.lineTo(pts[0], pts[1]);
+            }
+          } else {
+            // 非流形网格连不成干净边界环：退化为逐条描边界边（boundaryEdges，只被一个三角形使用的边）——形状与环描边一致，只是没串成回路
+            h.dot.lineStyle(1, color, 0.8);
+            for (const [a, b] of boundaryEdges(indices)) {
+              const pa = runtime.model.toGlobal({
+                x: verts[a * 2],
+                y: verts[a * 2 + 1],
+              });
+              const pb = runtime.model.toGlobal({
+                x: verts[b * 2],
+                y: verts[b * 2 + 1],
+              });
+              h.dot.moveTo(pa.x, pa.y);
+              h.dot.lineTo(pb.x, pb.y);
+            }
+          }
+        };
         if (dotLost) {
-          h.dot.visible = h.label.visible = false;
+          if (showFrames) {
+            // 出画/被盖且画布内采不到落脚点：物理上点不到的位置不画误导性的点，绿框照画（画布内的露出部分仍是真实判定范围，诊断重点）
+            h.dot.position.set(0, 0);
+            h.dot.clear();
+            drawZoneFrame();
+            h.dot.visible = true;
+            h.label.visible = false;
+          } else {
+            h.dot.visible = h.label.visible = false;
+          }
           dotReads.push({
             name: h.name,
             status: lostWhy === "出画" ? "无点:出画" : `框无点:${lostWhy}`,
@@ -252,7 +312,7 @@ export function createInteractionHints(
           });
           continue;
         }
-        // 游戏内风格交互点：通透白+淡青呼吸光圈 + 内核亮点，拖拽区外侧附精致小方向尖角，不画范围框
+        // 游戏内风格交互点：通透白+淡青呼吸光圈 + 内核亮点，拖拽区外侧附精致小方向尖角
         const ms = orch?.machinesForZone(h.name) ?? [];
         const hasDragX = ms.some((m) => !!m.offsetX);
         const hasDragY = ms.some((m) => !!m.offsetY);
@@ -261,6 +321,7 @@ export function createInteractionHints(
         h.dot.visible = h.label.visible = true;
         h.dot.position.set(0, 0);
         h.dot.clear();
+        if (showFrames) drawZoneFrame();
         // 外圈柔和呼吸扩散光环
         h.dot.lineStyle(1.4, glowColor, 0.42 - pulse * 0.32);
         h.dot.drawCircle(spot.x, spot.y, 11.5 + pulse * 6.5);

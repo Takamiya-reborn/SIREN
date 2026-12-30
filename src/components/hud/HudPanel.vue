@@ -16,6 +16,8 @@ defineProps({
   /** 结构化 HUD 读数（l2d/hud 组装）：状态参数、非默认残留、机器读数、标定 */
   hud: { type: Object, default: null },
   showHints: { type: Boolean, default: true },
+  /** 范围框（交互点层里的网格判定范围绿框）开关 */
+  showZones: { type: Boolean, default: true },
   showDebug: { type: Boolean, default: false },
   /** 注入面板（参数覆盖层）独立开关：不随调试信息面板收起 */
   showInject: { type: Boolean, default: false },
@@ -33,13 +35,14 @@ defineProps({
   fps: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['toggle-hints', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'select-quality', 'toggle-hidedev', 'reset'])
+const emit = defineEmits(['toggle-hints', 'toggle-zones', 'toggle-debug', 'toggle-ripple', 'toggle-ring', 'toggle-inject', 'toggle-lockframe', 'select-quality', 'toggle-hidedev', 'reset'])
 </script>
 
 <template>
-  <Toolbar :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject" :show-ripple="showRipple"
-    :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality" :hide-dev="hideDev"
-    @toggle-hints="emit('toggle-hints')" @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
+  <Toolbar :show-hints="showHints" :show-zones="showZones" :show-debug="showDebug" :show-inject="showInject"
+    :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality"
+    :hide-dev="hideDev" @toggle-hints="emit('toggle-hints')" @toggle-zones="emit('toggle-zones')"
+    @toggle-debug="emit('toggle-debug')" @toggle-inject="emit('toggle-inject')"
     @toggle-ripple="emit('toggle-ripple')" @toggle-ring="emit('toggle-ring')"
     @toggle-lockframe="emit('toggle-lockframe')" @select-quality="emit('select-quality', $event)"
     @toggle-hidedev="emit('toggle-hidedev')" @reset="emit('reset')" />

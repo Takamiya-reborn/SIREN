@@ -65,12 +65,9 @@ eq(
 );
 
 section("Cubism 遮罩离屏缓冲尺寸与同步 setGL");
-eq("桌面 low 遮罩 512", resolveClippingMaskSize("low", 4096), 512);
-eq("桌面 high 遮罩 1024", resolveClippingMaskSize("high", 4096), 1024);
-eq("桌面 ultra 遮罩 2048", resolveClippingMaskSize("ultra", 4096), 2048);
-eq("移动 low 遮罩 256", resolveClippingMaskSize("low", 4096, { isMobile: true }), 256);
-eq("移动 high 遮罩 512", resolveClippingMaskSize("high", 4096, { isMobile: true }), 512);
-eq("移动 ultra 遮罩 1024", resolveClippingMaskSize("ultra", 4096, { isMobile: true }), 1024);
+eq("low 遮罩 512", resolveClippingMaskSize("low", 4096), 512);
+eq("high 遮罩 1024", resolveClippingMaskSize("high", 4096), 1024);
+eq("ultra 遮罩 2048", resolveClippingMaskSize("ultra", 4096), 2048);
 eq("受 GPU MAX_TEXTURE_SIZE=1024 封顶", resolveClippingMaskSize("ultra", 1024), 1024);
 eq("非 2 的幂上限向下取整到 2 的幂", resolveClippingMaskSize("ultra", 1500), 1024);
 
@@ -105,7 +102,7 @@ section("贴图过滤应用与 ASTC 直通豁免");
     update: () => updated++,
   };
   applyTextureQuality(texNormal, "ultra", { isMobile: true, mipmapModes: MIPMAP_MODES });
-  eq("移动超清纹理开启各向异性 4", texNormal.anisotropicLevel, 4);
+  eq("普通纹理开启各向异性 16", texNormal.anisotropicLevel, 16);
   eq("普通纹理切换 MIPMAP_MODES.ON", texNormal.mipmap, MIPMAP_MODES.ON);
   eq("触发一次 update", updated, 1);
 
@@ -191,7 +188,7 @@ section("ASTC Texture.fromURL 首次加载（未命中缓存不抛错）");
     const texHigh = await Texture.fromURL(testUrl);
     check("高清档冷启动构造成功且不抛错", !!texHigh?.baseTexture);
     eq("高清档使用 GPU 解码资源", texHigh.baseTexture.resource?.isAstcDirect, false);
-    eq("高清档启用移动各向异性过滤 2", texHigh.baseTexture.anisotropicLevel, 2);
+    eq("高清档启用各向异性过滤 8", texHigh.baseTexture.anisotropicLevel, 8);
 
     clearAstcTextureCache();
   } finally {

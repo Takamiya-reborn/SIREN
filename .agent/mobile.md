@@ -12,7 +12,7 @@
 
 ## 目录自动重排（游戏更新适配）
 
-- 启动对账（src/mobile/manifest.js）：`readGameIndex` 一次读全设备 hashes.csv（text + crc32 + spine 名单），以 **CRC32 + version-live2d.txt 版本串 + CATALOG_SHAPE** 三元对账 IndexedDB（siren-lua 库 files store，键 `catalogJson`/`catalogMeta`，src/mobile/catalog.js `resolveCatalog`）。CATALOG_SHAPE 是目录形态版本（buildCatalog 落 img/static/bgBundle/character/type 等新字段时递增，现值 3）——游戏未更新而 APK 更新过时，旧形态 IDB 目录也强制重排一次。一致零开销零重排；不一致或无产物 → `regenCatalog`（首启/换机 = 阻塞蒙版重排，游戏更新 = 后台重排不阻塞挂载）。
+- 启动对账（src/mobile/manifest.js）：`readGameIndex` 一次读全设备 hashes.csv（text + crc32 + spine 名单），以 **CRC32 + version-live2d.txt 版本串 + CATALOG_SHAPE** 三元对账 IndexedDB（siren-lua 库 files store，键 `catalogJson`/`catalogMeta`，src/mobile/catalog.js `resolveCatalog`）。CATALOG_SHAPE 是目录形态版本（buildCatalog 落新字段时递增，现值 4：shop_id/default_skin 排序字段）——游戏未更新而 APK 更新过时，旧形态 IDB 目录也强制重排一次。一致零开销零重排；不一致或无产物 → `regenCatalog`（首启/换机 = 阻塞蒙版重排，游戏更新 = 后台重排不阻塞挂载）。
 - **L2D 名单源 = hashes-live2d.csv**（桌面 pull_bundles --index 同款类别索引，shizuku.js `readIndexText` 分块读）；设备 hashes.csv 总索引**不含 live2d/ 段**（0.0.1620 实测 0 行），总索引 live2d 段只作兜底。spine 名单 = 总索引 spinepainting/ 段（parseSpinePaintings 剔 _res/_asmr）。
 - 静态形态目录源（initManifest 增读，缺任一按空表退化）：hashes-painting.csv 全条目 → paintingSizes（裸名 prefab + `<名>_tex` 散件混在同一目录）；hashes.csv 的 paintingface//bg/ 段 → faceSizes/bgSizes；**AssetBundles/dependencies 依赖表**（Shizuku 分块读字节 → `loadBundleFromBytes` + `readTypetree` m_Keys/m_Values，浏览器侧无 node:fs、与桌面 readDependenciesManifest 同构）→ depManifest。imagePaintings/imageParts 进 buildCatalog，条目落 static/staticParts/img/parts/bgBundle（lua.js readAllSkinTemplates 补采模板 bg 字段，App 侧 bgBundle 有源）。
 - **目录字段与桌面同语义**（2026-12-21 接入）：regenCatalog 把 shipDataStatistics Lua 文本经 catalog_core.js `readCharacters`/`readTypes`/`readDockGroups`（与 `readCamps` 同款条目头切块）解析出舰名/舰种/dock 判据三表喂 buildCatalog——侧栏卡片落 character/type 标注（舰名搜索同源生效）、NPC 立绘/CG/遗留模板按 dock 判据剔除，与桌面 decodeSharecfg 直解路径（`charactersFromSharecfg` 等四函数）语义逐一对齐；statistics 表缺失按空表降级、判据旁路。
@@ -37,7 +37,7 @@
 - 重提取前 `purge(dir)`：递归删 cacheDir `models/<dir>`，排进写盘队列串行（旧残余写先落完再删，防删后被队列旧写复活）。调用点在 extractor.js 实时提取路径（弃缓存与未命中共用），不 await——与新会话落盘写同队列天然有序、seal 收尾兜底。语义定案：**一个会话目录 = 一次提取的产物集合**（幂等），旧产物名/textureMode 切换/副烘增减不留孤儿。
 - 启动清扫 `purgeStale()`：main.js native 启动点火（不阻塞首帧），models/ **两级遍历**（顶层是角色目录、meta 在 `<角色>/<皮肤>/` 层，扫浅一层会把整个角色目录判无效连好缓存一起删——首版 bug，每次启动清光缓存）逐皮肤目录读 meta，缺失/损坏/schema 不符整删（含提取中途崩溃留下的无 meta 半成品——此前无任何删除出口的一类）。promise 记忆化，`hydrate` 前先 await 收尾防清扫与水合同目录赛跑；提取写盘只可能发生在 hydrate 返回之后，竞态天然封死。
 - `hydrate` 校验 `meta.schema !== CACHE_SCHEMA` 即弃缓存 → 提取路径 purge 顺带清旧目录：清扫没跑到也能单皮肤自愈。
-- `revoke` 仍只回收内存（by design）：磁盘出口 = purge（重提取）/ purgeStale（启动）/ clearCache（设置页全量）；「不再访问的皮肤按皮肤回收/LRU」未做（低优先级），存量孤儿由各皮肤下次重提取或升级清扫兜底。
+- `revoke` 仍只回收内存（by design）：磁盘出口 = purge（重提取）/ purgeStale（启动）/ clearCache（设置页全量）/ deleteCachedSkin（缓存管理单套删）；会话内存回收走 LRU（fileStore `evictUnused`，见「离线模式与缓存管理」节）。
 
 ## 拉取链统一（PullDialog mobile 模式，2026-12-29，待实机复测）
 
@@ -45,6 +45,18 @@
 - pullMobile **双形态配对展开**（对齐桌面 pull_bundles 整组拉取）：CATALOG 按 painting/altPaintings 命中找条目 → `[基底, ...altPaintings]` 整组 ensureSkin，进度缀（1/n）；已就绪侧缓存水合秒级过。不整组拉的话切形态时才发现另一半没资源，得再等一轮提取。副烘失败边缘：setDynamic(false) 在 pullMobile 内被 await 时 extracting 仍 true，再触发拉取被闸静默拦下，不循环。
 - PullDialog mobile 模式（props `mobile`/`mobileProgress`/`mobileError`，emit `retry`）：跳过设备确认直进进度态；进度态**锁死**（无 × 关闭钮、蒙层点击无效）防乱点；进度父层推送（`{percent, label}`，percent null 不定态滑动动画）；错误态错误原文 + 重试（重跑 lastMobileTarget）；完成先收浮层再走形态续接/自动加载。extract-chip 已删（进度浮层取代）。
 - 桌面行为变化：进度态 × 关闭钮隐藏（原来可中途弃拉）——锁死语义拉齐；确认态/错误态不变。
+
+## 离线模式与缓存管理（2026-12-30，PR #13 吸收改定，待实机复测）
+
+- **冷启动时序**（main.js）：native 启动即挂载 App（不等清单），`initManifest()` 后台跑——`runInitManifest` 先秒读 IDB 目录（catalogJson）+ 本地缓存皮肤（fileStore `listCachedSkins`）预填充 CATALOG（条目 state 按缓存命中原地改写），再连 Shizuku 扫描索引，完成后 `applyCatalog(resetReady=false)` 重灌（保后台同步期间秒开的 MODELS 会话）。`manifestLoading` ref 供空态提示；清单未就绪点新皮走 ensureSkin 第 4 参 `waitContext`（App.vue `pullMobile`）无缝等后台索引，同步完仍无设备即抛离线错误。
+- **离线模式**（manifest.js `isOfflineMode`）：findGameRoot 失败（未装游戏/Shizuku 未授权）即置位，设备上下文 null；`hydrate` 对 bundleSize null 只验 CACHE_SCHEMA 放行完整缓存；缓存删除后 `refreshOfflineStates` 实时刷新目录条目状态。已知留观项：同步窗口期 hydrate 不验 bundleSize，游戏刚更新后的短窗口可能水合旧版本缓存（对账重排不逐出已水合会话）。
+- **LRU 会话回收**：fileStore `evictUnused(keep, 6)`（changeskin 会话永不淘汰）+ `touch` 升最近使用；App.vue `pruneMobileSessions` 保护 activeId + altPaintings + 刚拉取会话，淘汰经 manifest.js `unmarkReadyBySessions`（siren://\<sid\>/ 解析）摘 MODELS 条目，侧栏回退已缓存态再点即水合。
+- **依赖表 IDB 缓存**：`readDependencyManifest` 只保留 painting/ 键段（`filterPaintingDeps`），按 dependencies 文件大小 + hashes.csv CRC32 双判据命中 IDB（键 `depManifestCache`）秒读，跳过数 MB UnityFS 解压；游戏更新自动重解。
+- **缓存管理弹窗**（Toolbar「缓存」按钮 → CacheDialog.vue + cacheManager.js）：占用统计（皮肤目录 + 缩略图）、单套删除（`deleteCachedSkin`，不动在播内存会话）、清空全部（clearCache + clearThumbCache，二次确认）。
+- **侧栏缩略图懒加载**（thumbLoader.js，mobile 专属）：本地缓存（Cache/thumbs/\<id\>.img）→ 游戏自带 shipyardicon bundle 解码（ASTC 直解/官方导出）→ 离屏 Canvas 压 WebP 落盘；SkinTab 分批渲染（48 张增量续载）+ 视口 ±300px 按需加载，队列单飞、滑出即取消，missingOnline/missingOffline 负缓存。资源定位 `resolveShipyardIconName`：painting → alt → 剥 _asmr 后缀。
+- **历史皮肤缩略图未打通**（贡献者遗留问题）：shipyardicon 只有当期新皮，旧皮 dock 小图按此前逆向证据走 **qicon/\<名\> 段**——完整包设备上枚举 `assets/AssetBundles/qicon/`（及热更目录同段）验证；APK 枚举链已就绪（ShizukuFilePlugin `listApkAssets`/`readApkAsset`：publicSourceDir + splitPublicSourceDirs → ZipFile 枚举/读条目，句柄 handleOnDestroy 关闭；AndroidManifest queries 补三服包名）。离线兜底另一路：已缓存皮肤直接从会话产物缩主贴图（桌面管线同款）。
+- **皮肤排序**（useSkinFilters.js `compareByNewest`）：条目落 shop_id（lua.js `readAllSkinTemplates` 采模板 shop_id、catalog_core `buildCatalog` 合并取 max）与 default_skin（skin_type === -1）；排序 = shop_id 降序在前、default 殿后、同级保持名称序（shop_id 是首次上架计数器，约覆盖一半条目）；工具栏「最新/名称」切换，localStorage `l2d.skinSort` 默认最新。
+- **HUD 每帧减负**：`createTickerCallback` 接 isDebugVisible/isInjectVisible（hideDev + 面板开合），双关时跳过 hud.value 组装与全参数拷贝；motionJsonCache 换模型即清（修跨皮肤 clip 名撞缓存）。
 
 ## ASTC 直通（P2a）
 - 注入点是 `Texture.fromURL`（astcTexture.js + blob URL 注册表），非 Loader parse 插件——pixi-live2d-display 0.4 贴图不走 Loader；v6 CompressedTextureResource 对 ASTC 不可用，自写 AstcResource。
@@ -55,7 +67,8 @@
 - spine/changeskin clamp 到 png（atlas 页名 .png 键承载，extract api.js 注释），页名改写属 P2b。
 
 ## 渲染画质档位（src/stage/renderQuality.js，桌面/移动共用，待实机复测）
-- 三档 low/high/ultra（localStorage `l2d.renderQuality`，默认 low），工具栏循环切换（Toolbar cycle-quality）。预设含：分辨率倍率与上限（ultra 桌面 1.5×/移动 1.25×超采样）、Cubism 遮罩缓冲（512/1024/2048，applyClippingMaskSize 向下取 2 的幂受 MAX_TEXTURE_SIZE 封顶）、各向异性（0/8/16）、astcDecodeToRgba 与 preferMipmap。
+- 三档 low/high/ultra（localStorage `l2d.renderQuality`，默认 low），工具栏滑条弹层切换（Toolbar `select-quality`）。预设含：分辨率倍率与上限（ultra 桌面 1.5×/移动 1.15×超采样，移动 maxResolution 2.5/3/3.25 封顶）、Cubism 遮罩缓冲（512/1024/2048，applyClippingMaskSize 向下取 2 的幂受 MAX_TEXTURE_SIZE 封顶）、各向异性（0/8/16）、astcDecodeToRgba 与 preferMipmap。
+- **遮罩/各向异性桌面移动共用一档（2026-12-30 定案）**：PR #13 曾把移动端降半（遮罩 256/512/1024、各向异性 2/4），实测收益可忽略——遮罩缓冲整帧写入（≤1MB）相对全屏 3×DPR 帧缓冲（~8MB/帧）可忽略，而眼/发遮罩锯齿回归（当初从库默认 256 提到 512 的原因）；已回退单值。移动端 maxResolution/超清超采样降档保留（真省填充率，超清 3.25 封顶）。
 - 分辨率 = `computeEffectiveResolution`：dpr × 档位倍率，受 GPU `MAX_RENDERBUFFER_SIZE / 视口长边` 钳制防超采样越界；DPR 变化经 matchMedia 一次性查询监听。
 - high/ultra 移动端贴图走 **GPU blit 解码**（astcTexture.js AstcRgbaDecodedResource）：离屏 FBO 一次绘制把 ASTC 硬解成预乘 RGBA8（blit 管线按 gl 上下文 WeakMap 缓存，VAO 探测隔离），之后 pixi 可生成完整 mipmap 与各向异性过滤。档位切换：跨 ASTC 直通↔解码边界走 remount（stageLifecycle.remount：CubismShader_WebGL.deleteInstance → unmount → runQualityResetHooks 清 ASTC 纹理缓存 → mount，`ctx._mountSeq` 递增使三条挂载链在途异步失效），其余档位原地 applyQuality（分辨率 + 遮罩 + 已挂贴图过滤刷新）。
 - WebGL1 事实（移动端 pixi v6 默认 `PREFER_ENV=ENV.WEBGL`，settings.js——**移动端是 WebGL1 上下文**）：TextureSystem.updateTextureStyle 对 WebGL1+NPOT 静默置 `glTexture.mipmap=false`，generateMipmap 不会被调到 NPOT 上，MIPMAP_MODES.ON 无黑纹理风险；blit VAO 有 `gl.createVertexArray` 探测回落 vbo；FBO 渲染 RGBA8 合规（CLAMP + 非 mip filter 已设）。
