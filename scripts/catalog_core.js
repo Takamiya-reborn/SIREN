@@ -43,26 +43,9 @@ export function readBundleNames(text) {
     .filter(Boolean);
 }
 
-// name_code.lua 条目行格式 pg.base.name_code[<id>] = { name = "舰名", ... }
-const NAME_CODE_RE =
-  /pg\.base\.name_code\[(\d+)\] = \{\s*name = "((?:[^"\\]|\\.)*)"/g;
-
-/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；文本缺失返回空表。 */
-export function readNameCodes(text) {
-  const codes = new Map();
-  if (!text) return codes;
-  for (const [, id, name] of text.matchAll(NAME_CODE_RE)) {
-    codes.set(id, name.replace(/\\(["\\])/g, "$1"));
-  }
-  return codes;
-}
-
-// 皮肤名中的运行时占位符（游戏按 name_code 表代换舰名），显示名落盘前代换；缺表保留原样
-const NAMECODE_PH_RE = /\{namecode:(\d+)\}/g;
-
-export function resolveNamecode(name, nameCodes) {
-  return name.replace(NAMECODE_PH_RE, (ph, id) => nameCodes.get(id) ?? ph);
-}
+// {namecode:N} 代换与烘焙链同源：实现收敛在 lua/nameCode.js，此处再导出兼容既有引用
+import { readNameCodes, resolveNamecode } from "./lua/nameCode.js";
+export { readNameCodes, resolveNamecode };
 
 // ship_data_statistics.lua 条目行格式 _G.pg.base.ship_data_statistics[<id>] = { ... }
 const STATISTICS_HEAD_RE = /_G\.pg\.base\.ship_data_statistics\[(\d+)\] = \{/g;

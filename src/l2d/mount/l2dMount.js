@@ -5,9 +5,9 @@ import { fetchJson, metaSibling } from "../../platform/assets.js";
 import {
   applyClippingMaskSize,
   applyTextureQuality,
-  getRenderQuality,
+  getQuality,
   resolveClippingMaskSize,
-} from "../../stage/renderQuality.js";
+} from "../../stage/stageQuality.js";
 import { installColorPatch } from "../fx/colorPatches";
 import { installPalette } from "../fx/palette";
 import { loadAmbient } from "../fx/ambient";
@@ -80,21 +80,15 @@ export async function mountL2dModel(ctx, url) {
       ? Float32Array.from(core._partOpacities)
       : null;
   }
-  // 按当前画质档位提升 Cubism 遮罩离屏缓冲（默认 256×256 眼部/发丝遮罩易呈锯齿）并应用各向异性过滤
+  // 按当前画质档位提升 Cubism 遮罩离屏缓冲（库默认 256×256，眼部/发丝遮罩易呈锯齿）并应用贴图各向异性/mipmap
   {
-    const quality = getRenderQuality();
-    const gl = app.renderer?.gl;
-    const maxTex = gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 4096;
-    const isMobile = typeof url === "string" && url.startsWith("siren://");
+    const gl = ctx.app?.renderer?.gl;
     applyClippingMaskSize(
       model.internalModel,
-      resolveClippingMaskSize(quality, maxTex, { isMobile }),
+      resolveClippingMaskSize(getQuality(), gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 4096),
     );
     for (const tex of model.textures ?? []) {
-      applyTextureQuality(tex?.baseTexture, quality, {
-        isMobile,
-        mipmapModes: MIPMAP_MODES,
-      });
+      applyTextureQuality(tex?.baseTexture, getQuality(), { mipmapModes: MIPMAP_MODES });
     }
   }
   // 库默认呼吸层（CubismBreath：AngleX ±7.5 / AngleY ±4 / AngleZ ±5 / BodyAngleX ±2 / ParamBreath ±0.5 正弦逐帧叠加）是查看器库层私货：

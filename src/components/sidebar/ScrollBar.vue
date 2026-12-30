@@ -63,12 +63,23 @@ function update() {
   thumbTop.value = MARGIN + (el.scrollTop / maxScroll) * (trackH - thumbH.value)
 }
 
+// 滚动事件逐帧合并：一次 rAF 只量一次尺寸、写一次响应式（scroll 事件一帧可多次，
+// 每次都读 scrollHeight 强制布局 + 触发 Vue 重渲）
+let raf = 0
+function scheduleUpdate() {
+  if (raf) return
+  raf = requestAnimationFrame(() => {
+    raf = 0
+    update()
+  })
+}
+
 function scrollTop() {
   viewport.value?.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 function onScroll() {
-  update()
+  scheduleUpdate()
   emit('scroll')
 }
 
@@ -118,7 +129,7 @@ function onTrackDown(e) {
 
 onMounted(() => {
   update()
-  ro = new ResizeObserver(update)
+  ro = new ResizeObserver(scheduleUpdate)
   ro.observe(viewport.value)
   ro.observe(content.value)
 })
@@ -126,6 +137,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   ro?.disconnect()
   clearTimeout(hideTimer)
+  if (raf) cancelAnimationFrame(raf)
 })
 </script>
 

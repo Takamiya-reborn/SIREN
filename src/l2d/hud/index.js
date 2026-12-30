@@ -144,20 +144,35 @@ function paramListReadout(ctx) {
 
 /**
  * @param ctx 舞台上下文（见 stage/Stage.vue）
- * @param opts 可选面板可见性读取器（调试/注入面板关闭时跳过每帧调试快照与全参数拷贝）
+ * @param getHudVisible () => boolean 调试/注入面板是否在场：关时每帧读数组装整段跳过
+ *   （paramList 全参数快照等纯读数开销不再逐帧发生），交互层（参数机/提示层）照常步进
  * @returns {(deltaMS: number) => void} 挂到 pixi ticker 的回调
  */
-export function createTickerCallback(ctx, opts = {}) {
-  const isDebugVisible = opts.isDebugVisible ?? (() => true);
-  const isInjectVisible = opts.isInjectVisible ?? (() => true);
+export function createTickerCallback(ctx, getHudVisible = null) {
   ctx.paramOverride ??= createParamOverride();
   let lastDiffAt = 0;
   // 差分采样已注册的模型实例：每次挂载换新模型，逐模型注册一次 beforeModelUpdate 钩子
   let diffModel = null;
   return () => {
+    const stats = ctx.frameStats;
+    let t0 = stats ? performance.now() : 0;
     // 拖拽参数机每帧步进（平滑趋近/回弹倒计时/点击确认窗口/触发调度）
     ctx.orch?.step(ctx.app.ticker.deltaMS / 1000);
+    stats?.sample("orchMs", performance.now() - t0);
+    t0 = stats ? performance.now() : 0;
     const live = ctx.hintsCtl.update();
+    stats?.sample("hintsMs", performance.now() - t0);
+    // 挂载诊断（diagnostics.js 锚点元凶自动取证）直接吃最新逐分区读数，不依赖 HUD 面板开着
+    ctx._hintsRead = live;
+    const rt = ctx.runtime;
+    // 面板不在场：结构化读数组装整段跳过（只保持交互层步进），面板已挂的旧值清空
+    if (!(getHudVisible?.() ?? true)) {
+      if (ctx.hud.value !== null) ctx.hud.value = null;
+      return;
+    }
+    t0 = stats ? performance.now() : 0;
+    // 调色板读数一次采齐（read 对已换挂/销毁的旧模型返回 null）
+    const paletteRead = ctx.palette?.read();
     // 动作差分采样挂 beforeModelUpdate 事件（低频 0.12s 窗）：该事件在主动作/视线/物理/机器各层落笔之后、
     // 内核 update() 之前触发——update 返回后 save/load 已把参数还原成动作基值，事后读数看不到叠加层
     // 差分采样钩子挂在 Live2D 的 internalModel 上；spine 皮肤（Ani 类）无该层，整段跳过
@@ -166,58 +181,46 @@ export function createTickerCallback(ctx, opts = {}) {
       motionJsonCache.clear();
       ctx.motionDiff = null;
       ctx.model.internalModel.on("beforeModelUpdate", () => {
-        if (isDebugVisible()) {
-          const now = performance.now();
+        const coreModel = ctx.model.internalModel.coreModel;
+        const now = performance.now();
+        if (getHudVisible?.() ?? true) {
           if (now - lastDiffAt >= 120) {
             lastDiffAt = now;
             ctx.motionDiff = motionDiffReadout(ctx);
           }
+          // 落笔实值在 update 前快照：update 返回后 save/load 已把参数还原成动作基值，事后读数看不到落笔值
+          const live = (ctx.paramOverrideLive ??= new Map());
+          live.clear();
+          for (const id of ctx.paramOverride.entries.keys())
+            live.set(id, coreModel.getParameterValueById(id));
         }
-        if (ctx.paramOverride.entries.size > 0) {
-          // 参数覆盖层在差分采样之后落笔：注入值压过动作/物理/机器/视线全部层，也不污染差分读数
-          const core = ctx.model.internalModel.coreModel;
-          ctx.paramOverride.apply(core);
-          if (isInjectVisible()) {
-            // 落笔实值在 update 前快照：update 返回后 save/load 已把参数还原成动作基值，事后读数看不到落笔值
-            const liveMap = (ctx.paramOverrideLive ??= new Map());
-            liveMap.clear();
-            for (const id of ctx.paramOverride.entries.keys())
-              liveMap.set(id, core.getParameterValueById(id));
-          }
-        }
+        // 参数覆盖层在差分采样之后落笔：注入值压过动作/物理/机器/视线全部层，也不污染差分读数；
+        // 注入项在面板关时照常生效（面板只是读数视图，落笔与视图解耦）
+        ctx.paramOverride.apply(coreModel);
       });
     }
-    const showDebug = isDebugVisible();
-    const showInject = isInjectVisible();
-    // 调试与注入面板均关闭时零开销跳过 HUD 响应式对象组装，避免每帧拷贝上百参数触发 GC 顿挫
-    if (!showDebug && !showInject) return;
-
-    const rt = ctx.runtime;
-    // 调色板读数一次采齐（read 对已换挂/销毁的旧模型返回 null）
-    const paletteRead = showDebug ? ctx.palette?.read() : null;
     ctx.hud.value = {
       zones: live?.state ?? [],
       carried: live?.carried ?? [],
       rings: live?.rings ?? [],
       dots: live?.dots ?? [],
-      machine: showDebug ? (ctx.orch?.hudInfo() ?? null) : null,
+      machine: ctx.orch?.hudInfo() ?? null,
       scale: ctx.dragScale,
       // 挂起/播放中的动作（有向图 pending）：对照特效开关读数与动作的对应关系
       // idleFallback = 最近一次 idle 起播的路由依据（显式路由/引擎回落/来源）
-      motion:
-        showDebug && rt
-          ? {
-              name: rt.pending,
-              idle: rt.pendingIdle,
-              fallback: ctx.idleFallback ?? null,
-            }
-          : null,
+      motion: rt
+        ? {
+            name: rt.pending,
+            idle: rt.pendingIdle,
+            fallback: ctx.idleFallback ?? null,
+          }
+        : null,
       // 在播动作参数差分（曲线应值 vs 模型实值）
-      motionDiff: showDebug ? (ctx.motionDiff ?? null) : null,
+      motionDiff: ctx.motionDiff ?? null,
       // 参数覆盖层（注入测试）：增删改由 HudPanel 直调，量程/实值每帧读数
-      override: showInject ? overrideReadout(ctx) : null,
+      override: overrideReadout(ctx),
       // 模型全参数清单（注入备选）：点行注入，过滤在展示层做
-      paramList: showInject ? paramListReadout(ctx) : null,
+      paramList: paramListReadout(ctx),
       // 取景微调（注入面板三轴，L2D/spine 通用）：zoom/offX/offY 读 ctx.userView，
       // set 直改状态并走 camera.fitModel 重适配（spine 皮肤由 fitModel 转发 _spineFit）
       view: {
@@ -231,13 +234,12 @@ export function createTickerCallback(ctx, opts = {}) {
         },
       },
       // 强播入口（诊断）：任意 clip 直接起播，走 playLuaAction 全套路由入账，差分面板随动
-      play:
-        showDebug && ctx.actions
-          ? {
-              clips: ensurePlayClips(ctx),
-              run: (name) => ctx.actions.playLuaAction(name),
-            }
-          : null,
+      play: ctx.actions
+        ? {
+            clips: ensurePlayClips(ctx),
+            run: (name) => ctx.actions.playLuaAction(name),
+          }
+        : null,
       // 调色板：面板开合（BANZI）+ 色轴实时值 + 循环/复位回调（HudPanel 点击用）
       palette: paletteRead
         ? {
@@ -246,6 +248,18 @@ export function createTickerCallback(ctx, opts = {}) {
             reset: () => ctx.palette.reset(),
           }
         : null,
+      // 帧耗时剖析（stage/frameStats.js）：各子系统每帧 CPU 毫秒快照
+      frame: stats
+        ? {
+            modelMs: stats.modelMs,
+            drawMs: stats.drawMs,
+            renderMs: stats.renderMs,
+            orchMs: stats.orchMs,
+            hintsMs: stats.hintsMs,
+            hudMs: stats.hudMs,
+          }
+        : null,
     };
+    stats?.sample("hudMs", performance.now() - t0);
   };
 }
