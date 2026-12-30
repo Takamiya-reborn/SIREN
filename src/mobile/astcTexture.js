@@ -325,6 +325,13 @@ export function patchCubismRendererStraightAlpha(internalModel, options) {
   };
 }
 
+/** 清理单条 blob URL 对应的 ASTC 注册与 Pixi 纹理缓存（会话回收时释放显存/内存） */
+export function releaseBlobTexture(url) {
+  unregisterAstcUrl(url);
+  Texture.removeFromCache(url)?.destroy(false);
+  BaseTexture.removeFromCache(url)?.destroy();
+}
+
 /** 清理已缓存的 ASTC Texture/BaseTexture（跨流畅↔高清重建舞台前调用） */
 export function clearAstcTextureCache() {
   for (const url of astcUrls.keys()) {

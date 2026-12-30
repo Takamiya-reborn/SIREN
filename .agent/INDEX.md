@@ -10,10 +10,10 @@
 | ani/spine 皮肤（语法、烘焙、挂载、目录） | [spine.md](spine.md) |
 | spine 皮肤交互状态机（拖拽配置、门控、双形态联动、表情层） | [spine-interaction.md](spine-interaction.md) |
 | 双形态换装转场（changeskin，探查纪要未定案） | [changeskin.md](changeskin.md) |
-| 动作播放、挂载、交互、物理、视线等运行时行为 | [runtime.md](runtime.md) |
+| 动作播放、挂载、交互、物理、视线、渲染画质档位等运行时行为 | [runtime.md](runtime.md) |
 | 静态立绘运行时（取景、背景 cover、表情换脸、注入语义） | [static-image.md](static-image.md) |
 | 皮肤小游戏（type 13 从动轮 / 15/16 下棋 / 棋盘清盘 / C# 参数覆盖语义） | [minigames.md](minigames.md) |
-| mobile 分支（Android 壳、提取后端、Shizuku 桥、目录自动重排、静态形态链等移动端任务） | [mobile.md](mobile.md) |
+| mobile 分支（Android 壳、提取后端、Shizuku 桥、目录自动重排、离线模式/缓存管理、静态形态链等移动端任务） | [mobile.md](mobile.md) |
 | CPK 解锁动画（USM/Sofdec1 解密、unlock 视频烘焙管线） | [cpk-usm.md](cpk-usm.md) |
 | 已知根因对照（现象 → 机制） | [traps.md](traps.md) |
 | 测试命令、布局与编写要求 | [testing.md](testing.md) |

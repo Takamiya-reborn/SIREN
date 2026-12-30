@@ -1,8 +1,19 @@
 <script setup>
-import { toRef } from 'vue'
-import { ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue'
+import { Capacitor } from '@capacitor/core'
+import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
+import { setVisibleThumbs, thumbUrls } from '../../mobile/thumbLoader.js'
+import { resolveAsset } from '../../platform/assets.js'
+
+const isMobile = Capacitor.isNativePlatform()
+const PAGE_SIZE = 48
+
+function thumbSrc(tab) {
+  if (tab.thumb) return resolveAsset(tab.thumb)
+  return thumbUrls.get(tab.id) ?? null
+}
 
 const props = defineProps({
   /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
@@ -25,6 +36,8 @@ const open = defineModel('open', { type: Boolean, default: false })
 const {
   query,
   filtered,
+  sortMode,
+  toggleSort,
   STATE_FILTERS,
   stateFilter,
   counts,
@@ -37,6 +50,63 @@ const {
   showFilters,
   filterActive,
 } = useSkinFilters(toRef(props, 'tabs'))
+
+// 分批渲染上限：切换类型/筛选时只挂载首屏附近 48 张卡片，下滑接近底部自动增量展开，避免千卡同帧重排卡顿
+const renderLimit = ref(PAGE_SIZE)
+const visibleTabs = computed(() => filtered.value.slice(0, renderLimit.value))
+const scrollRef = ref(null)
+const listRef = ref(null)
+let scrollRaf = 0
+
+function maybeExpandList() {
+  const vp = scrollRef.value?.viewport
+  if (!vp || renderLimit.value >= filtered.value.length) return
+  if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 600) {
+    renderLimit.value = Math.min(filtered.value.length, renderLimit.value + PAGE_SIZE)
+  }
+}
+
+function syncVisibleThumbs() {
+  maybeExpandList()
+  if (!isMobile) return
+  if (!open.value) {
+    setVisibleThumbs([])
+    return
+  }
+  const vp = scrollRef.value?.viewport
+  const ul = listRef.value
+  if (!vp || !ul) return
+  const vpRect = vp.getBoundingClientRect()
+  const topBound = vpRect.top - 300
+  const bottomBound = vpRect.bottom + 300
+  const visible = []
+  for (const li of ul.children) {
+    const r = li.getBoundingClientRect()
+    if (r.bottom >= topBound && r.top <= bottomBound) {
+      const id = li.dataset.thumbId
+      if (id) visible.push({ id, alt: li.dataset.thumbAlt || null })
+    }
+  }
+  setVisibleThumbs(visible)
+}
+
+function scheduleSync() {
+  if (scrollRaf) return
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0
+    syncVisibleThumbs()
+  })
+}
+
+watch([typeFilter, stateFilter, campFilter, query, sortMode], () => {
+  renderLimit.value = PAGE_SIZE
+  const vp = scrollRef.value?.viewport
+  if (vp) vp.scrollTop = 0
+})
+
+watch([visibleTabs, open], () => {
+  nextTick(scheduleSync)
+}, { flush: 'post' })
 
 // 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画
 function checkRoll(el) {
@@ -53,12 +123,16 @@ const rollObserver = new ResizeObserver((entries) => {
   for (const entry of entries) checkRoll(entry.target)
 })
 
+onBeforeUnmount(() => {
+  rollObserver.disconnect()
+  if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  if (isMobile) setVisibleThumbs([])
+})
+
 const vRoll = {
   mounted(el) {
-    checkRoll(el)
     rollObserver.observe(el)
   },
-  updated: checkRoll,
   unmounted(el) {
     rollObserver.unobserve(el)
   },
@@ -78,6 +152,13 @@ const vRoll = {
             <X :size="14" />
           </button>
         </div>
+        <button class="sort-toggle" :class="{ on: sortMode === 'newest' }" type="button"
+          :title="sortMode === 'newest' ? '当前：最新优先（点击切换名称排序）' : '当前：名称排序（点击切换最新优先）'"
+          @click="toggleSort">
+          <ArrowDownWideNarrow v-if="sortMode === 'newest'" :size="15" />
+          <ArrowDownAZ v-else :size="15" />
+          <span>{{ sortMode === 'newest' ? '最新' : '名称' }}</span>
+        </button>
         <button class="filter-toggle" :class="{ on: showFilters || filterActive }" type="button" title="状态与阵营筛选"
           @click="showFilters = !showFilters">
           <ListFilter :size="15" />
@@ -88,7 +169,7 @@ const vRoll = {
         <p>皮肤目录尚未生成，生成后展示全部皮肤（需 adb 设备）</p>
         <button class="generate" type="button" @click="$emit('generate')">生成皮肤目录</button>
       </div>
-      <ScrollBar :inset="24" top-button>
+      <ScrollBar ref="scrollRef" :inset="24" top-button @scroll="scheduleSync">
         <div class="filters-wrap" :class="{ open: showFilters }">
           <div class="filters-inner">
             <div class="filter-group">
@@ -122,14 +203,14 @@ const vRoll = {
             </div>
           </div>
         </div>
-        <ul v-if="filtered.length" class="list">
-          <li v-for="tab in filtered" :key="tab.id">
+        <ul v-if="filtered.length" ref="listRef" class="list">
+          <li v-for="tab in visibleTabs" :key="tab.id" :data-thumb-id="tab.id" :data-thumb-alt="tab.alt || ''">
             <slot name="item" :tab="tab" :active="tab.id === modelValue">
               <button class="card" :class="{ active: tab.id === modelValue }" type="button"
                 :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
                 <span class="portrait">
-                  <img v-if="tab.thumb" class="thumb" :src="tab.thumb" alt="" loading="lazy" />
+                  <img v-if="thumbSrc(tab)" class="thumb" :src="thumbSrc(tab)" alt="" loading="lazy" decoding="async" />
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">
@@ -417,7 +498,35 @@ const vRoll = {
   border-color: rgba(0, 0, 0, 0.55);
 }
 
-/* 筛选开关：与搜索框同圆角的方块，实底不透出模型画面；展开或生效时高亮主题色 */
+/* 筛选与排序开关：与搜索框同圆角，实底不透出模型画面；激活时高亮主题色 */
+.sort-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: #1c1c23;
+  color: #8a8a93;
+  font: 600 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.sort-toggle:hover {
+  background: #26262e;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #e8e8ee;
+}
+
+.sort-toggle.on {
+  border-color: #4fc08d;
+  background: rgba(79, 192, 141, 0.08);
+  color: #4fc08d;
+}
+
 .filter-toggle {
   flex: none;
   display: grid;

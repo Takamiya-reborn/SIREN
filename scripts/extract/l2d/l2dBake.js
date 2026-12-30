@@ -6,6 +6,7 @@ import {
   readSkinTemplate,
   readTemplateByPainting,
 } from "../../lua/lua.js";
+import { readNameCodes, resolveNamecode } from "../../lua/nameCode.js";
 
 const LUA_ENTRY_RE = /^\tpg\.base\.ship_l2d\[(\d+)\] = \{$/gm;
 
@@ -88,7 +89,7 @@ export function bakeL2dFromSources(sources, skinRef, interaction, log) {
   return {
     skin_id: skinId,
     painting,
-    name: template.name,
+    name: resolveNamecode(template.name, readNameCodes(sources.nameCode ?? null)),
     ship_group: template.ship_group,
     live2d_offset: template.live2d_offset,
     mainui_shift: shiftEntry,

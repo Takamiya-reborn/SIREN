@@ -1,9 +1,16 @@
 /* HUD 面板共享样式（原 HudPanel.vue style 块整体平移，类名保持原名；由 HudPanel.vue 以非 scoped <style src> 引入一次） */
-/* 交互点/调试开关：右下角一排 + 状态机参数 HUD（测试用） */
+/* 交互点/调试开关：右下角按钮组 + 状态机参数 HUD（测试用）；开发者模式的 dev 按钮独立成行悬在常用行上方 */
 .stage-toolbar {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.toolbar-row {
   display: flex;
   gap: 8px;
 }
@@ -32,77 +39,12 @@
   color: #10221a;
 }
 
-/* 画质按钮开启态沿用 .on 绿色（档位由按钮文字与画质面板表达，不引入新色相） */
-
-/* 画质面板：卡片行走 .debug-panel/.inject-item/.inject-range 既有样式，滑条 min0/max2/step1 吸附三档 */
-.quality-wrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.quality-slider {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  min-width: 220px;
-}
-
-/* 质量标签与滑条轨道水平对齐：标尺抬高了行高，标签沉到轨道高度 */
-.quality-slider .debug-pair {
-  align-self: flex-end;
-  margin-bottom: 4px;
-}
-
-/* 三档标尺立在滑条上方：标签+白色刻度列对准三档吸附位（首末内缩滑块半径） */
-.quality-range {
-  position: relative;
-  flex: 1;
-  min-width: 80px;
-  display: flex;
-  flex-direction: column;
-}
-
-.quality-scale {
-  position: relative;
-  height: 26px;
-}
-
-.quality-tick {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  white-space: nowrap;
-  font: 500 11px/1.4 ui-monospace, monospace;
-  color: #e8e8ee;
-}
-
-/* em 标签自带斜体，档位名保持正体 */
-.quality-tick em {
-  font-style: normal;
-}
-
-.quality-tick:nth-child(1) { left: 7px; }
-.quality-tick:nth-child(2) { left: 50%; }
-.quality-tick:nth-child(3) { left: calc(100% - 7px); }
-
-.quality-tick i {
-  width: 1px;
-  height: 8px;
-  background: #e8e8ee;
-}
-
-/* 拖动指向的档位高亮绿色 */
-.quality-tick.sel {
-  color: #9fd9bd;
-}
-
-.quality-tick.sel i {
-  background: #9fd9bd;
+/* 图标按钮（齿轮等）：定宽正方形、内容居中，高度与文字按钮一致 */
+.hint-toggle.icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 5px 0;
 }
 
 /* 调试面板（测试用）：分组折叠，组头收起时带单值摘要；整体向上生长不遮模型重心。
@@ -113,9 +55,10 @@
   position: absolute;
   /* 层级压过 FormToggle(z:5)：面板展开时盖住右上角胶囊 */
   z-index: 6;
-  /* 右缘 40px：避开状态触发收起后探进屏幕 32px 的圆钮把手 */
+  /* 右缘 40px：避开状态触发收起后探进屏幕 32px 的圆钮把手。
+     底部锚点让开双行工具排（dev 行悬在常用行上方，两行高约 66px）；面板仅在开发者模式渲染，恒双行 */
   right: 40px;
-  bottom: 44px;
+  bottom: 86px;
   /* 定宽：收缩适配链路里 auto-fill 网格在可用宽度不定时按"全格单行"取 max-content，
      面板会被一路顶到上限；定宽后状态/注入两块面板同宽稳定，网格按实际宽度分列 */
   width: min(660px, 46%);

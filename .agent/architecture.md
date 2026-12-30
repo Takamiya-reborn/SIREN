@@ -8,11 +8,15 @@
 
 src/stage/ 是皮肤类型无关的舞台共享层，不 import 任何类型目录；src/l2d/、src/spine/ 与 src/image/ 是三条平行的皮肤链（mesh 命中由 l2d 挂载链经 ctx.meshHitTest 注入给手势层，spine 走 ctx.spineInteract 分支，image 无交互全旁路）。
 
+构建产物分层：L2D 库（pixi-live2d-display）与动作库补丁只在挂载链异步 chunk（补丁由 stageLifecycle.mount 动态 import 安装）；主包可达的路由层不得静态 import 该库——MotionPriority 档位常量本地化在 l2d/motion/priority.js（值与库枚举对齐）。spine 库（@pixi-spine）同样只在 spine 链 chunk。
+
 **舞台共享层（src/stage/）**
 
 | 逻辑 | 位置 |
 |---|---|
-| 挂载总入口（url 后缀分流：.spine.json→spine 链、.image.json→静态立绘链，三条链均动态 import） | mount.js `mountModel()` |
+| 挂载总入口（url 后缀分流：.spine.json→spine 链、.image.json→静态立绘链，三条链均动态 import；收尾挂帧耗时剖析） | mount.js `mountModel()` |
+| 帧耗时剖析（按子系统拆每帧 CPU 毫秒，EMA 平滑；包装模型 update/draw 与 renderer.render，读数进 HUD 调试面板） | frameStats.js `createFrameStats()` → `attach()` / `wrapRenderer()`；ticker 三段分段计时在 l2d/hud/index.js `createTickerCallback()` |
+| 画布尺寸手动接管（不用 pixi resizeTo，ResizeObserver 事件 200ms 节流 + 静默收尾，重建与 fitModel 同拍） | stageLifecycle.js `scheduleCanvasResize()` / `resizeCanvas()` |
 | 揭幕时序（形态切换闸门等待循环 + 两帧后揭幕序列，两链共用） | reveal.js `waitRevealGate()` / `scheduleReveal()` |
 | 拖拽视线跟随与手势分发（mesh 命中消费 ctx.meshHitTest 注入） | gestures.js `createGestures()` → `followGaze()` / `resetGaze()` / `machineZonesAt()` |
 | 相机取景与锚点（游戏三层取景链 + 按宽适配 + userView 三轴、spine/image 分支转发，语义见 runtime.md 取景节） | camera.js `createCamera()` → `fitModel()` / `measureScene()` / `pickAnchorX()` |

@@ -8,6 +8,8 @@ export function machineInPlay(m) {
   if (
     m.parameterToStart != null ||
     m.parameterValue !== m.parameterTargetValue ||
+    m.parameterValue !== m.startValue ||
+    m.parameterTargetValue !== m.startValue ||
     ((m.offsetX || m.offsetY || m.relations.length) && m._active)
   ) {
     m.layerDirty = true;
@@ -56,6 +58,17 @@ export function layerEntries(o) {
     }
   }
   return o._layer;
+}
+
+export function layerParamIdxSet(o) {
+  if (!o._layerIdxSet) {
+    const set = new Set();
+    for (const e of layerEntries(o)) {
+      if (e.idx >= 0) set.add(e.idx);
+    }
+    o._layerIdxSet = set;
+  }
+  return o._layerIdxSet;
 }
 
 /** 叠加层阶段一（挂 beforeMotionUpdate）：撤掉上帧叠加，还原动作求值的底（只撤在写机器的加/乘条目） */

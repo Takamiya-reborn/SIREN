@@ -73,6 +73,12 @@
 - painting 名键控；字段按语音类型（main_3/touch/home/mail/propose/feeling1..5/win_mvp/lose/expedition/battle 等）给表情动作名（"1"/"2" 等）；`main_ex` 与 `_ex` 表是好感度扩展（shipexpressionhelper.lua 的 ex 分支按 intimacy 取档）。
 - 命中规则：按 `ShipWordHelper.GetMainSceneWordCnt` 与词编号比较决定取主档还是替换档。
 
+### 表情动画代际与死配置（2026-12-31 游戏代码实证定案）
+
+- spine 形态的表情机制**只有动画一条路**：宿主常量池实证（luabuilds 反汇编）——`MainSpinePainting.OnDisplayWorld` = `ShipExpressionHelper.GetExpression → spinePainting.SetAction`，无任何脸图/精灵常量；`ShipExpressionHelper.UpdateExpression`（`findTF(tf,"face"/"face_sub") → setImageSprite("paintingface/<名>")`）的**唯一调用方是 MainMeshImagePainting（静态立绘宿主）**，脸图换装属静态形态专属（paintingface 包），动态形态不换脸。
+- 表情动画有代际差：旧代骨架（fage_3/suweiaitongmeng_4，同为 9.8 的 4.3.23 导出）数字名纯 attachment 动画在册；9.8 部分新代骨架未导出（wuerlixi 全骨架仅 `normal`）而配置表未同步清理——游戏侧 `SetAction("4")` 同样落空（spine-unity 无该动画即 no-op），**游戏自身表情就是 no-op 的死配置**（同 yunlong_2 hit_area 死条目先例）。脸图包 `<名>_face`（数字名 152×182 贴图）服务静态形态，勿为 spine 形态实现换脸。
+- 查看器对齐：interaction.js `hasExprAnims`（挂载期探明骨架有无数字名动画），表情表在册但动画缺失 → 挂载时提示一行「游戏侧同为 no-op，词条表情旁路」，`showExpression()` 死配置早退（不逐词条告警）；老代皮肤路径原样。
+
 ## spine_use_live2d 定案
 
 - ship_skin_template 全表 2907 条里仅 `ailunsamuna_3`（101452，char/ 类 L2D bundle）为 1。
@@ -83,8 +89,8 @@
 
 已还原：拖拽/点击主链（一期还原节）、表情覆盖层**识别与默认选择**（src/spine/expressions.js `expressionOverlays()`——纯 attachment 时间轴动画、数字名升序，挂载层常挂首个，单测 test_spine_expressions.mjs）、双形态 ani↔ani 开关。未还原（按价值排序）：
 
-1. 表情语音映射：ship_skin_expression 表按语音类型选表情、经触发面板/动作事件在 track 1 切换（识别层已有，差映射）；`multiple_face` 数字动作偏移属此层。
-2. 特殊触点语音事件：白名单外触区 → PaintingTouchParts（TouchHead/TouchBody/TouchSpecial）→ TriggerEvent 语音（查看器无音频链，落法可先接表情层）。
+1. ~~表情语音映射~~（已还原，二期：ship_skin_expression 表按语音类型选表情、经触发面板/动作事件在 track 1 切换，`multiple_face` 数字偏移同层；死配置旁路见表情配置节代际定案）。
+2. ~~特殊触点语音事件~~（已还原，二期：白名单外触区 → PaintingTouchParts → TriggerEvent 事件链；查看器无音频链，落表情半边）。
 3. CV/BGM 音频、material 换装、alpha_data、qisheng_3 lit 分档、replace_word、状态持久化。
 4. changeSkinLink 联动（L2D 拖拽状态贯通 spine 形态，见双形态联动节）。
 

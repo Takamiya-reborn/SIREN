@@ -1,5 +1,5 @@
 /** 交互状态机运行时（InteractionRuntime）：把 interaction.json 实现成显式有向图——节点 = 状态参数的值向量，动作 = 边。协议背景与字段语义见同目录 index.js 头注释。 */
-import { MotionPriority } from "pixi-live2d-display/cubism4";
+import { MotionPriority } from "../motion/priority.js";
 import { fetchJson, metaSibling, modelDir } from "../../platform/assets.js";
 
 /** 加载与模型同目录的交互状态机数据；缺失（旧产物/无交互的模型）返回 null */
@@ -329,21 +329,27 @@ export class InteractionRuntime {
    * @param {number} [durationSec] 缓动窗口（秒）：mount/l2dMount.js 按起播 clip 从 fades.json 查传入，与新动作渐入严格同窗；0 秒转场（login/home/change_* 硬切）同帧瞬跳落定，等价硬写
    * @param {string|null} [clip] 新起播动作的 clip 名，驱动参数豁免表由此解析
    */
-  beginSmoothReset(durationSec = RESET_FADE, clip = null) {
+  beginSmoothReset(durationSec = RESET_FADE, clip = null, extraExemptIdx = null) {
     const core = this.model.internalModel.coreModel;
     const exempt = this.drivenIdxOf(clip);
     const entries = [];
     const count = core.getParameterCount();
     for (let i = 0; i < count; i++) {
-      if (this.preserveIdx.has(i) || exempt?.has(i)) continue;
+      if (this.preserveIdx.has(i) || exempt?.has(i) || extraExemptIdx?.has(i))
+        continue;
       const from = core.getParameterValueByIndex(i);
       const target = core.getParameterDefaultValue(i);
       if (from !== target) entries.push({ idx: i, from, target });
     }
-    // 状态机/摆位参数：实时值偏离节点（打断残留，如菜单摊到一半）时缓动对齐到协议态；与硬写路径相同的节点读取时机（先于 trackMotionStart 结算被顶掉的挂起动作），语义不变只是落笔变缓；新动作驱动的参数同豁免
+    // 状态机/摆位参数：实时值偏离节点（打断残留，如菜单摊到一半）时缓动对齐到协议态；与硬写路径相同的节点读取时机（先于 trackMotionStart 结算被顶掉的挂起动作），语义不变只是落笔变缓；新动作驱动与交互参数机属主参数同豁免
     for (const [pid, value] of this.node) {
       const idx = core.getParameterIndex(pid);
-      if (idx < 0 || idx >= core.getParameterCount() || exempt?.has(idx))
+      if (
+        idx < 0 ||
+        idx >= core.getParameterCount() ||
+        exempt?.has(idx) ||
+        extraExemptIdx?.has(idx)
+      )
         continue;
       const from = core.getParameterValueByIndex(idx);
       if (from !== value) entries.push({ idx, from, target: value });

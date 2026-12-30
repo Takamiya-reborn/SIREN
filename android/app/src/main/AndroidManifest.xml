@@ -46,9 +46,12 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
-    <!-- Android 11+ 包可见性：能探测到 Shizuku 才能触发授权流程 -->
+    <!-- Android 11+ 包可见性：探测 Shizuku 与已安装的碧蓝航线客户端（用于读取安装包内置小图） -->
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.bilibili.azurlane" />
+        <package android:name="com.YoStarEN.AzurLane" />
+        <package android:name="com.YoStarJP.AzurLane" />
         <provider android:authorities="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.VIEW" />

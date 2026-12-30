@@ -346,6 +346,10 @@ export class DragOrchestrator {
     return layers.layerEntries(this);
   }
 
+  layerParamIdxSet() {
+    return layers.layerParamIdxSet(this);
+  }
+
   restoreLayer(core) {
     return layers.restoreLayer(this, core);
   }

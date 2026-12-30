@@ -217,6 +217,13 @@ export function createSpineInteraction(
   let disposed = false;
   // 默认骨架皮肤：模板 skeleton_default_skin 缺省时游戏按 "1" 皮肤优先（GetDefaultSkeletonSkin）
   const defaultSkinName = model.skeleton.data.findSkin("1") ? "1" : "default";
+  // 表情层可用性（挂载期探明一次）：数字名表情动画是旧代骨架产物；9.8 重导出的部分新代
+  // 骨架不带（如 wuerlixi，游戏侧 SetAction 同样落空）——此时词条表情整体旁路，不逐词告警
+  const hasExprAnims = model.skeleton.data.animations.some((a) =>
+    /^\d+$/.test(a.name),
+  );
+  if (meta.expression && !hasExprAnims)
+    debug("表情表在册但骨架无数字表情动画（游戏侧同为 no-op），词条表情旁路");
 
   /** 本地坐标下的命中区名（白名单/特殊触点 + 可见性 + 射线口径，见 resolveZoneAt）。 */
   function zoneAt(localX, localY) {
@@ -330,6 +337,10 @@ export function createSpineInteraction(
 
   /** track 1 叠词条表情（multiple_face 偏移后），3s 后复位默认表情并重新武装闲聊定时器 */
   function showExpression(kind) {
+    if (!hasExprAnims) {
+      armIdleTimer();
+      return;
+    }
     const raw = resolveExpression(meta.expression, kind, { intimacy: Infinity });
     const expr = raw ? (state.inAction ? raw : multipFace(raw)) : null;
     if (!expr || expr === "") {

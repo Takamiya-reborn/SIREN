@@ -43,26 +43,9 @@ export function readBundleNames(text) {
     .filter(Boolean);
 }
 
-// name_code.lua 条目行格式 pg.base.name_code[<id>] = { name = "舰名", ... }
-const NAME_CODE_RE =
-  /pg\.base\.name_code\[(\d+)\] = \{\s*name = "((?:[^"\\]|\\.)*)"/g;
-
-/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；文本缺失返回空表。 */
-export function readNameCodes(text) {
-  const codes = new Map();
-  if (!text) return codes;
-  for (const [, id, name] of text.matchAll(NAME_CODE_RE)) {
-    codes.set(id, name.replace(/\\(["\\])/g, "$1"));
-  }
-  return codes;
-}
-
-// 皮肤名中的运行时占位符（游戏按 name_code 表代换舰名），显示名落盘前代换；缺表保留原样
-const NAMECODE_PH_RE = /\{namecode:(\d+)\}/g;
-
-export function resolveNamecode(name, nameCodes) {
-  return name.replace(NAMECODE_PH_RE, (ph, id) => nameCodes.get(id) ?? ph);
-}
+// {namecode:N} 代换与烘焙链同源：实现收敛在 lua/nameCode.js，此处再导出兼容既有引用
+import { readNameCodes, resolveNamecode } from "./lua/nameCode.js";
+export { readNameCodes, resolveNamecode };
 
 // ship_data_statistics.lua 条目行格式 _G.pg.base.ship_data_statistics[<id>] = { ... }
 const STATISTICS_HEAD_RE = /_G\.pg\.base\.ship_data_statistics\[(\d+)\] = \{/g;
@@ -167,6 +150,7 @@ export function templatesFromSharecfg(entries) {
       painting: entry.painting,
       ship_group: entry.ship_group,
       skin_type: entry.skin_type,
+      shop_id: entry.shop_id ? Number(entry.shop_id) || 0 : 0,
       bg: entry.bg,
       change_skin: changeSkin,
     });
@@ -326,6 +310,8 @@ export function buildCatalog(
         ship_group: template.ship_group,
         skin_id: template.id,
       };
+      if (template.shop_id > 0) entry.shop_id = template.shop_id;
+      if (template.skin_type === -1) entry.default_skin = true;
     } else {
       const derived = deriveName(painting, byPainting);
       shipGroup = derived.base?.ship_group;
@@ -378,6 +364,9 @@ export function buildCatalog(
       const l2dExists = (existing.l2d ?? true) || (entry.l2d ?? true);
       if (l2dExists) delete existing.l2d;
       else existing.l2d = false;
+      const shopId = Math.max(existing.shop_id ?? 0, entry.shop_id ?? 0);
+      if (shopId > 0) existing.shop_id = shopId;
+      if (!entry.default_skin) delete existing.default_skin;
       if (entry.changeSkins)
         existing.changeSkins = {
           ...entry.changeSkins,

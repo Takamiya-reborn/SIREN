@@ -2,6 +2,7 @@ package io.github.siren.viewer;
 
 import android.content.ComponentName;
 import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.IBinder;
 import android.util.Base64;
@@ -13,9 +14,17 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.Shizuku.UserServiceArgs;
@@ -33,6 +42,7 @@ public class ShizukuFilePlugin extends Plugin {
     private final List<PluginCall> accessCalls = new ArrayList<>();
     private final AtomicInteger requestSeq = new AtomicInteger(7000);
     private boolean binding;
+    private final Map<String, ZipFile> apkZips = new HashMap<>();
 
     private static final class PendingOp {
         final PluginCall call;
@@ -196,6 +206,115 @@ public class ShizukuFilePlugin extends Plugin {
         });
     }
 
+    /** 枚举已安装游戏 APK（含分包）内指定前缀下的单层资源条目（如 assets/AssetBundles/shipyardicon/） */
+    @PluginMethod
+    public void listApkAssets(PluginCall call) {
+        String pkg = call.getString("pkg");
+        String prefix = call.getString("prefix");
+        if (pkg == null || prefix == null) {
+            call.reject("missing-args");
+            return;
+        }
+        String prefixLower = prefix.toLowerCase(Locale.ROOT);
+        ApplicationInfo ai;
+        try {
+            ai = getContext().getPackageManager().getApplicationInfo(pkg, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            call.reject("package-not-found");
+            return;
+        }
+        List<String> apkPaths = new ArrayList<>();
+        if (ai.publicSourceDir != null) apkPaths.add(ai.publicSourceDir);
+        if (ai.splitPublicSourceDirs != null) {
+            for (String s : ai.splitPublicSourceDirs) {
+                if (s != null) apkPaths.add(s);
+            }
+        }
+        JSArray apks = new JSArray();
+        JSArray entries = new JSArray();
+        synchronized (apkZips) {
+            for (String apkPath : apkPaths) {
+                try {
+                    ZipFile zf = getOrOpenApk(apkPath);
+                    int apkIdx = apks.length();
+                    apks.put(apkPath);
+                    Enumeration<? extends ZipEntry> en = zf.entries();
+                    while (en.hasMoreElements()) {
+                        ZipEntry ze = en.nextElement();
+                        if (ze.isDirectory()) continue;
+                        String full = ze.getName();
+                        if (!full.toLowerCase(Locale.ROOT).startsWith(prefixLower)) continue;
+                        String rel = full.substring(prefix.length());
+                        if (rel.isEmpty() || rel.indexOf('/') >= 0 || rel.endsWith("_hx")) continue;
+                        JSArray row = new JSArray();
+                        row.put(rel);
+                        row.put(apkIdx);
+                        row.put(full);
+                        entries.put(row);
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("SIREN", "listApkAssets 跳过 " + apkPath + ": " + e.getMessage());
+                }
+            }
+        }
+        JSObject out = new JSObject();
+        out.put("apks", apks);
+        out.put("entries", entries);
+        call.resolve(out);
+    }
+
+    /** 读取已打开游戏 APK 内的单个资源条目字节（base64 返回） */
+    @PluginMethod
+    public void readApkAsset(PluginCall call) {
+        String apkPath = call.getString("apkPath");
+        String entryName = call.getString("entryName");
+        if (apkPath == null || entryName == null) {
+            call.reject("missing-args");
+            return;
+        }
+        synchronized (apkZips) {
+            ZipFile zf = apkZips.get(apkPath);
+            if (zf == null) {
+                call.reject("apk-not-opened");
+                return;
+            }
+            ZipEntry ze = zf.getEntry(entryName);
+            if (ze == null) {
+                call.reject("entry-not-found");
+                return;
+            }
+            try (InputStream is = zf.getInputStream(ze)) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.max(4096, (int) ze.getSize()));
+                byte[] buf = new byte[16384];
+                for (int n; (n = is.read(buf)) > 0; ) bos.write(buf, 0, n);
+                JSObject out = new JSObject();
+                out.put("base64", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
+                call.resolve(out);
+            } catch (Exception e) {
+                call.reject("read-apk-failed", e.getMessage(), e);
+            }
+        }
+    }
+
+    private ZipFile getOrOpenApk(String apkPath) throws Exception {
+        ZipFile zf = apkZips.get(apkPath);
+        if (zf != null) return zf;
+        zf = new ZipFile(apkPath);
+        apkZips.put(apkPath, zf);
+        return zf;
+    }
+
+    private void closeApkZips() {
+        synchronized (apkZips) {
+            for (ZipFile zf : apkZips.values()) {
+                try {
+                    zf.close();
+                } catch (Exception ignored) {}
+            }
+            apkZips.clear();
+        }
+    }
+
     // ---------------------------------------------------------------- 桥生命周期
 
     /** 桥就绪即执行；未就绪则入队并触发授权/绑定链，拒绝授权时统一回收 */
@@ -275,7 +394,8 @@ public class ShizukuFilePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        // 授权/桥队列里的调用随页面销毁释放
+        // 授权/桥队列里的调用随页面销毁释放，并关闭缓存的游戏 APK 句柄
+        closeApkZips();
         drainAccess("page-destroyed");
         drainPending("page-destroyed");
         super.handleOnDestroy();

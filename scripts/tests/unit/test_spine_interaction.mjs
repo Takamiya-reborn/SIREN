@@ -301,6 +301,7 @@ function stubModel(animations) {
     spineData: { animations: animations.map((n) => ({ name: n })), skins: [] },
     skeleton: {
       data: {
+        animations: animations.map((n) => ({ name: n })),
         findAnimation: (n) => (animSet.has(n) ? { name: n } : null),
         findSkin: () => null,
       },
@@ -452,4 +453,39 @@ test("命中解析：PaintingTouchParts 触区在白名单外同样可命中（�
     resolveZoneAt({ "2": rect1 }, null, { idleName: "normal", skin: undefined }, 0, 0),
     "2",
   );
+});
+
+test("死配置旁路：表情表在册但骨架无数字表情动画 → 词条表情静默旁路", () => {
+  const lines = [];
+  const meta = {
+    hitAreas: { "1": rect1 },
+    expression: { kinds: { touch2: "2", main_6: "4" }, mainCount: 8 },
+  };
+  // 骨架只有 normal（9.8 新代导出如 wuerlixi，游戏侧 SetAction 同样落空）
+  const model = stubModel(["normal"]);
+  const interact = createSpineInteraction({}, meta, model, {
+    idleName: "normal",
+    skinName: "default",
+    debug: (l) => lines.push(l),
+  });
+  // 挂载期提示恰一次
+  assert.equal(lines.filter((l) => l.includes("词条表情旁路")).length, 1);
+  // 词条触发：无 track 1 落笔、无逐词告警
+  assert.equal(interact.triggerKind("main_6"), true);
+  assert.equal(model.state.calls.some((c) => c.track === 1), false);
+  assert.equal(lines.filter((l) => l.includes("不存在")).length, 0);
+  interact.dispose(); // 收闲聊定时器（mainCount 在册会武装 30s 闲聊）
+  // 旧代皮肤（数字动画在册）不受影响：表情照常落 track 1
+  const okModel = stubModel(["2", "normal"]);
+  const okInteract = createSpineInteraction({}, meta, okModel, {
+    idleName: "normal",
+    skinName: "default",
+    debug: () => {},
+  });
+  assert.equal(okInteract.triggerKind("touch2"), true);
+  assert.equal(
+    okModel.state.calls.some((c) => c.track === 1 && c.name === "2"),
+    true,
+  );
+  okInteract.dispose(); // 收表情复位定时器（触发后 3s 复位链会重新武装闲聊定时器）
 });

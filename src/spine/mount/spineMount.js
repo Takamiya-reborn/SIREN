@@ -11,15 +11,15 @@
 import { Container, Loader, MIPMAP_MODES } from "pixi.js";
 import { Spine, SpineParser } from "@pixi-spine/all-4.1";
 import {
-  applyTextureQuality,
-  getRenderQuality,
-} from "../../stage/renderQuality.js";
-import {
   fetchJson,
   fetchJsonStrict,
   metaSibling,
   modelDir,
 } from "../../platform/assets.js";
+import {
+  applyTextureQuality,
+  getQuality,
+} from "../../stage/stageQuality.js";
 import { expressionOverlays } from "../expressions.js";
 import { createSpineInteraction } from "../interaction.js";
 import { playUnlockVideo, probeUnlockVideo } from "../videoOverlay.js";
@@ -69,7 +69,8 @@ async function mountSpineInner(ctx, url, variantOverride) {
   // pixi-spine 的 ESM 在 import 时自动把解析中间件注册进 Loader 全局插件表
   //（all-4.1 的 loader-4.1 尾部 registerLoaderPlugin），此处不再手动挂载——重复注册会让
   // 同一资源跑两遍中间件，第二次 add 同名 atlas 资源时抛 "already exists" 打断加载链
-  // 加载期收集全部图集页 baseTexture：揭幕闸门等待期逐帧预上传 GPU，同时留给画质切档刷新各向异性
+  // 加载期收集全部图集页 baseTexture：揭幕闸门等待期逐帧预上传 GPU（见闸门循环），
+  // 同时留给画质切档的原地刷新（applyQuality 经 ctx._spineTextures 遍历）
   const atlasTextures = [];
   ctx._spineTextures = atlasTextures;
   const loadVariant = async (variant) => {
@@ -94,14 +95,9 @@ async function mountSpineInner(ctx, url, variantOverride) {
             "[spine] 嵌套 clip 剔除",
             pruned.map((p) => `${p.skin}#${p.slot}/${p.name}`).join(", "),
           );
-        const quality = getRenderQuality();
-        const isMobile = typeof url === "string" && url.startsWith("siren://");
         for (const page of res.spineAtlas?.pages ?? []) {
           if (page.baseTexture) {
-            applyTextureQuality(page.baseTexture, quality, {
-              isMobile,
-              mipmapModes: MIPMAP_MODES,
-            });
+            applyTextureQuality(page.baseTexture, getQuality(), { mipmapModes: MIPMAP_MODES });
             atlasTextures.push(page.baseTexture);
           }
         }

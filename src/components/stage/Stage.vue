@@ -1,19 +1,16 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { installMotionPatches } from '../../l2d/motion/patches'
 import { createCamera } from '../../stage/camera'
 import { createActions } from '../../l2d/motion/actions'
 import { createGestures } from '../../stage/gestures'
 import { mountModel } from '../../stage/mount.js'
 import HudPanel from '../hud/HudPanel.vue'
+import SettingsDialog from '../SettingsDialog.vue'
 import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
 import { usePersistedFlag } from './usePersistedFlag.js'
-import {
-  getQualityPreset,
-  getRenderQuality,
-  setRenderQuality,
-} from '../../stage/renderQuality.js'
+import { getQuality, setQuality } from '../../stage/stageQuality.js'
+import { getQualityPreset } from '../../stage/renderQuality.js'
 
 const props = defineProps({
   modelUrl: { type: String, required: true },
@@ -28,6 +25,8 @@ const status = ref('正在初始化舞台…')
 const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
+// 交互框关闭子开关（设置面板持久化）：开 = 交互点照显但不画网格判定框，点与标签保留
+const hideZones = usePersistedFlag('l2d.hideZones', false)
 // 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
@@ -38,18 +37,15 @@ const showDebug = ref(false)
 // 注入面板独立于调试信息开关；默认关闭
 const showInject = ref(false)
 const hud = ref(null)
-// 锁帧开关：默认高帧率（显示器刷新率），拖拽手感异常等问题出现时手动锁 60fps
-// 复刻游戏节拍；localStorage 持久化。模型 autoUpdate 挂在 Ticker.shared，锁帧要两个 ticker 一起盖
-const lockFrame = usePersistedFlag('l2d.lockFrame', false)
-// 渲染画质档位（low 流畅 / high 高清 / ultra 超清）：默认流畅低占用，localStorage 持久化
-const renderQuality = ref(getRenderQuality())
-const qualitySwitching = ref(false)
-function selectQuality(quality) {
-  if (qualitySwitching.value) return
-  renderQuality.value = setRenderQuality(quality)
-}
-// 隐藏 dev 功能：收起工具栏 dev 按钮与调试/注入面板（非开发者的测试员/用户用）；交互点供测试者使用，不随之隐藏
-const hideDev = usePersistedFlag('l2d.hideDev', false)
+// 渲染画质档位（stageQuality.js 四档：标准/高清/超清/极致）：ref 与模块级档位互为镜像（挂载链读模块），
+// watch 落 setQuality 持久化；切档原地刷新走 lifecycle.applyQuality
+const renderQuality = ref(getQuality())
+watch(renderQuality, (q) => setQuality(q))
+// 开发者模式：显示工具栏 dev 按钮（调试信息/注入）与调试/注入面板；默认关，
+// 非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
+const devMode = usePersistedFlag('l2d.devMode', false)
+// 设置面板（居中模态）开合
+const settingsOpen = ref(false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
 const fps = ref(0)
 // 形态切换黑幕（App 对缺换出动画方向的黑屏补偿）：ctx._curtain 由挂载总入口消费
@@ -64,8 +60,8 @@ const ctx = createStageContext({
   emit,
 })
 
-// 动作库补丁（渐变归零 / Meta.Loop / idle 确定性选支）：安装一次，读 ctx
-installMotionPatches(ctx)
+// 动作库补丁不在此安装：它静态依赖 L2D 库，安装挪进挂载路径（stageLifecycle.mount），
+// 保持 L2D 库整体在异步 chunk（目录页首包不含它）
 // 黑幕桥：挂载链经 ctx 撤幕，App 经 stage.curtain 置幕
 ctx._curtain = (on) => (curtainOn.value = on)
 // 取景适配与动作播放 API
@@ -74,26 +70,31 @@ const actions = createActions(ctx)
 ctx.actions = actions
 const gestures = createGestures(ctx)
 
-// 舞台生命周期（pixi app/指针监听/ticker 装配/销毁），锁帧与画质 watch 在此之后接线
+// 舞台生命周期（pixi app/指针监听/ticker 装配/销毁），画质 watch 在此之后接线
 const lifecycle = createStageLifecycle({
   ctx,
   canvasHost,
   gestures,
   showHints,
+  hideZones,
   showRipple,
   showRing,
-  lockFrame,
   renderQuality,
   fps,
+  devMode,
+  showDebug,
+  showInject,
   modelUrl: () => props.modelUrl,
 })
-watch(lockFrame, () => lifecycle.applyFrameLock())
+// 切档：默认原地刷新（applyQuality）；移动端特化——跨越 ASTC 直通 ↔ GPU 解码边界时
+// 纹理上传路径不同，须干净重建舞台（桌面无 ASTC 分层，永不走 remount 分支）
+const qualitySwitching = ref(false)
 watch(renderQuality, async (next, prev) => {
   const isMobile = typeof props.modelUrl === 'string' && props.modelUrl.startsWith('siren://')
-  const prevDecode = getQualityPreset(prev, { isMobile }).astcDecodeToRgba
-  const nextDecode = getQualityPreset(next, { isMobile }).astcDecodeToRgba
-  // 移动端跨越 ASTC 直通 ↔ GPU 解码边界时需重建上下文与着色器，其余档位原地秒切
+  const prevDecode = getQualityPreset(prev).astcDecodeToRgba
+  const nextDecode = getQualityPreset(next).astcDecodeToRgba
   if (isMobile && prevDecode !== nextDecode) {
+    if (qualitySwitching.value) return
     console.info(`[quality] ${prev}→${next}（remount）`)
     status.value = '正在切换画质…'
     qualitySwitching.value = true
@@ -181,11 +182,16 @@ defineExpose({
     <!-- 形态切换黑幕：缺换出动画方向的换挂遮罩（黑屏再亮起），见 curtain expose -->
     <div class="curtain" :class="{ on: curtainOn }" />
     <HudPanel :hud="hud" :show-hints="showHints" :show-debug="showDebug" :show-inject="showInject"
-      :show-ripple="showRipple" :show-ring="showRing" :lock-frame="lockFrame" :render-quality="renderQuality"
-      :hide-dev="hideDev" :fps="fps" @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
-      @toggle-inject="showInject = !showInject" @toggle-ripple="showRipple = !showRipple"
-      @toggle-ring="showRing = !showRing" @toggle-lockframe="lockFrame = !lockFrame"
-      @select-quality="selectQuality" @toggle-hidedev="hideDev = !hideDev" @reset="actions.resetInteraction()" />
+      :dev-mode="devMode" :fps="fps"
+      @toggle-hints="showHints = !showHints" @toggle-debug="showDebug = !showDebug"
+      @toggle-inject="showInject = !showInject"
+      @toggle-devmode="devMode = !devMode" @open-settings="settingsOpen = true"
+      @reset="actions.resetInteraction()" />
+    <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones" :show-ripple="showRipple"
+      :show-ring="showRing" :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
+      @toggle-hidezones="hideZones = !hideZones" @toggle-showripple="showRipple = !showRipple"
+      @toggle-showring="showRing = !showRing"
+      @select-quality="renderQuality = $event" @close="settingsOpen = false" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>
 </template>

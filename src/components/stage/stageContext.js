@@ -20,6 +20,8 @@ export function createStageContext({ status, currentMotion, hud, fill, emit }) {
     hintsCtl: null,
     actions: null,
     camera: null,
+    // 帧耗时剖析（stage/frameStats.js）：ticker 回调与渲染包装分段写入，HUD 调试面板读数
+    frameStats: null,
     oathRing: null,
     // 取景微调（HUD 注入面板三轴，L2D 与 spine 都吃）：zoom 乘在相机适配系数上，
     // offX/offY 是视口宽/高比例的平移量；camera.fitModel 消费，set 后重适配

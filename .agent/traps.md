@@ -23,6 +23,11 @@
 - 皮肤加载偏小/裁切/位置错（老皮肤尤甚）→ 两条已知根因：l2d.json 缺失连带 live2d_offset 丢失，取景退回 ROI 拟合（烘焙解耦见 extract.md）；或主页容器位移层缺失（mellow 主题二级位移，见 runtime.md 取景链）。窗口露出画布矩形边界 → 全局 fill 缩放（游戏语义 fill=1）或按高适配宽窗口越出画布；按宽适配 + fill=1 下任意宽高比不露边。
 - 半身像老皮肤（mingshi 等）站位异常 → 容器 y 走半身公式且随视口宽高比变，不是常量位移（runtime.md 取景链）。
 
+## 渲染 / 舞台类
+
+- 锁 60fps 在高刷屏（60/120/144Hz 等）出现帧步进抖动、节奏忽快忽慢 → pixi v6 ticker 节流判据对帧间隔做**整毫秒截断**（@pixi/ticker update：`(currentTime - _lastFrame) | 0` 与 `_minElapsedMS` 比较，`_lastFrame = now - delta % _minElapsedMS` 相位反馈）：锁 60（minElapsed 16.667ms）时两格 vsync 间隔 16.67 截断为 16 过不了判据，帧距锁进 3 格 vsync——60Hz 屏掉到 30fps、120Hz 屏掉到 40fps 的稳定吸引子，浏览器时间戳抖动让节奏在两吸引子间跳变。根治 = minElapsed ≤ 16ms 让两格间隔恒过判据，maxFPS **63** 是唯一满足的整数档（stageLifecycle.js `applyFrameLock()`，v7 改写该判据前唯一解）；跳帧时 deltaMS 仍为真实流逝时间，dt 语义不变。
+- 模型 update 与渲染分属两条 ticker 是正常架构，别当 bug 排查：模型 update 挂 `Ticker.shared`（pixi-live2d-display autoUpdate 注册），渲染/HUD/机器步进挂 `app.ticker`（Application `sharedTicker` 默认 false，两条独立 rAF）；同 maxFPS 下周期一致，相位错开 = 每渲染帧之间恰一次 update，无害——不需要也不应该去同步两者的 `_lastFrame`（私有 API）。
+
 ## 交互 / 触点类
 
 - 状态触发面板只有动作组清单、没有游戏词条按钮 → 皮肤缺 `<id>.profile.json`（三张源表皆缺或旧产物），面板回退动作组清单；设备在线跑 `pull_bundles.js --index`（拉 scripts64/sharecfgdata）后重烘焙即恢复词条清单（滤网语义见 profile.md）。
