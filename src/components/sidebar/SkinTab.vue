@@ -1,11 +1,11 @@
 <script setup>
 import { toRef } from 'vue'
-import { ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
+import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
 
 const props = defineProps({
-  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
+  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d, shopId, defaultSkin }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL，shopId 为商城上架计数器（排序用，可缺省），defaultSkin 为初始立绘标记（可缺省） */
   tabs: { type: Array, required: true },
   /** v-model：当前选中项 id */
   modelValue: { type: String, default: '' },
@@ -23,6 +23,8 @@ const open = defineModel('open', { type: Boolean, default: false })
 const {
   query,
   filtered,
+  sortMode,
+  setSort,
   STATE_FILTERS,
   stateFilter,
   counts,
@@ -74,6 +76,18 @@ const vRoll = {
           <input v-model="query" type="text" placeholder="搜索皮肤…" spellcheck="false" />
           <button v-if="query" class="clear" type="button" title="清空搜索" @click="query = ''">
             <X :size="14" />
+          </button>
+        </div>
+        <!-- 排序分段选择器：两档都常驻可见，激活段高亮（比单钮切换少一次记忆负担） -->
+        <div class="sort-seg" role="group" aria-label="排序方式">
+          <button :class="{ on: sortMode === 'newest' }" type="button"
+            title="按商城上架序从新到旧（无上架记录的排后面）" @click="setSort('newest')">
+            <ArrowDownWideNarrow :size="14" />
+            <span>最新</span>
+          </button>
+          <button :class="{ on: sortMode === 'name' }" type="button" title="按目录名称序" @click="setSort('name')">
+            <ArrowDownAZ :size="14" />
+            <span>名称</span>
           </button>
         </div>
         <button class="filter-toggle" :class="{ on: showFilters || filterActive }" type="button" title="状态与阵营筛选"
@@ -413,6 +427,44 @@ const vRoll = {
 .chip.on .dot.cached,
 .chip.on .dot.remote {
   border-color: rgba(0, 0, 0, 0.55);
+}
+
+/* 排序分段选择器：与筛选开关同高同圆角，两段共享一个胶囊壳，激活段实底反白 */
+.sort-seg {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: #1c1c23;
+  overflow: hidden;
+}
+
+.sort-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  color: #8a8a93;
+  font: 600 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.sort-seg button + button {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sort-seg button:hover {
+  color: #e8e8ee;
+}
+
+.sort-seg button.on {
+  background: rgba(79, 192, 141, 0.14);
+  color: #4fc08d;
 }
 
 /* 筛选开关：与搜索框同圆角的方块，实底不透出模型画面；展开或生效时高亮主题色 */

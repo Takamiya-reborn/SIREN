@@ -234,13 +234,16 @@ const tabs = computed(() =>
       // 舰种显示名（type 码经常量表映射）：卡片舰名后缀，未收录码不缀
       typeLabel: typeLabel(e.type),
       thumb: thumbs.value.get(e.painting) ?? null,
+      // 上架计数器与初始立绘标记：「最新」排序数据源（目录未重生成时两值缺省，排序退化为名称序）
+      shopId: e.shop_id ?? 0,
+      defaultSkin: !!e.default_skin,
       // 形态标记：ani=有 spine 版本，img=纯静态立绘；l2d 缺省真（目录条目缺省来自 live2d 索引）；alt=双形态另一侧 bundle 名
       ani: e.ani ?? false,
       l2d: e.l2d ?? true,
       img: e.img ?? false,
       alt: e.altPaintings?.[0] ?? null,
     }))
-    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null })),
+    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null, shopId: 0, defaultSkin: false })),
 )
 
 const stageRef = ref(null)

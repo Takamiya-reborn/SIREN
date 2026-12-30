@@ -1,11 +1,46 @@
-/** 侧栏皮肤清单筛选状态（消费方 SkinTab.vue）：搜索关键字 + 状态/形态/阵营三层档位叠加。 */
-import { computed, ref } from "vue";
+/** 侧栏皮肤清单筛选与排序状态（消费方 SkinTab.vue）：搜索关键字 + 状态/形态/阵营三层档位叠加 + 最新/名称排序。 */
+import { computed, ref, watch } from "vue";
 import { CAMP_ORDER } from "../../catalog.js";
 
+export const SORT_STORAGE_KEY = "l2d.skinSort";
+
+function readSavedSort() {
+  try {
+    const v = globalThis.localStorage?.getItem(SORT_STORAGE_KEY);
+    return v === "name" || v === "newest" ? v : "newest";
+  } catch {
+    return "newest";
+  }
+}
+
+/** 按商城上架序从新到旧比较（不是发布时间序——游戏侧不维护皮肤上架/发布时间，
+ * shop_id 是商城首次上架计数器，活动/婚纱皮无上架记录、复刻不影响首上架号，这是
+ * 数据边界内的妥协而非伪精确）：有 shopId 的商城皮肤倒序在前，无 shopId 的婚纱/
+ * 活动皮次之，初始立绘殿后；同级保持调用方的稳定序（名称序） */
+export function compareByNewest(a, b) {
+  const sa = a.shopId || 0;
+  const sb = b.shopId || 0;
+  if (sa !== sb) return sb - sa;
+  const da = a.defaultSkin ? 1 : 0;
+  const db = b.defaultSkin ? 1 : 0;
+  return da - db;
+}
+
 /**
- * @param tabs SkinTab 条目数组（[{ id, label, state, camp, character, thumb, ani, l2d }]）
+ * @param tabs SkinTab 条目数组（[{ id, label, state, camp, character, thumb, ani, l2d, shopId, defaultSkin }]）
  */
 export function useSkinFilters(tabs) {
+  /** 排序模式：newest=按上架时间从新到旧（默认），name=按目录名称序；localStorage 持久化 */
+  const sortMode = ref(readSavedSort());
+  watch(sortMode, (v) => {
+    try {
+      globalThis.localStorage?.setItem(SORT_STORAGE_KEY, v);
+    } catch {}
+  });
+  function setSort(mode) {
+    if (mode === "newest" || mode === "name") sortMode.value = mode;
+  }
+
   /** 按显示名、皮肤所属角色（舰名）或皮肤代号（id）子串过滤（不区分大小写），叠加类型/状态/阵营档；全量目录下代号也能定位 */
   const query = ref("");
   const filtered = computed(() => {
@@ -40,6 +75,10 @@ export function useSkinFilters(tabs) {
             .toLowerCase()
             .includes(q),
       );
+    }
+    // 最新排序在筛选之后叠加：Array.sort 稳定，同级保持名称预处理序
+    if (sortMode.value === "newest") {
+      list = [...list].sort(compareByNewest);
     }
     return list;
   });
@@ -121,6 +160,8 @@ export function useSkinFilters(tabs) {
   return {
     query,
     filtered,
+    sortMode,
+    setSort,
     STATE_FILTERS,
     stateFilter,
     counts,

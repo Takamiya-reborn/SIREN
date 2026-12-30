@@ -99,6 +99,7 @@ export function templatesFromSharecfg(entries) {
       painting: entry.painting,
       ship_group: entry.ship_group,
       skin_type: entry.skin_type,
+      shop_id: entry.shop_id ? Number(entry.shop_id) || 0 : 0,
       bg: entry.bg,
       change_skin: changeSkin,
     });
@@ -258,6 +259,11 @@ export function buildCatalog(
         ship_group: template.ship_group,
         skin_id: template.id,
       };
+      // 商城上架计数器（shop_id 降序 ≈ 上架时间从新到旧，游戏侧无上架时间字段）：
+      // 侧栏「最新」排序的数据源；非商城皮肤（婚纱/活动赠送等）无此字段
+      if (template.shop_id > 0) entry.shop_id = template.shop_id;
+      // 初始立绘（skin_type -1）：最新排序里殿后的锚
+      if (template.skin_type === -1) entry.default_skin = true;
     } else {
       const derived = deriveName(painting, byPainting);
       shipGroup = derived.base?.ship_group;
@@ -310,6 +316,10 @@ export function buildCatalog(
       const l2dExists = (existing.l2d ?? true) || (entry.l2d ?? true);
       if (l2dExists) delete existing.l2d;
       else existing.l2d = false;
+      // 双形态合并取两侧较新的上架记录（max）；default_skin 要求两侧都是初始立绘才保留
+      const shopId = Math.max(existing.shop_id ?? 0, entry.shop_id ?? 0);
+      if (shopId > 0) existing.shop_id = shopId;
+      if (!entry.default_skin) delete existing.default_skin;
       if (entry.changeSkins)
         existing.changeSkins = {
           ...entry.changeSkins,
