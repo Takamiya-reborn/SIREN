@@ -1,6 +1,13 @@
 /** L2D 挂载链：Live2DModel.from -> 依序装配氛围层、交互状态机、拖拽参数机 -> 初始 idle -> 取景适配 -> 揭幕。写回 ctx.model / ctx.runtime / ctx.orch / ctx.l2dOffset / ctx.fades。揭幕闸门/揭幕序列在 reveal.js、锚点取证与帧探针在 diagnostics.js。 */
 import { Live2DModel } from "pixi-live2d-display/cubism4";
+import { MIPMAP_MODES } from "pixi.js";
 import { fetchJson, metaSibling } from "../../platform/assets.js";
+import {
+  applyClippingMaskSize,
+  applyTextureQuality,
+  getQuality,
+  resolveClippingMaskSize,
+} from "../../stage/stageQuality.js";
 import { installColorPatch } from "../fx/colorPatches";
 import { installPalette } from "../fx/palette";
 import { loadAmbient } from "../fx/ambient";
@@ -66,6 +73,17 @@ export async function mountL2dModel(ctx, url) {
     return;
   }
   ctx.model = model;
+  // 按当前画质档位提升 Cubism 遮罩离屏缓冲（库默认 256×256，眼部/发丝遮罩易呈锯齿）并应用贴图各向异性/mipmap
+  {
+    const gl = ctx.app?.renderer?.gl;
+    applyClippingMaskSize(
+      model.internalModel,
+      resolveClippingMaskSize(getQuality(), gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 4096),
+    );
+    for (const tex of model.textures ?? []) {
+      applyTextureQuality(tex?.baseTexture, getQuality(), { mipmapModes: MIPMAP_MODES });
+    }
+  }
   // 库默认呼吸层（CubismBreath：AngleX ±7.5 / AngleY ±4 / AngleZ ±5 / BodyAngleX ±2 / ParamBreath ±0.5 正弦逐帧叠加）是查看器库层私货：
   // 游戏 C# 组件清单只有 EyeBlink/HarmonicMotion/Look/Motion/Physics/Pose/Expression/Mouth 控制器，无 Breath——
   // 头部角度参数在动作里直接键控形变链（如 idle5 恒持 AngleZ=20 的肩颈形变），呼吸正弦逐帧把键控值推出范围，姿态周期性偏离游戏
