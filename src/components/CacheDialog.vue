@@ -6,8 +6,14 @@ import {
   closeCacheManager,
   removeCachedSkin,
 } from '../mobile/cacheManager.js'
-import { formatBytes } from '../mobile/updater.js'
 import { isOfflineMode } from '../mobile/manifest.js'
+
+function formatBytes(bytes) {
+  if (!bytes) return ''
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
 
 const skinCount = computed(() => cacheState.items.filter((i) => !i.isChangeSkin).length)
 const totalLabel = computed(() => formatBytes(cacheState.totalSize) || '0 KB')
