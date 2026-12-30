@@ -18,6 +18,7 @@ import {
   packAstcTexture,
 } from "./core/texture.js";
 import { readTemplateByPainting } from "../lua/lua.js";
+import { readNameCodes, resolveNamecode } from "../lua/nameCode.js";
 import { extractL2d } from "./l2d/extract.js";
 import {
   isImageBundle,
@@ -64,11 +65,16 @@ function makeEmitImage(textureMode, pngEncode) {
   };
 }
 
-// 皮肤显示名：模板文本查 painting（bundle 名全小写），查不到回退空串由各烘焙层回退 painting 名
-function displayNameFromTemplate(templateText, modelId) {
+// 皮肤显示名：模板文本查 painting（bundle 名全小写），查不到回退空串由各烘焙层回退 painting 名；
+// {namecode:N} 占位符按 name_code 设备直解文本代换（共用模板皮肤的名字字段），缺表保留原样
+function displayNameFromTemplate(lua, modelId) {
+  const templateText = lua?.shipSkinTemplate;
   if (!templateText) return "";
   try {
-    return readTemplateByPainting(templateText, modelId).name;
+    return resolveNamecode(
+      readTemplateByPainting(templateText, modelId).name,
+      readNameCodes(lua?.nameCode ?? null),
+    );
   } catch {
     return "";
   }
@@ -191,7 +197,7 @@ export async function extractSkin(opts) {
         id,
         bundle,
         bundle,
-        displayNameFromTemplate(lua?.shipSkinTemplate, id),
+        displayNameFromTemplate(lua, id),
         {
           sink: (rel, bytes) => sink(dir, rel, bytes),
           emitImage,
@@ -220,7 +226,7 @@ export async function extractSkin(opts) {
       id,
       bundle,
       resBundle,
-      displayNameFromTemplate(lua?.shipSkinTemplate, id),
+      displayNameFromTemplate(lua, id),
       {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         emitImage,
@@ -270,7 +276,7 @@ export async function extractSkin(opts) {
       partBundles,
       faceBundle,
       bgBundle,
-      displayNameFromTemplate(lua?.shipSkinTemplate, id),
+      displayNameFromTemplate(lua, id),
       {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         pngEncode,
@@ -296,7 +302,7 @@ export async function extractSkin(opts) {
     const meta = await bakeImage(
       id,
       bundle,
-      displayNameFromTemplate(lua?.shipSkinTemplate, id),
+      displayNameFromTemplate(lua, id),
       {
         sink: (rel, bytes) => sink(dir, rel, bytes),
         emitImage,
