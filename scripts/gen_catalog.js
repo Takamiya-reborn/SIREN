@@ -32,6 +32,7 @@ import { compareSkinNames } from "./dev/models.js";
 import { readDependenciesManifest } from "./pull_bundles.js";
 import { loadDeviceLuaTexts } from "./lua/sources.js";
 import { decodeSharecfg } from "./lua/sharecfg.js";
+import { readNameCodes, resolveNamecode } from "./lua/nameCode.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 设备 sharecfgdata bundle 缓存（pull_bundles.js --index 拉回，镜像设备目录布局）
@@ -75,28 +76,6 @@ function readBundleNames(path) {
     .split("\n")
     .map((line) => (line.split(",")[0] ?? "").replace(/^live2d\//, "").trim())
     .filter(Boolean);
-}
-
-// name_code.lua 条目行格式 pg.base.name_code[<id>] = { name = "舰名", ... }
-const NAME_CODE_RE =
-  /pg\.base\.name_code\[(\d+)\] = \{\s*name = "((?:[^"\\]|\\.)*)"/g;
-
-/** 解析 {namecode:N} 占位符代换表（如弗莱彻级/雷级共用模板的舰名）；设备直解文本
- * （scripts64 luabuilds 渲染）缺失时返回空表，占位符保留原样。 */
-function readNameCodes(deviceText = null) {
-  if (!deviceText) return new Map();
-  const codes = new Map();
-  for (const [, id, name] of deviceText.matchAll(NAME_CODE_RE)) {
-    codes.set(id, name.replace(/\\(["\\])/g, "$1"));
-  }
-  return codes;
-}
-
-// 皮肤名中的运行时占位符（游戏按 name_code 表代换舰名），显示名落盘前代换；缺表保留原样
-const NAMECODE_PH_RE = /\{namecode:(\d+)\}/g;
-
-function resolveNamecode(name, nameCodes) {
-  return name.replace(NAMECODE_PH_RE, (ph, id) => nameCodes.get(id) ?? ph);
 }
 
 // 设备直解：decodeSharecfg 产物（id -> 表对象 Map，插入序 = 文件序）-> 与
