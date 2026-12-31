@@ -1,6 +1,24 @@
 /** 揭幕时序（形态切换闸门 + 揭幕序列）：L2D 与 spine 两条挂载链共用。 */
 
 /**
+ * 冷启动揭幕贴图预上传：刷新首挂没有旧模型可看的换出窗口可摊，逐帧传一张
+ * 避免揭幕首帧一次性 texImage2D 全部 4096 级纹理（单帧几十毫秒的大坑）。
+ * 传完自停；__preuploaded 标记供 waitRevealGate 去重（形态切换时两条上传通路并存）。
+ */
+export function startTexturePreupload(app, model, stale) {
+  const textures = model.textures ?? [];
+  let idx = 0;
+  const step = () => {
+    if (stale() || idx >= textures.length) return;
+    const tex = textures[idx++];
+    tex.__preuploaded = true;
+    app.renderer.texture.updateTexture(tex.baseTexture ?? tex);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/**
  * 形态切换的揭幕闸门（App 经 stage.holdReveal 置位）：目标形态在换出动画播放期间
  * 并行装配，装配完成后在此等换出播完（App releaseReveal 放行）再起播换入组与揭幕，
  * 换入动画揭幕瞬间起播，两段动画之间无加载空窗。等待期旧模型照常逐帧渲染。
@@ -24,7 +42,9 @@ export async function waitRevealGate(
       return false;
     }
     const tex = getTex(model)[texIdx];
-    if (tex) app.renderer.texture.updateTexture(tex.baseTexture ?? tex);
+    // startTexturePreupload 已传过的跳过（标记在传前落，不会重复传）
+    if (tex && !tex.__preuploaded)
+      app.renderer.texture.updateTexture(tex.baseTexture ?? tex);
     texIdx++;
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
@@ -96,6 +116,9 @@ export function scheduleReveal(
           });
         }
         if (ctx.model) ctx.model.visible = true;
+        console.info(
+          `[perf] 揭幕（模型可见）页面时点 ${Math.round(performance.now())}ms`,
+        );
         ctx.status.value = "";
       };
       reveal();

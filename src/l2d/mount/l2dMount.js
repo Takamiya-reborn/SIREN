@@ -14,7 +14,11 @@ import { loadAmbient } from "../fx/ambient";
 import { DragOrchestrator, loadL2dConfig } from "../dragmachine";
 import { InteractionRuntime, loadInteraction, meshHitTest } from "../interaction";
 import { snapshotAfterMotion } from "../motion/diff";
-import { waitRevealGate, scheduleReveal } from "../../stage/reveal.js";
+import {
+  waitRevealGate,
+  scheduleReveal,
+  startTexturePreupload,
+} from "../../stage/reveal.js";
 import { maybeAnchorSweep, installFrameProbe } from "./diagnostics.js";
 
 /**
@@ -60,13 +64,23 @@ export async function mountL2dModel(ctx, url) {
   // 上一轮换出定格随挂载终结：新模型的 FinishAction→changeActionIdle 链恢复正常；
   // 换出动画并行加载期（_revealHold）旧模型的 change_out 还在播，定格窗口保持到闸门放行
   if (!ctx._revealHold) ctx._holdPose = null;
+  // 元数据预取批次与模型加载并行：fades/interaction/profile/l2d.json 与模型实例无依赖，
+  // 串行 await 只是白叠网络往返（makesi_2 的 interaction.json 4.5MB，串行段吃 hundreds ms）；
+  // ambient 要 settings（模型实例在场才有）保持 from 之后取
+  const dataBatch = Promise.all([
+    fetchJson(metaSibling(url, "fades.json")),
+    loadInteraction(url),
+    fetchJson(metaSibling(url, "profile.json")),
+    loadL2dConfig(url),
+  ]);
   const model = await Live2DModel.from(url, {
     autoInteract: false,
     idleMotionGroup: "idle", // 本项目 idle 组为小写（Cubism 默认是 "Idle"）
   });
-  // 加载耗时埋点：from 含 moc3 解析+贴图下载与解码（切换慢时对照此行与网络面板定位）
+  // 加载耗时埋点：from 含 moc3 解析+贴图下载与解码（切换慢时对照此行与网络面板定位）；
+  // 绝对时间相对刷新起点，与启动链其他 [perf] 行同轴对照
   console.info(
-    `[perf] L2D 模型加载 ${Math.round(performance.now() - t0)}ms (${url})`,
+    `[perf] L2D 模型加载 ${Math.round(performance.now() - t0)}ms（页面时点 ${Math.round(performance.now())}ms）(${url})`,
   );
   if (stale()) {
     model.destroy();
@@ -84,6 +98,8 @@ export async function mountL2dModel(ctx, url) {
       applyTextureQuality(tex?.baseTexture, getQuality(), { mipmapModes: MIPMAP_MODES });
     }
   }
+  // 冷启动逐帧预上传贴图：形态切换有闸门期摊上传，刷新首挂没有旧模型窗口，靠这里摊平揭幕首帧
+  startTexturePreupload(app, model, stale);
   // 库默认呼吸层（CubismBreath：AngleX ±7.5 / AngleY ±4 / AngleZ ±5 / BodyAngleX ±2 / ParamBreath ±0.5 正弦逐帧叠加）是查看器库层私货：
   // 游戏 C# 组件清单只有 EyeBlink/HarmonicMotion/Look/Motion/Physics/Pose/Expression/Mouth 控制器，无 Breath——
   // 头部角度参数在动作里直接键控形变链（如 idle5 恒持 AngleZ=20 的肩颈形变），呼吸正弦逐帧把键控值推出范围，姿态周期性偏离游戏
@@ -92,11 +108,12 @@ export async function mountL2dModel(ctx, url) {
   model.visible = false;
   // 逐 clip 转场时长表（<id>.fades.json，extract.js 的 animatorFades 从 bundle 的 AnimatorController 提取）：motionPatches.createMotion 按它设置动作渐入时长，动作起播的复位缓动窗口也取同一值——两处严格同源
   // 缺失时全旁路（渐变走 config 兜底 300ms、复位走 RESET_FADE 兜底）
-  ctx.fades = await fetchJson(metaSibling(url, "fades.json"));
+  const [fadesData, interaction, profile, l2dConfig] = await dataBatch;
   if (stale()) {
     model.destroy();
     return;
   }
+  ctx.fades = fadesData;
   // 动作起播的参数复位改走平滑路径（见 runtime.beginSmoothReset）：瞬跳会毁掉动作交叉渐变的混合起点。
   // 本监听器必须后于 InteractionRuntime 的注册（runtime ctor 里挂 trackMotionStart）：同一次 motionStart
   // 按注册序回调，缓动取节点值必须发生在 trackMotionStart 结算挂起动作之后——反序会让缓动目标钉在上一支
@@ -121,21 +138,17 @@ export async function mountL2dModel(ctx, url) {
     console.warn("[l2d] 常驻氛围层加载失败,已跳过", err);
   }
   app.stage.addChild(model);
-  // 交互状态机：数据与模型同目录（<id>.interaction.json，本项目扩展产物），加载失败时运行时全旁路（参数全量复位、点击不做门控），退化为旧行为
-  const interaction = await loadInteraction(url);
-  if (stale()) {
-    model.destroy();
-    return;
-  }
-  ctx.runtime = new InteractionRuntime(model, interaction);
+  // 交互状态机：数据与模型同目录（<id>.interaction.json，本项目扩展产物），加载失败时运行时全旁路（参数全量复位、点击不做门控），退化为旧行为。
   // 档案页词条按钮清单（<id>.profile.json，extract.js 从 character_voice/ship_skin_words
   // 烘焙的游戏档案页滤网产物）：状态触发面板的主清单来源；缺失（旧产物/快照没拉全）时
-  // 面板回退动作组清单
-  const profile = await fetchJson(metaSibling(url, "profile.json"));
-  if (stale()) {
-    model.destroy();
-    return;
-  }
+  // 面板回退动作组清单。两份数据已在 dataBatch 与模型加载并行取回
+  console.info(
+    `[perf] interaction.json 就绪（页面时点 ${Math.round(performance.now())}ms）`,
+  );
+  ctx.runtime = new InteractionRuntime(model, interaction);
+  console.info(
+    `[perf] InteractionRuntime 构造完成（页面时点 ${Math.round(performance.now())}ms）`,
+  );
   ctx.profile = profile?.entries ?? null;
   // 誓约戒指覆盖层：afterMotionUpdate 逐帧写开关值（见 l2d/fx/ring.js）
   ctx.oathRing?.attach(model);
@@ -178,8 +191,8 @@ export async function mountL2dModel(ctx, url) {
   model.internalModel.on("afterMotionUpdate", () =>
     snapshotAfterMotion(model),
   );
-  // 拖拽参数机：数据与模型同目录（<id>.l2d.json，extract.js 烘焙产物）；播放回调解析 clip 名 -> 动作组（白名单里存的是 clip 名，如 touch_idle1、idle1），机器分区命中后由编排器接管路由
-  const l2dConfig = await loadL2dConfig(url);
+  // 拖拽参数机：数据与模型同目录（<id>.l2d.json，extract.js 烘焙产物，dataBatch 并行取回）；
+  // 播放回调解析 clip 名 -> 动作组（白名单里存的是 clip 名，如 touch_idle1、idle1），机器分区命中后由编排器接管路由
   if (stale()) {
     model.destroy();
     return;
@@ -277,10 +290,17 @@ export async function mountL2dModel(ctx, url) {
   model.on("hit", ctx.actions.handleHitAreas);
 
   // 上报动作组清单与档案页词条，供状态触发面板展示（词条存在时面板以词条为准）
+  // 揭幕排定后本任务剩余同步段（emit + 提示层重建）的耗时埋点：这段若卡死主线程，
+  // scheduleReveal 的 rAF 回调被推迟，黑屏时长即本段耗时
+  const tSync = performance.now();
   ctx.emit(
     "motions",
     Object.keys(model.internalModel.settings?.motions ?? {}),
     ctx.profile,
   );
+  const tEmit = performance.now();
   ctx.hintsCtl.rebuild(model);
+  console.info(
+    `[perf] 挂载尾部同步段 emit=${Math.round(tEmit - tSync)}ms hintsRebuild=${Math.round(performance.now() - tEmit)}ms`,
+  );
 }
