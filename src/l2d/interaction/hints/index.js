@@ -5,13 +5,14 @@
  * 标签显示分区驱动的参数（编排器 l2d.json 的 draw_able_name -> parameter），不用网格自己的名字：部分皮肤的网格名与反应编号是错位的（shengluyisi_5: TouchDrag23 网格驱动 touch_drag25、TouchDrag25 驱动 touch_drag29——游戏 sharecfg ship_l2d 原始数据即如此），按网格名标注会把 drag25 的范围/中心画到 TouchDrag25 网格上，与实际驱动参数对不上。
  * 多台机器共用同一分区时参数用 "+" 连接，无机器的分区（摸头/普通触摸等）沿用网格名；标签整体走紧凑记法（hintText）：剥 touch_/Param 前缀、同族参数只写数字差。
  * 判定引导环：type 11 区间机的判定参数被在播动作扫描时，在判定分区质心叠两层背景圆盘——外盘静止、内盘随扫描值向中心芯收缩（游戏 UI 引导层的同角色复刻，常显不随"显示交互点"开关），内盘边色 = 现值所在区间段。
- * 文件划分：本文件是工厂壳（闭包状态 + rebuild/destroy/update），路由在 route.js、几何件在 geometry.js、标签在 labels.js、判定引导环子工厂在 judgeRings.js、锚点元凶诊断在 anchorSweep.js。
+ * 文件划分：本文件是工厂壳（闭包状态 + rebuild/destroy/update），路由在 route.js、几何件在 geometry.js、标签在 labels.js、判定引导环子工厂在 judgeRings.js、锚点元凶诊断在 anchorSweep.js、逐顶点变换工具在 xform.js。
  */
 import { Container, Graphics, Text } from "pixi.js";
 import { boundaryEdges, boundaryLoops, meshHitTest } from "../hitTest.js";
 import { routeWinner, resolveRoute } from "./route.js";
 import { zoneParams, hintText } from "./labels.js";
 import { createJudgeRings } from "./judgeRings.js";
+import { toGlobalXY } from "./xform.js";
 
 /** 分区网格的模型空间质心（相机无关，锚点位移对照用） */
 function centroid(runtime, idx) {
@@ -35,7 +36,7 @@ function screenStats(runtime, idx, W, H) {
   for (let j = 0; j < verts.length; j += 2) {
     mx += verts[j];
     my += verts[j + 1];
-    const p = runtime.model.toGlobal({ x: verts[j], y: verts[j + 1] });
+    const p = toGlobalXY(runtime.model, verts[j], verts[j + 1]);
     if (p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H) inView++;
   }
   const vn = verts.length / 2;
@@ -218,12 +219,12 @@ export function createInteractionHints(
         // 画布内顶点数：入画判定（路由与读数共用）
         let inView = 0;
         for (let j = 0; j < verts.length; j += 2) {
-          const p = runtime.model.toGlobal({ x: verts[j], y: verts[j + 1] });
+          const p = toGlobalXY(runtime.model, verts[j], verts[j + 1]);
           if (p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H) inView++;
         }
         h.label.alpha = 0.72;
         const params = zoneParams(orch, h.name);
-        const g = runtime.model.toGlobal({ x: mx, y: my });
+        const g = toGlobalXY(runtime.model, mx, my);
         // 真实网格形状（边界环，模型空间顶点转全局坐标）：与 meshHitTest 同一几何 = 游戏 CubismRaycaster 的精确判定范围；包围盒会多出凹形/镂空处的大片空白，画框才能对照出"游戏点不到但包围盒覆盖"的区域
         let loops = loopCache.get(h.idx);
         if (loops === undefined) {
@@ -276,23 +277,19 @@ export function createInteractionHints(
             dotLost = true;
             lostWhy = r.lost;
           } else if (r.bary) {
-            // 钉在网格面上（三角形重心坐标）：每帧按当前顶点插值，随呼吸/动作形变走，与绿框同一几何
+            // 钉在网格面上（三角形重心坐标）：每帧按当前顶点插值，随呼吸/动作形变走，与绿框同一几何。
+            // 共享 Point 一次一值：三顶点坐标逐个取回立即落数字，不留对象引用跨调用
             const i3 = r.t * 3;
-            const a = runtime.model.toGlobal({
-              x: verts[indices[i3] * 2],
-              y: verts[indices[i3] * 2 + 1],
-            });
-            const b = runtime.model.toGlobal({
-              x: verts[indices[i3 + 1] * 2],
-              y: verts[indices[i3 + 1] * 2 + 1],
-            });
-            const c = runtime.model.toGlobal({
-              x: verts[indices[i3 + 2] * 2],
-              y: verts[indices[i3 + 2] * 2 + 1],
-            });
+            let p = toGlobalXY(runtime.model, verts[indices[i3] * 2], verts[indices[i3] * 2 + 1]);
+            const ax = p.x;
+            const ay = p.y;
+            p = toGlobalXY(runtime.model, verts[indices[i3 + 1] * 2], verts[indices[i3 + 1] * 2 + 1]);
+            const bx = p.x;
+            const by = p.y;
+            p = toGlobalXY(runtime.model, verts[indices[i3 + 2] * 2], verts[indices[i3 + 2] * 2 + 1]);
             spot = {
-              x: r.bary[0] * a.x + r.bary[1] * b.x + r.bary[2] * c.x,
-              y: r.bary[0] * a.y + r.bary[1] * b.y + r.bary[2] * c.y,
+              x: r.bary[0] * ax + r.bary[1] * bx + r.bary[2] * p.x,
+              y: r.bary[0] * ay + r.bary[1] * by + r.bary[2] * p.y,
             };
           } else {
             // 质心锚（完全可见且可路由/落点挂不上三角形）：每帧用当前顶点重算，同样跟随
@@ -336,10 +333,7 @@ export function createInteractionHints(
               scratchPolys.set(li, pts);
             }
             for (let j = 0; j < loop.length; j++) {
-              const p = runtime.model.toGlobal({
-                x: verts[loop[j] * 2],
-                y: verts[loop[j] * 2 + 1],
-              });
+              const p = toGlobalXY(runtime.model, verts[loop[j] * 2], verts[loop[j] * 2 + 1]);
               const qx = Math.round(p.x);
               const qy = Math.round(p.y);
               pts[j * 2] = qx;
@@ -366,15 +360,11 @@ export function createInteractionHints(
             // 不做形状填充，统一只画绿框
             h.dot.lineStyle(1, color, 0.8);
             for (const [a, b] of boundaryEdges(indices)) {
-              const pa = runtime.model.toGlobal({
-                x: verts[a * 2],
-                y: verts[a * 2 + 1],
-              });
-              const pb = runtime.model.toGlobal({
-                x: verts[b * 2],
-                y: verts[b * 2 + 1],
-              });
-              h.dot.moveTo(Math.round(pa.x), Math.round(pa.y));
+              const pa = toGlobalXY(runtime.model, verts[a * 2], verts[a * 2 + 1]);
+              const pax = pa.x;
+              const pay = pa.y;
+              const pb = toGlobalXY(runtime.model, verts[b * 2], verts[b * 2 + 1]);
+              h.dot.moveTo(Math.round(pax), Math.round(pay));
               h.dot.lineTo(Math.round(pb.x), Math.round(pb.y));
             }
           }

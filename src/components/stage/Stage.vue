@@ -11,6 +11,7 @@ import { createStageLifecycle } from './stageLifecycle.js'
 import { usePersistedFlag } from './usePersistedFlag.js'
 import { getQuality, setQuality } from '../../stage/stageQuality.js'
 import { getQualityPreset } from '../../stage/renderQuality.js'
+import { thumbWarm } from '../../platform/thumbWarm.js'
 
 const props = defineProps({
   modelUrl: { type: String, required: true },
@@ -26,12 +27,13 @@ const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
 // 交互框关闭子开关（设置面板持久化）：开 = 交互点照显但不画网格判定框，点与标签保留
-const hideZones = usePersistedFlag('l2d.hideZones', false)
+const hideZones = usePersistedFlag('l2d.hideZones', true)
 // 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
 // 誓约戒指（游戏 ship.propose 的外置开关，l2d/fx/ring.js 逐帧写 Paramring）开关，localStorage 持久化
 const showRing = usePersistedFlag('l2d.showOathRing', false)
+// 侧栏缩略图预热开关（SettingsDialog 控制；触发与持久化链见 platform/thumbWarm.js，模块级自走）
 // 调试信息（状态机 拖拽参数机 HUD 读数）独立于交互点开关；hud 为结构化数据；默认关闭，调试时再开
 const showDebug = ref(false)
 // 注入面板独立于调试信息开关；默认关闭
@@ -41,9 +43,10 @@ const hud = ref(null)
 // watch 落 setQuality 持久化；切档原地刷新走 lifecycle.applyQuality
 const renderQuality = ref(getQuality())
 watch(renderQuality, (q) => setQuality(q))
-// 开发者模式：显示工具栏 dev 按钮（调试信息/注入）与调试/注入面板；默认关，
-// 非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
-const devMode = usePersistedFlag('l2d.devMode', false)
+// 开发者模式：显示工具栏 dev 按钮（调试信息/注入）与调试/注入面板；纯会话态不进
+// localStorage（每次启动恒为关，开发者每次会话现开——持久化会把误开的调试界面钉进
+// 日常会话）；非开发者界面只有常用开关；交互点供测试者使用，不随之隐藏
+const devMode = ref(false)
 // 设置面板（居中模态）开合
 const settingsOpen = ref(false)
 // HUD 的 FPS 读数（0.5s 窗口帧计数，避免逐帧触发响应式重渲）
@@ -188,9 +191,9 @@ defineExpose({
       @toggle-devmode="devMode = !devMode" @open-settings="settingsOpen = true"
       @reset="actions.resetInteraction()" />
     <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones" :show-ripple="showRipple"
-      :show-ring="showRing" :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
+      :show-ring="showRing" :thumb-warm="thumbWarm" :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
       @toggle-hidezones="hideZones = !hideZones" @toggle-showripple="showRipple = !showRipple"
-      @toggle-showring="showRing = !showRing"
+      @toggle-showring="showRing = !showRing" @toggle-thumbwarm="thumbWarm = !thumbWarm"
       @select-quality="renderQuality = $event" @close="settingsOpen = false" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>

@@ -1,22 +1,17 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, toRef, watch } from 'vue'
 import { Capacitor } from '@capacitor/core'
 import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
+import { markThumbFailed, thumbFailures, thumbFallbackUrl } from './thumbFallback.js'
 import { setVisibleThumbs, thumbUrls } from '../../mobile/thumbLoader.js'
 import { resolveAsset } from '../../platform/assets.js'
 
 const isMobile = Capacitor.isNativePlatform()
-const PAGE_SIZE = 48
-
-function thumbSrc(tab) {
-  if (tab.thumb) return resolveAsset(tab.thumb)
-  return thumbUrls.get(tab.id) ?? null
-}
 
 const props = defineProps({
-  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL */
+  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d, shopId, defaultSkin, search }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL，shopId 为商城上架计数器（排序用，可缺省），defaultSkin 为初始立绘标记（可缺省），search 为预计算搜索键（label/character/id 合一小写串，可缺省） */
   tabs: { type: Array, required: true },
   /** v-model：当前选中项 id */
   modelValue: { type: String, default: '' },
@@ -32,12 +27,12 @@ defineEmits(['update:modelValue', 'pull-request', 'generate'])
 /** 侧栏开合状态（v-model:open，默认收起靠左缘圆钮拉开；父层可编程拉开，空态提示用） */
 const open = defineModel('open', { type: Boolean, default: false })
 
-// 搜索/筛选状态与派生清单全部来自 useSkinFilters（见 useSkinFilters.js）
+// 搜索/筛选状态与派生清单全部来自 useSkinFilters（见 useSkinFilters.js）；queryInput 绑输入框，query 为去抖后的生效关键字
 const {
-  query,
+  queryInput,
   filtered,
   sortMode,
-  toggleSort,
+  setSort,
   STATE_FILTERS,
   stateFilter,
   counts,
@@ -51,64 +46,81 @@ const {
   filterActive,
 } = useSkinFilters(toRef(props, 'tabs'))
 
-// 分批渲染上限：切换类型/筛选时只挂载首屏附近 48 张卡片，下滑接近底部自动增量展开，避免千卡同帧重排卡顿
-const renderLimit = ref(PAGE_SIZE)
-const visibleTabs = computed(() => filtered.value.slice(0, renderLimit.value))
-const scrollRef = ref(null)
-const listRef = ref(null)
-let scrollRaf = 0
+// ---- 列表窗口化：只渲染视口附近的切片，全量目录数千条不再整列上 DOM ----
+// 挂载成本（vnode/指令钩子/逐卡强制排版）从 O(目录) 降到 O(视口)，筛选与滚动同理。
+// 行几何按真实网格测量（auto-fill 列数随面板宽度变），ScrollBar 的 viewport 事件驱动窗口推进
+const listEl = ref(null)
+const winTop = ref(0)
+const viewH = ref(800)
+const rowH = ref(200)
+const cols = ref(1)
+const ROW_BUFFER = 2 // 视口外上下各多渲染 2 行，滚动换入换出无空窗
 
-function maybeExpandList() {
-  const vp = scrollRef.value?.viewport
-  if (!vp || renderLimit.value >= filtered.value.length) return
-  if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 600) {
-    renderLimit.value = Math.min(filtered.value.length, renderLimit.value + PAGE_SIZE)
-  }
+function onViewport(e) {
+  winTop.value = e.top
+  viewH.value = e.height
+  measure()
 }
 
-function syncVisibleThumbs() {
-  maybeExpandList()
-  if (!isMobile) return
-  if (!open.value) {
-    setVisibleThumbs([])
-    return
-  }
-  const vp = scrollRef.value?.viewport
-  const ul = listRef.value
-  if (!vp || !ul) return
-  const vpRect = vp.getBoundingClientRect()
-  const topBound = vpRect.top - 300
-  const bottomBound = vpRect.bottom + 300
-  const visible = []
-  for (const li of ul.children) {
-    const r = li.getBoundingClientRect()
-    if (r.bottom >= topBound && r.top <= bottomBound) {
-      const id = li.dataset.thumbId
-      if (id) visible.push({ id, alt: li.dataset.thumbAlt || null })
-    }
-  }
-  setVisibleThumbs(visible)
+// 列数按网格实际轨宽算、行高取真实卡片高；测量失败（首帧无卡）保持默认值，下一帧再收敛
+function measure() {
+  const list = listEl.value
+  const li = list?.querySelector(':scope > li:not(.spacer)')
+  if (!list || !li) return
+  const cs = getComputedStyle(list)
+  const colGap = parseFloat(cs.columnGap) || 0
+  const rowGap = parseFloat(cs.rowGap) || 0
+  const availW = list.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+  const itemW = li.offsetWidth
+  const itemH = li.offsetHeight
+  const nextCols = Math.max(1, Math.floor((availW + colGap) / (itemW + colGap)))
+  const nextRowH = itemH + rowGap
+  if (nextCols !== cols.value) cols.value = nextCols
+  if (Math.abs(nextRowH - rowH.value) > 0.5) rowH.value = nextRowH
 }
 
-function scheduleSync() {
-  if (scrollRaf) return
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = 0
-    syncVisibleThumbs()
-  })
+const totalRows = computed(() => Math.max(1, Math.ceil(filtered.value.length / cols.value)))
+const startRow = computed(() => Math.max(0, Math.floor(winTop.value / rowH.value) - ROW_BUFFER))
+const endRow = computed(() =>
+  Math.min(totalRows.value, startRow.value + Math.ceil(viewH.value / rowH.value) + ROW_BUFFER * 2),
+)
+const visibleTabs = computed(() =>
+  filtered.value.slice(startRow.value * cols.value, endRow.value * cols.value),
+)
+const padTop = computed(() => startRow.value * rowH.value)
+const padBottom = computed(() => (totalRows.value - endRow.value) * rowH.value)
+
+// 清单变化（筛选/排序/目录到达）后重量行几何：scrollTop 由浏览器保持，
+// 内容高度变化也会经 ScrollBar 的 RO -> viewport 事件跟一帧
+watch(filtered, () => nextTick(measure))
+onMounted(() => nextTick(measure))
+
+// 缩略图三段来源：已烘焙条目用模型实渲染产物；移动端未烘焙条目走本地缓存 + shipyardicon
+// 按需解码（mobile/thumbLoader.js，视野同步链）；桌面未烘焙条目走 dev server /api/thumb
+// dock 卡回退（404 记失败表本会话不再请求，见 thumbFallback.js）
+function thumbSrc(tab) {
+  if (tab.thumb) return isMobile ? resolveAsset(tab.thumb) : tab.thumb
+  if (isMobile) return thumbUrls.get(tab.id) ?? null
+  return thumbFailures.has(tab.id) ? null : thumbFallbackUrl(tab.id)
 }
 
-watch([typeFilter, stateFilter, campFilter, query, sortMode], () => {
-  renderLimit.value = PAGE_SIZE
-  const vp = scrollRef.value?.viewport
-  if (vp) vp.scrollTop = 0
-})
+function onThumbError(tab) {
+  if (!isMobile && !tab.thumb) markThumbFailed(tab.id)
+}
 
+// 移动端缩略图视野同步：窗口切片即渲染卡片，整片喂给 thumbLoader
+// （滑出视野未开始即取消排队由其内部处理；侧栏收起清空停排队）
 watch([visibleTabs, open], () => {
-  nextTick(scheduleSync)
+  if (!isMobile) return
+  nextTick(() => {
+    setVisibleThumbs(open.value ? visibleTabs.value.map((t) => ({ id: t.id, alt: t.alt ?? null })) : [])
+  })
 }, { flush: 'post' })
 
-// 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画
+// 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画。
+// 只挂 mounted + ResizeObserver，不挂 updated：全量目录上千张卡，任何一次组件重渲
+// （开筛选/换排序/输搜索）都触发逐卡 scrollWidth 读数 = 逐卡强制排版，正是侧栏长延迟的大头；
+// 列表内容按 :key 复用不换文本，尺寸变化由 ResizeObserver 兜底（含离屏卡转入视口的 0 尺寸修正）
 function checkRoll(el) {
   const over = el.scrollWidth - el.clientWidth
   if (over > 1) {
@@ -123,14 +135,9 @@ const rollObserver = new ResizeObserver((entries) => {
   for (const entry of entries) checkRoll(entry.target)
 })
 
-onBeforeUnmount(() => {
-  rollObserver.disconnect()
-  if (scrollRaf) cancelAnimationFrame(scrollRaf)
-  if (isMobile) setVisibleThumbs([])
-})
-
 const vRoll = {
   mounted(el) {
+    checkRoll(el)
     rollObserver.observe(el)
   },
   unmounted(el) {
@@ -141,76 +148,83 @@ const vRoll = {
 
 <template>
   <aside class="side-tabs" :class="{ collapsed: !open, compact }">
-    <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索固定，筛选与列表同区滚动（下滑后靠悬浮 top 按钮回顶） -->
+    <!-- 面板：蒙板式浮层，收起时整体滑出左缘；标题/搜索/筛选固定，滚动条只管列表区 -->
     <div class="panel">
       <h2 v-if="title" class="title">{{ title }}</h2>
       <div class="search-row">
         <div class="search">
           <Search class="search-icon" :size="15" />
-          <input v-model="query" type="text" placeholder="搜索皮肤…" spellcheck="false" @keydown.enter="$event.target?.blur()" />
-          <button v-if="query" class="clear" type="button" title="清空搜索" @click="query = ''">
+          <input v-model="queryInput" type="text" placeholder="搜索皮肤…" spellcheck="false" />
+          <button v-if="queryInput" class="clear" type="button" title="清空搜索" @click="queryInput = ''">
             <X :size="14" />
           </button>
         </div>
-        <button class="sort-toggle" :class="{ on: sortMode === 'newest' }" type="button"
-          :title="sortMode === 'newest' ? '当前：最新优先（点击切换名称排序）' : '当前：名称排序（点击切换最新优先）'"
-          @click="toggleSort">
-          <ArrowDownWideNarrow v-if="sortMode === 'newest'" :size="15" />
-          <ArrowDownAZ v-else :size="15" />
-          <span>{{ sortMode === 'newest' ? '最新' : '名称' }}</span>
-        </button>
+        <!-- 排序分段选择器：两档都常驻可见，激活段高亮（比单钮切换少一次记忆负担） -->
+        <div class="sort-seg" role="group" aria-label="排序方式">
+          <button :class="{ on: sortMode === 'newest' }" type="button"
+            title="按商城上架序从新到旧（无上架记录的排后面）" @click="setSort('newest')">
+            <ArrowDownWideNarrow :size="14" />
+            <span>最新</span>
+          </button>
+          <button :class="{ on: sortMode === 'name' }" type="button" title="按目录名称序" @click="setSort('name')">
+            <ArrowDownAZ :size="14" />
+            <span>名称</span>
+          </button>
+        </div>
         <button class="filter-toggle" :class="{ on: showFilters || filterActive }" type="button" title="状态与阵营筛选"
           @click="showFilters = !showFilters">
           <ListFilter :size="15" />
         </button>
+      </div>
+      <div class="filters-wrap" :class="{ open: showFilters }">
+        <div class="filters-inner">
+          <div class="filter-group">
+            <span class="group-label">类型</span>
+            <div class="chips">
+              <button v-for="f in typeChips" :key="f.key ?? 'all-types'" class="chip"
+                :class="{ on: typeFilter === f.key }" type="button" @click="typeFilter = f.key">
+                {{ f.label }} <span class="count">{{ f.count }}</span>
+              </button>
+            </div>
+          </div>
+          <div class="filter-group">
+            <span class="group-label">状态</span>
+            <div class="chips">
+              <button v-for="f in STATE_FILTERS" v-show="f.key === 'all' || counts[f.key]" :key="f.key" class="chip"
+                :class="{ on: stateFilter === f.key }" type="button" @click="stateFilter = f.key">
+                <i v-if="f.key !== 'all'" class="dot" :class="f.key" />{{ f.label }}
+                <span class="count">{{ counts[f.key] }}</span>
+              </button>
+            </div>
+          </div>
+          <div class="filter-group">
+            <span class="group-label">阵营</span>
+            <div class="chips">
+              <button v-for="c in campChips" :key="c.key ?? 'all-camps'" class="chip"
+                :class="{ on: c.key === null ? campFilter === null : campFilter === c.key }" type="button"
+                @click="campFilter = campFilter === c.key ? null : c.key">
+                {{ c.label }} <span class="count">{{ c.count }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
       <!-- 目录缺失引导：置顶横条，生成入口（完成后由父层重拉目录，横条随 missing 翻转消失） -->
       <div v-if="catalogMissing" class="catalog-missing">
         <p>皮肤目录尚未生成，生成后展示全部皮肤（需 adb 设备）</p>
         <button class="generate" type="button" @click="$emit('generate')">生成皮肤目录</button>
       </div>
-      <ScrollBar ref="scrollRef" :inset="24" top-button @scroll="scheduleSync">
-        <div class="filters-wrap" :class="{ open: showFilters }">
-          <div class="filters-inner">
-            <div class="filter-group">
-              <span class="group-label">类型</span>
-              <div class="chips">
-                <button v-for="f in typeChips" :key="f.key ?? 'all-types'" class="chip"
-                  :class="{ on: typeFilter === f.key }" type="button" @click="typeFilter = f.key">
-                  {{ f.label }} <span class="count">{{ f.count }}</span>
-                </button>
-              </div>
-            </div>
-            <div class="filter-group">
-              <span class="group-label">状态</span>
-              <div class="chips">
-                <button v-for="f in STATE_FILTERS" v-show="f.key === 'all' || counts[f.key]" :key="f.key" class="chip"
-                  :class="{ on: stateFilter === f.key }" type="button" @click="stateFilter = f.key">
-                  <i v-if="f.key !== 'all'" class="dot" :class="f.key" />{{ f.label }}
-                  <span class="count">{{ counts[f.key] }}</span>
-                </button>
-              </div>
-            </div>
-            <div class="filter-group">
-              <span class="group-label">阵营</span>
-              <div class="chips">
-                <button v-for="c in campChips" :key="c.key ?? 'all-camps'" class="chip"
-                  :class="{ on: c.key === null ? campFilter === null : campFilter === c.key }" type="button"
-                  @click="campFilter = campFilter === c.key ? null : c.key">
-                  {{ c.label }} <span class="count">{{ c.count }}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <ul v-if="filtered.length" ref="listRef" class="list">
-          <li v-for="tab in visibleTabs" :key="tab.id" :data-thumb-id="tab.id" :data-thumb-alt="tab.alt || ''">
+      <ScrollBar :inset="8" :width="20" top-button @viewport="onViewport">
+        <ul v-if="filtered.length" ref="listEl" class="list">
+          <!-- 上下占位行撑起未渲染切片的真实滚动距离（跨全列的 grid 行） -->
+          <li v-if="padTop > 0" class="spacer" :style="{ height: padTop + 'px' }" aria-hidden="true" />
+          <li v-for="tab in visibleTabs" :key="tab.id">
             <slot name="item" :tab="tab" :active="tab.id === modelValue">
               <button class="card" :class="{ active: tab.id === modelValue }" type="button"
                 :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
                 @click="(tab.state ?? 'baked') === 'baked' ? $emit('update:modelValue', tab.id) : $emit('pull-request', tab)">
                 <span class="portrait">
-                  <img v-if="thumbSrc(tab)" class="thumb" :src="thumbSrc(tab)" alt="" loading="lazy" decoding="async" />
+                  <img v-if="thumbSrc(tab)" class="thumb" :src="thumbSrc(tab)" alt="" loading="lazy" decoding="async" @error="onThumbError(tab)" />
                   <ImageOff v-else class="no-thumb" :size="26" />
                   <i v-if="tab.state" class="dot" :class="tab.state" />
                   <span class="label-wrap">
@@ -221,6 +235,7 @@ const vRoll = {
               </button>
             </slot>
           </li>
+          <li v-if="padBottom > 0" class="spacer" :style="{ height: padBottom + 'px' }" aria-hidden="true" />
         </ul>
         <!-- 空态文案只在确有清单可筛时出现（目录未生成且无烘焙产物时由引导条兜底，不显示） -->
         <p v-else-if="tabs.length" class="empty">无匹配皮肤</p>
@@ -259,15 +274,17 @@ const vRoll = {
   height: 100%;
   overflow: hidden;
   border-right: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(16, 16, 20, 0.72);
-  backdrop-filter: blur(12px);
+  /* 不透实底 + 无 backdrop-filter：面板盖在逐帧重绘的舞台画布上，毛玻璃会逼合成器
+     每帧对整幅面板重新取景模糊，侧栏滚动与背后动画一起掉帧；用抬高底色透明度换可读性 */
+  background: rgba(16, 16, 20, 0.88);
 }
 
-/* 把手骑在面板右缘（即侧栏与舞台的分界线），随面板一起滑动；圆角矩形，向内伸 24px 不与滚动条重叠 */
+/* 把手骑在面板右缘（即侧栏与舞台的分界线），随面板一起滑动；圆角矩形，向内伸 8px
+   不越过滑轨列（ScrollBar inset=8），主体探出面板悬在舞台侧 */
 .toggle {
   position: absolute;
   top: 50%;
-  right: -24px;
+  right: -40px;
   transform: translateY(-50%);
   display: grid;
   place-items: center;
@@ -280,7 +297,13 @@ const vRoll = {
   backdrop-filter: blur(12px);
   color: #8a8a93;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  /* right 与面板 transform 同步过渡：收起态回退到 -24px（只露一半），展开时才内伸 8px 避滑轨列 */
+  transition: background 0.15s, color 0.15s, right 0.25s ease;
+}
+
+/* 收起后把手探出量回到一半（24px）：展开态的 -40px 是为避让滑轨列，收起后滑轨已随面板离屏，不必维持 */
+.side-tabs.collapsed .toggle {
+  right: -24px;
 }
 
 .toggle:hover {
@@ -498,35 +521,45 @@ const vRoll = {
   border-color: rgba(0, 0, 0, 0.55);
 }
 
-/* 筛选与排序开关：与搜索框同圆角，实底不透出模型画面；激活时高亮主题色 */
-.sort-toggle {
+/* 排序分段选择器：与筛选开关同高同圆角，两段共享一个胶囊壳，激活段实底反白 */
+.sort-seg {
   flex: none;
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  align-items: stretch;
   height: 36px;
-  padding: 0 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
   background: #1c1c23;
+  overflow: hidden;
+}
+
+.sort-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
   color: #8a8a93;
   font: 600 12px/1 system-ui, sans-serif;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
 
-.sort-toggle:hover {
-  background: #26262e;
-  border-color: rgba(255, 255, 255, 0.2);
+.sort-seg button + button {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sort-seg button:hover {
   color: #e8e8ee;
 }
 
-.sort-toggle.on {
-  border-color: #4fc08d;
-  background: rgba(79, 192, 141, 0.08);
+.sort-seg button.on {
+  background: rgba(79, 192, 141, 0.14);
   color: #4fc08d;
 }
 
+/* 筛选开关：与搜索框同圆角的方块，实底不透出模型画面；展开或生效时高亮主题色 */
 .filter-toggle {
   flex: none;
   display: grid;
@@ -557,31 +590,45 @@ const vRoll = {
 /* 资源状态圆点：实心绿=在盘可加载，空心绿=bundle 已缓存，空心灰=未拉取 */
 .dot {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
 }
 
 .dot.baked {
-  background: #197a30;
+  background: #4fc08d;
 }
 
 .dot.cached {
-  border: 1.5px solid #4fc08d;
+  border: 2px solid #4fc08d;
 }
 
 .dot.remote {
-  border: 1.5px solid #55555e;
+  border: 2px solid #9a9aa6;
 }
 
-/* 卡片网格：竖版立绘卡（对齐游戏换装列表），列数随面板宽度自适应，
-   列下限随视口收缩（手机横屏约 146px、桌面保持 180px）且不超出容器宽 */
+/* 卡片网格：竖版立绘卡（对齐游戏换装列表），列数随面板宽度自适应。
+   离屏卡片整卡跳过渲染（content-visibility）：全量目录上千张卡，每张带立绘/圆点/名字条，
+   不裁剪时滚动排版与首挂成本随目录规模线性涨；contain-intrinsic-size 撑住离屏占位高度
+   （按 10rem 列宽的立绘比例估算，转入视口按实际尺寸修正，滚动条微跳可接受） */
 .list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(clamp(140px, 16vw, 180px), 100%), 1fr));
-  gap: 0.75rem;
-  padding: 0.25rem 1.25rem 1.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(8.5rem, 100%), 1fr));
+  gap: 0.6rem;
+  /* 右 padding 收窄：右侧已有滑轨占位列，列表不用再留全宽内边距 */
+  padding: 0.25rem 0.5rem 1.5rem 1.25rem;
   list-style: none;
+}
+
+.list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 188px;
+}
+
+/* 窗口化占位行：跨全部列的一行空白，撑起未渲染切片的真实滚动距离 */
+.list > li.spacer {
+  grid-column: 1 / -1;
+  pointer-events: none;
 }
 
 .card {
@@ -633,12 +680,15 @@ const vRoll = {
   color: #4a4a52;
 }
 
-/* 状态圆点叠在立绘右上角，垫深底保证绿/灰圆点在亮立绘上可辨 */
+/* 状态圆点叠在立绘右上角：彩色立绘上裸圆点会被吃掉，用加厚描边环做成实心暗盘底座
+   （10px 圆点 + 4px 环 ≈ 18px 暗盘），彩色图上读作一颗嵌在暗盘里的状态灯 */
 .card .dot {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  box-shadow: 0 0 0 3px rgba(16, 16, 20, 0.55);
+  top: 6px;
+  right: 6px;
+  box-shadow:
+    0 0 0 4px rgba(16, 16, 20, 0.92),
+    0 1px 5px rgba(0, 0, 0, 0.6);
 }
 
 /* 名字条压图底（游戏同款）：上淡下深的渐变垫，中段先起底色保证亮立绘上文字可辨 */
@@ -650,7 +700,7 @@ const vRoll = {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 30px 10px 8px;
+  padding: 26px 8px 6px;
   background: linear-gradient(rgba(16, 16, 20, 0),
       rgba(16, 16, 20, 0.78) 45%,
       rgba(16, 16, 20, 0.98));
@@ -659,7 +709,7 @@ const vRoll = {
 .label {
   overflow: hidden;
   color: #e8e8ee;
-  font: 600 14px/1.3 system-ui, sans-serif;
+  font: 600 13px/1.3 system-ui, sans-serif;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -670,7 +720,7 @@ const vRoll = {
 .character {
   overflow: hidden;
   color: #a8a8b2;
-  font: 500 12px/1.4 system-ui, sans-serif;
+  font: 500 11px/1.4 system-ui, sans-serif;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;

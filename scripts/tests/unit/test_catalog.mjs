@@ -23,6 +23,7 @@ import {
   resolveCatalogEntry,
 } from "../../dev/api.js";
 import { readAllSkinTemplates } from "../../lua/lua.js";
+import { compareByNewest } from "../../../src/components/sidebar/useSkinFilters.js";
 
 const { check, eq, section, finish } = suite("皮肤目录");
 
@@ -767,5 +768,65 @@ eq(
   pullPaintings(formCatalog.entries[0], new Set(["skin_l", "skin_s"])).length,
   0,
 );
+
+section("shop_id / default_skin 烘焙 + 最新排序");
+// 设备侧 shop_id 可能是字符串（Lua 数值域直解），统一 Number 归一；skin_type -1 = 初始立绘
+{
+  const shopTemplates = templatesFromSharecfg(
+    new Map([
+      [1, { name: "初始", painting: "p_base", ship_group: 100, skin_type: -1 }],
+      [2, { name: "商城皮", painting: "p_shop", ship_group: 200, skin_type: 4, shop_id: "71445" }],
+      [3, { name: "婚纱", painting: "p_oath", ship_group: 300, skin_type: 1 }],
+      // 双形态同名对：l2d 侧无 shop_id，ani 侧有 —— 合并取 max
+      [4, { name: "双形态", painting: "p_dual_l", ship_group: 400, skin_type: 4 }],
+      [5, { name: "双形态", painting: "p_dual_s", ship_group: 400, skin_type: 4, shop_id: 71000 }],
+    ]),
+  );
+  const shopCatalog = buildCatalog(
+    shopTemplates,
+    ["p_base", "p_shop", "p_dual_l"],
+    undefined,
+    new Map(),
+    new Map(),
+    new Set(["p_dual_s"]),
+    new Set(["p_oath"]),
+  );
+  const byP = Object.fromEntries(shopCatalog.entries.map((e) => [e.painting, e]));
+  eq("字符串 shop_id 归一为数值", byP.p_shop.shop_id, 71445);
+  eq("无 shop_id 不落字段", byP.p_oath.shop_id, undefined);
+  eq("初始立绘标 default_skin", byP.p_base.default_skin, true);
+  eq("非初始不标 default_skin", byP.p_oath.default_skin, undefined);
+  eq("双形态合并继承 max shop_id", byP.p_dual_l.shop_id, 71000);
+  check("双形态合并保 ani 标记", byP.p_dual_l.ani === true);
+
+  const tabs = shopCatalog.entries.map((e) => ({
+    id: e.painting,
+    label: e.name,
+    shopId: e.shop_id ?? 0,
+    defaultSkin: !!e.default_skin,
+  }));
+  const sorted = [...tabs].sort(compareByNewest);
+  eq(
+    "最新排序：商城 > 婚纱/活动 > 初始",
+    sorted.map((t) => t.id).join(","),
+    "p_shop,p_dual_l,p_oath,p_base",
+  );
+  // 目录未重生成（全部缺 shopId）时退化为：非初始在前（保目录预处理序）、初始殿后
+  const legacy = tabs.map((t) => ({ ...t, shopId: 0 }));
+  const legacySorted = [...legacy].sort(compareByNewest);
+  check(
+    "缺 shopId 退化排序仍把初始立绘殿后",
+    legacySorted[legacySorted.length - 1].id === "p_base",
+  );
+  eq(
+    "退化序非初始段保持目录预处理序",
+    legacySorted
+      .slice(0, -1)
+      .map((t) => t.id)
+      .sort()
+      .join(","),
+    "p_dual_l,p_oath,p_shop",
+  );
+}
 
 finish();

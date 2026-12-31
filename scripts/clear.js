@@ -55,10 +55,16 @@ function sizeOf(path) {
   }
 }
 
-// 清理目标清单：bundle 缓存 + 设备索引 + 烘焙产物
+// 清理目标清单：bundle 缓存 + 设备索引 + 缩略图缓存 + 烘焙产物
 function collectTargets() {
   return [
     { label: "bundle 缓存", path: join(TMP, "bundles") },
+    // 侧栏 dock 卡解码产物仓库（/api/thumb，public/thumbs.sqlite 单文件）：设备重导后图标会变，随 bundle 一并作废
+    { label: "缩略图缓存", path: join(ROOT, "public", "thumbs.sqlite") },
+    // 兼容旧版逐 PNG 目录（thumbStore 首开时已迁移回收，残留时一并清）
+    { label: "缩略图旧目录", path: join(TMP, "thumbs") },
+    // APK dock 卡清单（.tmp/apk-icon-index.json 按 APK 路径缓存，重装即失效，可清）
+    { label: "APK dock 卡清单", path: join(TMP, "apk-icon-index.json") },
     ...INDEX_FILES.map((f) => ({
       label: "设备索引",
       path: join(TMP, f),

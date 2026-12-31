@@ -167,6 +167,7 @@ export function createStageLifecycle(deps) {
   }
 
   async function mount() {
+    console.info(`[perf] Stage mount 开始 ${Math.round(performance.now())}ms`);
     // 动作库补丁（渐变归零 / Meta.Loop / idle 确定性选支）从 Stage.vue setup 挪到这条异步
     // 挂载路径：补丁静态依赖 L2D 库，这样库整体留在挂载链的异步 chunk，主包（目录页首载）
     // 不含它。补丁安装一次幂等、activeCtx 随每次挂载更新，语义与原位置一致

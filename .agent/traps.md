@@ -41,6 +41,11 @@
 - 摸头/摸身动画期间触点参数翻转、播完自动回位 → 动作 clip 自烘的机器参数泊车位（原始 AnimationClip 绑定已核实），冷会话下设备行为一致，非 bug。
 - 摸头/摸身起播回不到正面 → 表外补账只跳过 applyEnd 真正落账的表项，carryPids 类参数须照写不照表（interaction/runtime.js `applyEnd()` 内 seq 守卫段）。
 
+## 启动 / 加载性能类
+
+- dev 刷新启动链 30s+，终端大量 `The file does not exist at node_modules/.vite/deps/xxx` 警告 → 预构建产物残缺：chunk 内残留 `from '@pixi/runner'` 等未解析裸导入，浏览器解析不了、逐个请求 404 拖垮整张模块图（与「会话中途哈希失效」是两种机制：那个是中途重跑换挡，这个是产物本身烂）。修复 = `optimizeDeps.include` 显式列全重型依赖（pixi.js / pixi-live2d-display/cubism4 / vue / lucide-vue-next / @pixi-spine，vite.config.js）+ 删 `node_modules/.vite/deps/` 重启重建；排查时先 curl 伺服的 chunk 搜裸导入（磁盘与伺服内容一致，注意 display/graphics 这类**子 chunk** 才是重灾区）。
+- 全量目录（约 2500 条）首挂十几秒、白屏久 → 侧栏整列渲染，v-roll 指令逐卡 `scrollWidth` 强制排版占 9.5s（5000 次读数 ×2ms）。已窗口化：SkinTab 只渲染视口切片 ±2 行、上下占位行撑滚动距离，ScrollBar `viewport` 事件驱动窗口推进（对照：content-visibility: auto 只省排版不省 vnode/指令钩子，挡不住这个）。诊断用 [perf] 时间线埋点（main.js/stageLifecycle/l2dMount/reveal 各一行，页面时点同轴对照）。
+
 ## 逆向 / 原文读取类
 
 - 反编译里 `onEventCallback(EVENT, nil, callback)` 的 `if slot0 then … end` 回调副作用看着会执行、实际恒不执行 → 控制层调用回调一律传固定 nil（live2d.lua 控制层 EVENT_ACTION_APPLY 分支尾部，局部 slot12 从未赋值）：type 16 清终局 result、type 3 收尾清标记等分支游戏本体从未跑过；type 16 防重发实际靠重复 idle 豁免兜住，不靠清账。读 Lua 遇同款 callback + if-guard 结构按「永不执行」理解，port 时按意图实现须另行取舍（机制详述 docs/azurlane.md §6.3）。

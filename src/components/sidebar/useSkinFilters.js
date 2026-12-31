@@ -13,7 +13,10 @@ function readSavedSort() {
   }
 }
 
-/** 按上架时间从新到旧比较：有 shopId 的商城皮肤倒序在前，其余非默认换装/婚纱次之，初始立绘在后，同级保持名称序 */
+/** 按商城上架序从新到旧比较（不是发布时间序——游戏侧不维护皮肤上架/发布时间，
+ * shop_id 是商城首次上架计数器，活动/婚纱皮无上架记录、复刻不影响首上架号，这是
+ * 数据边界内的妥协而非伪精确）：有 shopId 的商城皮肤倒序在前，无 shopId 的婚纱/
+ * 活动皮次之，初始立绘殿后；同级保持调用方的稳定序（名称序） */
 export function compareByNewest(a, b) {
   const sa = a.shopId || 0;
   const sb = b.shopId || 0;
@@ -24,22 +27,33 @@ export function compareByNewest(a, b) {
 }
 
 /**
- * @param tabs SkinTab 条目数组（[{ id, label, state, camp, character, thumb, ani, l2d, shopId, defaultSkin }]）
+ * @param tabs SkinTab 条目数组（[{ id, label, state, camp, character, thumb, ani, l2d, shopId, defaultSkin, search }]）
  */
 export function useSkinFilters(tabs) {
-  /** 排序模式：newest=按上架时间从新到旧（默认），name=按目录名称序 */
+  /** 排序模式：newest=按上架时间从新到旧（默认），name=按目录名称序；localStorage 持久化 */
   const sortMode = ref(readSavedSort());
   watch(sortMode, (v) => {
     try {
       globalThis.localStorage?.setItem(SORT_STORAGE_KEY, v);
     } catch {}
   });
-  function toggleSort() {
-    sortMode.value = sortMode.value === "newest" ? "name" : "newest";
+  function setSort(mode) {
+    if (mode === "newest" || mode === "name") sortMode.value = mode;
   }
 
-  /** 按显示名、皮肤所属角色（舰名）或皮肤代号（id）子串过滤（不区分大小写），叠加类型/状态/阵营档；全量目录下代号也能定位 */
+  /** 搜索框输入与生效关键字分离：全量目录上千条目，逐键重筛重排 + 整列重渲太重，
+   * 输入去抖 150ms 后才落 query 触发重算（清空按钮与代码置空走同一入口，同样即时生效的是输入框） */
+  const queryInput = ref("");
   const query = ref("");
+  let queryTimer = 0;
+  watch(queryInput, (v) => {
+    clearTimeout(queryTimer);
+    if (!v) {
+      query.value = "";
+      return;
+    }
+    queryTimer = setTimeout(() => (query.value = v), 150);
+  });
   const filtered = computed(() => {
     let list = tabs.value;
     if (stateFilter.value !== "all") {
@@ -60,19 +74,16 @@ export function useSkinFilters(tabs) {
     }
     const q = query.value.trim().toLowerCase();
     if (q) {
-      list = list.filter(
-        (tab) =>
-          String(tab.label ?? "")
-            .toLowerCase()
-            .includes(q) ||
-          String(tab.character ?? "")
-            .toLowerCase()
-            .includes(q) ||
-          String(tab.id ?? "")
-            .toLowerCase()
-            .includes(q),
+      // 搜索键由清单构造方预计算（label/character/id 合一的小写串，\n 分隔不跨字段命中）；
+      // 缺 search 的旧来源就地现拼，语义同逐字段 includes
+      list = list.filter((tab) =>
+        (
+          tab.search ??
+          `${tab.label ?? ""}\n${tab.character ?? ""}\n${tab.id ?? ""}`.toLowerCase()
+        ).includes(q),
       );
     }
+    // 最新排序在筛选之后叠加：Array.sort 稳定，同级保持名称预处理序
     if (sortMode.value === "newest") {
       list = [...list].sort(compareByNewest);
     }
@@ -154,10 +165,11 @@ export function useSkinFilters(tabs) {
   );
 
   return {
+    queryInput,
     query,
     filtered,
     sortMode,
-    toggleSort,
+    setSort,
     STATE_FILTERS,
     stateFilter,
     counts,

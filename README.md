@@ -27,8 +27,6 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 - [资源要求](#资源要求)
 - [版权说明](#版权说明)
 - [技术栈](#技术栈)
-- [查看器实现](#查看器实现)
-- [项目结构](#项目结构)
 - [使用](#使用)
 - [测试](#测试)
 - [贡献](#贡献)
@@ -61,47 +59,7 @@ _SIREN_ 全称 _SIREN Is Redressing the Entire Navy_ 。碧蓝航线（Azur Lane
 | 逆向参考   | Il2CppDumper                       | dump 游戏 C# 程序集（逆向期语义参考，使用流程不需要）                  |
 | 资源采集   | adb                                | 从模拟器/设备拉取游戏资源                                              |
 
-## 查看器实现
 
-游戏资源的目录、文件职责与开发技术见 [azurlane.md](docs/azurlane.md)；提取、解析以及如何将结果还原为可运行模型见 [unpack.md](docs/unpack.md)。查看器本身只保留以下几条实现纲领：
-
-- 前端使用 Vue 3 + Vite，PixiJS 与 pixi-live2d-display 负责模型加载和渲染；bundled 的 Cubism Core 为 5.x，向后兼容加载 4/5 两代 moc3。
-- dev server 实时扫描 `models/<角色>/<皮肤id>/`，前端按模型入口加载皮肤，无需手工登记。
-- 标准 Cubism 资源负责渲染，`char.json`、`interaction.json`、`l2d.json` 和 `profile.json` 作为本项目扩展数据，分别承载基础交互参数、动作状态信息、参数机配置和档案页词条按钮清单。
-- `fades.json` 保存 Unity Animator 按动作提取的 AnyState 转场时长；查看器按 clip 应用交叉渐变，并让交互参数复位使用同一时长，缺失时回退到 300ms。
-- 状态触发面板对齐游戏舰船档案页：按钮清单按游戏词条表（`character_voice`）与台词数据筛选烘焙为 `profile.json`，主界面词条按台词数截断、差分 Ex 按钮齐全；未烘焙时回退为动作组清单。
-- 设置面板提供四档渲染画质（标准/高清/超清/极致，滑条松手提交、原地秒切）：渲染分辨率倍率与超采样、Cubism 遮罩缓冲、各向异性过滤与 mipmap 随档联动，均受 GPU 上限自动收敛；默认高清。
-- 动作库补丁对齐游戏本体运行时语义：曲线目标分组序归一、参数落笔去钳位（游戏直写原值，越出 moc3 量程的值是合法姿态）。
-- 舞台恒定锁 60fps 对齐游戏节拍（闸值取 63 绕开 pixi v6 节流的整数毫秒截断）；`pixi-live2d-display` 与动作库补丁走挂载链异步 chunk，主包（目录页首载）不含 L2D 库。
-- 帧耗时剖析随调试面板内置（模型求值/内核重建/渲染/参数机/提示层/HUD 六段每帧毫秒读数），每帧读数组装仅在调试面板在场时进行，交互点提示层带量化签名跳重画——普通游玩态每帧只剩模型求值与渲染。
-- `idle` 动作支持先切换变体再播放，适用于用背景网格切换待机摆位的皮肤；被新动作顶掉的旧反应不会遗留“播放中”状态。
-- 渲染画质三档（工具栏「画质」切换：流畅 / 高清 / 超清，默认流畅，localStorage 持久化）：流畅档低占用（移动端 ASTC 压缩直通）；高清档移动端将 ASTC 经 GPU 硬解为预乘 RGBA8 并生成完整 mipmap 与各向异性过滤；超清档在高清之上轻度超采样（受 GPU 帧缓冲上限封顶）。Cubism 遮罩离屏缓冲随档位升至 512/1024/2048（库默认 256 的眼部/发丝遮罩易呈锯齿）。
-- `src/stage/` 负责皮肤类型无关的舞台共享层（挂载分流、揭幕、手势、取景、画质档位），`src/l2d/`、`src/spine/` 与 `src/image/` 是三条平行的皮肤链（L2D / ani / 纯静态立绘），拖拽参数机与交互状态机（`src/l2d/dragmachine/`、`src/l2d/interaction/`）属 L2D 语义；详细还原规则以 [unpack.md](docs/unpack.md) 为准。
-- ani（spine）皮肤走独立挂载链（spine 4.3 → 官方 4.1 JSON，pixi-spine all-4.1），贴图按直通 alpha 渲染（4.x 导出实测，atlas 文本的 `pma:` 假声明剥离）；拖拽交互对齐游戏 SpinePainting 状态机（`ship_drag_datas` 烘焙为 `dragData`，hit_area 白名单 + 触区可见性门控后按 Unity 射线口径分发）；提取与烘焙见 [unpack.md](docs/unpack.md) 3.4 节。
-- 双形态皮肤（L2D 与 ani 并存，或 ani↔ani 两段动态皮肤）提供游戏同款「动态立绘开关 + 形态段位」：开关控制动态/静态（关 = 当前形态侧的静态退化立绘，两套退化各随其动态形态烘焙），段位在两条动态形态间切换（切换动画由独立的 changeskin 转场覆盖层播放，事件驱动换挂与换入时机），拉取链对配对条目整组拉取；实现细节与已知限制见 [unpack.md](docs/unpack.md) 3.5 节。
-- 纯静态立绘（painting 类别，9.8 散件拼装格式）走独立挂载链：散件 mesh 重组 + 档案页背景独立垫底（恒 cover，不吃取景注入）+ 表情差分（脸槽点击循环，状态面板词条按 `ship_skin_expression` 表换脸），取景 = 根摆位缩放 + 居中（有意不同于游戏内的偏移定位：查看器状态面板悬浮不占位），作为动态皮肤的可选形态（默认仍动态）；详见 [unpack.md](docs/unpack.md) 3.6 节。
-- 未烘焙 `l2d.json` 的皮肤仍可加载，但会跳过参数机层，退回基础交互路径。
-- 未烘焙 `profile.json` 的皮肤状态触发面板回退为动作组清单，不影响加载与交互。
-- 档案页「获取」词条的解锁演出自动烘焙：profile.json 带 `unlock` 词条的皮肤自动拉取 `originsource/cpk/unlock_<id>.cpk`，按 libcri 解密算法还原为 MPEG-2 裸流并经 ffmpeg-static 转码为 `<painting>.video.mp4`，词条点击全屏播放（游戏 ShipProfileScene.PlayCpkMovie 同语义）；设备离线或缺包时词条照常出、点击 no-op。算法与容器口径见 [unpack.md](docs/unpack.md) 3.7 节。
-
-## 项目结构
-
-```
-scripts/              # 提取脚本：update.js（目录一键更新）、pull_bundles.js（资源拉取 + 数据表/scripts64 拉取）、clear.js（缓存清理）、extract.js + extract/（解包重组并烘焙交互配置、词条清单与 fades.json）、gen_catalog.js（皮肤目录生成）；adb/（adb Connect 连接层：命令执行、设备发现、多端口同设备去重）；lua/（设备直解 Lua 域：scripts64/luachunk/sharecfg 解码链、luaText 规范文本渲染、lua.js 规范表解析器、sources.js 数据源 I/O、lzma.js 自研 LZMA 解码）；pull_cs.js / disasm.js 为逆向期 C# 语义核对（使用流程不需要）
-tools/adb/            # Android 平台工具（Apache 2.0，NOTICE 随目录分发）
-tools/Il2CppDumper/   # 游戏 C# 程序集 dump 工具（MIT，逆向期参考，仅保留 x64 主程序与 config.json）
-models/               # 导出的标准 Cubism 模型（moc3 v4/v5），按 <角色>/<皮肤id> 两级目录组织（不入库）；changeskin/ 顶级目录例外，存放双形态换装转场覆盖层（跨皮肤共享，不入侧栏）
-src/                  # Vue 前端（图鉴 + 舞台 + 交互层）
-├── catalog.js        # 皮肤清单与目录（MODELS/CATALOG，唯一带 Vue 依赖的模块）
-├── components/       # UI：stage/（Stage 双类型通用舞台壳 + ctx 装配 + 生命周期）、hud/（HUD 面板：壳 + 工具排 + 折叠组壳 + 6 面板组 + 共享样式）、sidebar/（SkinTab/StateTab 侧栏 + 筛选状态）
-├── stage/            # 皮肤类型无关的舞台共享层（普通模块 + ctx 对象，不依赖 vue）：mount（挂载总入口，按 url 分流两条皮肤链）、reveal（揭幕时序）、gestures（指针手势）、camera（取景）、clickEffect（触点涟漪）
-├── l2d/              # L2D 皮肤链：mount/（挂载链 + 诊断）、motion/（动作库补丁、播放 API、曲线差分）、hud/（每帧读数、参数注入）、fx/（氛围层、调色板、誓约戒指）、dragmachine/（拖拽参数机）、interaction/（交互状态机）
-├── spine/            # spine 皮肤链：mount/（挂载链 + 取景几何 + 停格诊断）、interaction（触区交互状态机）、expressions（表情覆盖层）、changeskin（双形态换装转场覆盖层）
-├── image/            # 静态立绘皮肤链：mount/（Sprite 挂载 + contain 取景 + 表情差分点击循环）
-└── platform/         # 资源寻址（皮肤目录、changeskin 覆盖层 URL）
-```
-
-`.tmp/` 为管线工作目录（gitignore），由脚本按需自动创建：`pull_bundles.js` 建 `.tmp/bundles/`（含 scripts64 与 sharecfgdata 数据表）与 `.tmp/luabuilds/` 解包缓存。
 
 ## 使用
 
@@ -112,7 +70,7 @@ npm install
 npm run dev
 ```
 
-打开页面后左侧皮肤列表以游戏 dock 卡同款竖版立绘缩略图展示（无缩略图条目退占位块），标注皮肤名与所属舰名（舰名后缀舰种，同游戏 dock 卡徽章字样）；搜索框支持皮肤名、舰名与皮肤代号，可按阵营（白鹰/皇家/重樱等，对齐游戏内筛选）与资源状态（已烘焙/已缓存/未拉取）过滤：资源在盘的条目为绿色圆点，点击直接加载；未拉取条目点击后弹层确认（展示当前 adb 连接的设备，同一设备的多路 adb 端口自动去重，多台不同设备时以下拉菜单选择目标），确认后 dev server 自动完成"设备拉取 bundle → 解包烘焙 → 加载"全流程，完成后条目转绿并自动上屏。需要模拟器/手机以 adb 连接。
+打开页面后左侧皮肤列表按「最新/名称」排序展示（最新 = 商城上架序，搜索框旁的分段器切换），标注皮肤名与所属舰名（舰名后缀舰种，同游戏 dock 卡徽章字样）。缩略图三段来源：已烘焙条目用模型实渲染产物，未烘焙条目回退游戏自带 dock 卡（dev server 按需从设备装机 APK/热更目录抽取解码并落盘缓存，与拉取链解耦、与游戏内懒加载同款并行不阻塞挂载），两者皆无退占位块。搜索框支持皮肤名、舰名与皮肤代号，可按阵营（白鹰/皇家/重樱等，对齐游戏内筛选）与资源状态（已烘焙/已缓存/未拉取）过滤：资源在盘的条目为绿色圆点，点击直接加载；未拉取条目点击后弹层确认（展示当前 adb 连接的设备，同一设备的多路 adb 端口自动去重，多台不同设备时以下拉菜单选择目标），确认后 dev server 自动完成"设备拉取 bundle → 解包烘焙 → 加载"全流程，完成后条目转绿并自动上屏。需要模拟器/手机以 adb 连接。
 
 皮肤目录（显示名清单 + 拉取白名单）不在仓库内，由设备侧数据生成：首次使用（目录缺失）侧栏出现「生成皮肤目录」引导，点击即自动完成"索引刷新 → 目录生成"，全程无需手工登记；也可用命令行 `npm run update`（见下文「皮肤目录维护」）。目录生成前侧栏回退为只显示已烘焙的皮肤。
 
@@ -163,7 +121,7 @@ node scripts/gen_catalog.js            # 重新生成 public/catalog.json
 设备侧资源全量重导出/换格式后，本地缓存的 bundle 与烘焙产物按旧版本对账失效（混版本对会让烘焙炸在解析期），一条命令清空重来：
 
 ```bash
-npm run clear       # 列清单确认后删除：bundle 缓存 + 设备索引 + models/ 烘焙产物
+npm run clear       # 列清单确认后删除：bundle 缓存 + 缩略图缓存 + 设备索引 + models/ 烘焙产物
 # 之后设备在线逐皮肤重拉重烘（UI 点选或 pull_bundles.js <skin_id>）
 ```
 
@@ -194,7 +152,7 @@ node scripts/tests/run_all.mjs interaction
 
 ## 贡献
 
-欢迎以 Issue 反馈问题、以 Pull Request 提交改进。环境准备、测试要求、提交规范与版权红线见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎以 Issue 反馈问题、以 Pull Request 提交改进。环境准备、测试要求、提交规范与版权红线见 [CONTRIBUTING.md](CONTRIBUTING.md)。实现纲领、仓库布局与「任务 → 文件」代码地图见 [.agent/architecture.md](.agent/architecture.md)（开发者向协作文档），资源目录与格式原理见 [docs/](docs/)。
 
 ## 致谢
 

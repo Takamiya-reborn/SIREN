@@ -18,8 +18,11 @@ const props = defineProps({
   showRipple: { type: Boolean, default: true },
   /** 誓约戒指（游戏 ship.propose 的外置显示开关，ring.js 逐帧写 Paramring）开关，Stage 持久化 */
   showRing: { type: Boolean, default: false },
+  /** 侧栏缩略图预热开关（Stage 持久化，高配机默认开）：dev server 后台把全量目录
+   * dock 卡拉取解码落 .tmp/thumbs 磁盘缓存，换侧栏滚动零按需生产 */
+  thumbWarm: { type: Boolean, default: false },
 })
-const emit = defineEmits(['toggle-devmode', 'toggle-hidezones', 'toggle-showripple', 'toggle-showring', 'select-quality', 'close'])
+const emit = defineEmits(['toggle-devmode', 'toggle-hidezones', 'toggle-showripple', 'toggle-showring', 'toggle-thumbwarm', 'select-quality', 'close'])
 
 const qualityIndex = computed(() => Math.max(0, QUALITY_ORDER.indexOf(props.renderQuality)))
 // 拖动只更新本地预览（标尺高亮+滑块位置），change（松手/键盘步进）才提交切档——
@@ -92,6 +95,15 @@ const updateDesc = computed(() => {
           <p class="item-name">隐藏交互点的交互框</p>
         </div>
         <button class="switch" type="button" :class="{ on: hideZones }" @click="$emit('toggle-hidezones')">
+          <span class="knob" />
+        </button>
+      </div>
+      <div class="item">
+        <div class="item-text">
+          <p class="item-name">侧栏缩略图预热</p>
+          <p class="item-desc">后台预产全目录 dock 卡到磁盘缓存（占数百 MB），换侧栏滚动与刷新零等待；需 adb 设备在线</p>
+        </div>
+        <button class="switch" type="button" :class="{ on: thumbWarm }" @click="$emit('toggle-thumbwarm')">
           <span class="knob" />
         </button>
       </div>
@@ -194,6 +206,7 @@ const updateDesc = computed(() => {
   margin: 0;
   font: 500 13px/1.4 system-ui, sans-serif;
 }
+
 
 /* 更新行说明：状态/版本/错误文案；pm install 失败输出可能很长，限高滚动 */
 .item-desc {
