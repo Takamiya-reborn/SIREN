@@ -39,6 +39,7 @@
 ## 启动 / 加载性能类
 
 - dev 刷新启动链 30s+，终端大量 `The file does not exist at node_modules/.vite/deps/xxx` 警告 → 预构建产物残缺：chunk 内残留 `from '@pixi/runner'` 等未解析裸导入，浏览器解析不了、逐个请求 404 拖垮整张模块图（与「会话中途哈希失效」是两种机制：那个是中途重跑换挡，这个是产物本身烂）。修复 = `optimizeDeps.include` 显式列全重型依赖（pixi.js / pixi-live2d-display/cubism4 / vue / lucide-vue-next / @pixi-spine，vite.config.js）+ 删 `node_modules/.vite/deps/` 重启重建；排查时先 curl 伺服的 chunk 搜裸导入（磁盘与伺服内容一致，注意 display/graphics 这类**子 chunk** 才是重灾区）。
+- 全量目录（约 2500 条）首挂十几秒、白屏久 → 侧栏整列渲染，v-roll 指令逐卡 `scrollWidth` 强制排版占 9.5s（5000 次读数 ×2ms）。已窗口化：SkinTab 只渲染视口切片 ±2 行、上下占位行撑滚动距离，ScrollBar `viewport` 事件驱动窗口推进（对照：content-visibility: auto 只省排版不省 vnode/指令钩子，挡不住这个）。诊断用 [perf] 时间线埋点（main.js/stageLifecycle/l2dMount/reveal 各一行，页面时点同轴对照）。
 
 ## 逆向 / 原文读取类
 
