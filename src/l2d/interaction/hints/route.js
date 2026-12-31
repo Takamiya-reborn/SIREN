@@ -1,6 +1,7 @@
 /** 提示点路由：命中分区胜者判定与露出点重定位（消费方 hints/index.js）。纯函数，runtime/orch 均为参数。 */
 import { boundaryEdges, meshHitTest } from "../hitTest.js";
 import { pointInTri, attachTri, clipMidpoint } from "./geometry.js";
+import { toGlobalXY } from "./xform.js";
 
 /** 点 (x,y)（舞台坐标）按手势同款规则路由到的机器分区：命中分区里 ship_l2d 名单序最大者胜（游戏 GetDragPart 反汇编语义：遍历 raycast 命中逐个 FindIndex 取 running max，同 gestures.js 的 machineZonesAt，纯几何无透明度过滤），并列取先遇者：'' = 该点没有可交互机器分区 */
 export function routeWinner(runtime, orch, x, y) {
@@ -42,13 +43,17 @@ export function resolveRoute(
 ) {
   const inView = (p) => p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H;
   const model = runtime.model;
-  // 全顶点转全局（缓存重算时一次，巨大网格可接受），顺带统计画布内顶点数
+  // 全顶点转全局（缓存重算时一次，巨大网格可接受），顺带统计画布内顶点数。
+  // 坐标落数值数组（共享 Point 一次一值存不了引用）；变换走 xform 的 skipUpdate 快路径，
+  // 巨大网格（4374×4000 背景板数千顶点）重算时不再逐顶点递归 updateTransform
   const nv = verts.length / 2;
-  const gv = new Array(nv);
+  const gvx = new Float64Array(nv);
+  const gvy = new Float64Array(nv);
   let nIn = 0;
   for (let j = 0; j < nv; j++) {
-    const p = model.toGlobal({ x: verts[j * 2], y: verts[j * 2 + 1] });
-    gv[j] = p;
+    const p = toGlobalXY(model, verts[j * 2], verts[j * 2 + 1]);
+    gvx[j] = p.x;
+    gvy[j] = p.y;
     if (inView(p)) nIn++;
   }
   if (!nIn) return { lost: "出画" };
@@ -64,10 +69,12 @@ export function resolveRoute(
       const x = (W * i) / N;
       const y = (H * j) / N;
       for (let t = 0; t < indices.length; t += 3) {
-        const a = gv[indices[t]];
-        const b = gv[indices[t + 1]];
-        const c = gv[indices[t + 2]];
-        if (pointInTri(x, y, a.x, a.y, b.x, b.y, c.x, c.y)) {
+        const i0 = indices[t];
+        const i1 = indices[t + 1];
+        const i2 = indices[t + 2];
+        if (
+          pointInTri(x, y, gvx[i0], gvy[i0], gvx[i1], gvy[i1], gvx[i2], gvy[i2])
+        ) {
           pts.push({ x, y, t: t / 3 });
           break;
         }
@@ -82,8 +89,8 @@ export function resolveRoute(
         const va = loop[i];
         const vb = loop[(i + 1) % loop.length];
         const p = {
-          x: (gv[va].x + gv[vb].x) / 2,
-          y: (gv[va].y + gv[vb].y) / 2,
+          x: (gvx[va] + gvx[vb]) / 2,
+          y: (gvy[va] + gvy[vb]) / 2,
           lp: {
             x: (verts[va * 2] + verts[vb * 2]) / 2,
             y: (verts[va * 2 + 1] + verts[vb * 2 + 1]) / 2,
@@ -105,7 +112,7 @@ export function resolveRoute(
       edges.push(...boundaryEdges(indices));
     }
     for (const [va, vb] of edges) {
-      const m = clipMidpoint(gv[va].x, gv[va].y, gv[vb].x, gv[vb].y, W, H);
+      const m = clipMidpoint(gvx[va], gvy[va], gvx[vb], gvy[vb], W, H);
       if (m) pts.push(m);
     }
   }
@@ -125,8 +132,9 @@ export function resolveRoute(
   );
   for (const p of pts) {
     if (byRoute && routeWinner(runtime, orch, p.x, p.y) !== name) continue;
-    // 挂到三角形上（模型空间定住重心坐标，形变由插值吸收）；挂不上（凹形网格落点在网格外等）退化为每帧钉质心
-    const lp = p.lp ?? model.toLocal(p);
+    // 挂到三角形上（模型空间定住重心坐标，形变由插值吸收）；挂不上（凹形网格落点在网格外等）退化为每帧钉质心。
+    // toLocal 与逐顶点变换同帧同源（skipUpdate 走当前 worldTransform），罕见路径不再每次递归 updateTransform
+    const lp = p.lp ?? model.toLocal(p, null, null, true);
     return attachTri(lp, verts, indices) ?? { centroid: true };
   }
   return { lost: "被盖" };

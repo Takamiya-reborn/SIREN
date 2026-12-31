@@ -1,11 +1,12 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import FormToggle from './components/FormToggle.vue'
 import Stage from './components/stage/Stage.vue'
 import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
 import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels, typeLabel } from './catalog'
+import { kickThumbWarm } from './platform/thumbWarm.js'
 
 const activeId = ref(MODELS[0]?.id ?? '')
 
@@ -70,10 +71,12 @@ function closePullDialog() {
   catalogDialog.value = false
 }
 
-/** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录 */
+/** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录；预热档开着即发首轮
+ * dock 卡预热（platform/thumbWarm.js）——「初次使用拉全」的入口，不等周期兜底 */
 async function onCatalogGenerated() {
   catalogDialog.value = false
   await loadCatalog()
+  kickThumbWarm()
 }
 
 /** 切换过渡进行中禁点（形态段位与动态开关共用） */
@@ -242,11 +245,17 @@ const tabs = computed(() =>
       l2d: e.l2d ?? true,
       img: e.img ?? false,
       alt: e.altPaintings?.[0] ?? null,
+      // 搜索键预计算（空间换时间）：显示名/舰名/id 合一的小写串（\n 分隔防跨字段命中），
+      // 全量目录逐键筛选不再逐条 toLowerCase 拼串
+      search: `${e.name ?? ''}\n${e.character ?? ''}\n${e.painting}`.toLowerCase(),
     }))
-    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null, shopId: 0, defaultSkin: false })),
+    : MODELS.map((m) => ({ id: m.id, label: m.name, state: 'baked', camp: '其他', character: '', typeLabel: undefined, thumb: m.thumb ?? null, ani: false, l2d: true, img: m.type === 'image', alt: null, shopId: 0, defaultSkin: false, search: `${m.name ?? ''}\n${m.id}`.toLowerCase() })),
 )
 
 const stageRef = ref(null)
+onMounted(() =>
+  console.info(`[perf] App 首帧渲染完成（含侧栏全量列表） ${Math.round(performance.now())}ms`),
+)
 /** 当前模型的可触发动作组（由舞台加载后上报）与最近一次触发项 */
 const triggers = ref([])
 /** 档案页词条按钮清单（<id>.profile.json 上报）：存在时面板以词条为准 */

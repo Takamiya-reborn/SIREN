@@ -5,6 +5,8 @@
 ## 挂载与复位
 
 - 挂载入口是硬切：Unity entry state 无转场时长，首支 idle 以 fadeIn=0 起播，揭幕后恢复表值（mount/l2dMount.js `mountL2dModel()`）。
+- 加载链 QoS：fades/interaction/profile/l2d.json 四份元数据在 `dataBatch` 里与 `Live2DModel.from` 并行预取（l2dMount.js，原串行白叠 4 次网络往返）；main.js 挂载不等全量目录——清单（KB 级，定舞台默认皮肤）到位即挂，目录（600KB 级）后台响应式填充侧栏。加载耗时基线：localhost 揭幕 ~2.7s，其中模型本体 ~0.5s；[perf] 时间线埋点在 main.js / stageLifecycle / l2dMount / reveal 各一行（页面时点同轴）。
+- 冷启动贴图逐帧预上传：refresh 首挂没有旧模型的换出窗口可摊，reveal.js `startTexturePreupload()` 从模型就绪起逐帧 `updateTexture` 传一张，避免揭幕首帧全量 texImage2D（4096 级 ×3 张是单帧几十毫秒的大坑）；`__preuploaded` 标记供 `waitRevealGate()` 去重（形态切换时两条上传通路并存）。
 - auto-idle 的 motionStart 早于 runtime 创建会被错过，节点滞留默认值后门控拦死触点——mount/l2dMount.js `mountL2dModel()` 末尾向 motionManager.state 补 `trackMotionStart()`（约 121 行）。
 - 游戏重置语义 = 就地复位（出屏 0.3s + 动画机 5 倍速、清存档重播 idle，不重建模型）；查看器主路径在 motion/actions.js `resetInteraction()`，不要加 remount 钩子。
 - 复位缓动会污染引擎混合基线导致起播闪变；interaction/runtime.js `beginSmoothReset()` 对由新动作驱动的参数做了豁免，改动前先看该处。

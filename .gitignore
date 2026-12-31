@@ -22,6 +22,9 @@ models/*
 # 皮肤目录（设备侧生成的本地产物，不入库；首次使用经侧栏「生成皮肤目录」或 npm run update 生成）
 public/catalog.json
 
+# 侧栏缩略图仓库（dev server 预热的本地产物，单 SQLite 文件；按需补差量自维护，npm run clear 可清）
+public/thumbs.sqlite
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -75,8 +75,8 @@ const collapsed = ref(true)
   height: 100%;
   overflow: hidden;
   border-left: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(16, 16, 20, 0.72);
-  backdrop-filter: blur(12px);
+  /* 与 SkinTab 同理：盖在舞台画布上的蒙板不做 backdrop 毛玻璃（合成器每帧重取景模糊掉帧），抬底色透明度换可读性 */
+  background: rgba(16, 16, 20, 0.88);
 }
 
 /* 把手骑在面板左缘，随面板一起滑动；圆角矩形，向内伸 24px */

@@ -3,6 +3,7 @@
  * 半径对值线性（lo→外盘、hi→芯）；门数据取编排器 gateInfo 的归并门；锚 = 分区 drawable 顶点质心（单网格逐帧变换，中心出画跳过）。
  * 子工厂持有图层与逐门动效状态。 */
 import { Graphics } from "pixi.js";
+import { toGlobalXY } from "./xform.js";
 
 // 外盘半径（扫描起点）与中心芯半径（扫描终点），px；区间段序调色板（现值落在哪段就取哪段色）
 const RING_R0 = 84;
@@ -72,10 +73,7 @@ export function createJudgeRings(app, getOrch) {
         cx += verts[j];
         cy += verts[j + 1];
       }
-      const p = runtime.model.toGlobal({
-        x: cx / (verts.length / 2),
-        y: cy / (verts.length / 2),
-      });
+      const p = toGlobalXY(runtime.model, cx / (verts.length / 2), cy / (verts.length / 2));
       if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) {
         ringReads.push({
           zone: gate.zone,

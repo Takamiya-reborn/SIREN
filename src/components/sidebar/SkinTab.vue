@@ -1,12 +1,12 @@
 <script setup>
-import { toRef } from 'vue'
+import { computed, nextTick, onMounted, ref, toRef, watch } from 'vue'
 import { ArrowDownAZ, ArrowDownWideNarrow, ImageOff, ListFilter, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-vue-next'
 import ScrollBar from './ScrollBar.vue'
 import { useSkinFilters } from './useSkinFilters.js'
 import { markThumbFailed, thumbFailures, thumbFallbackUrl } from './thumbFallback.js'
 
 const props = defineProps({
-  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d, shopId, defaultSkin }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL，shopId 为商城上架计数器（排序用，可缺省），defaultSkin 为初始立绘标记（可缺省） */
+  /** [{ id, label, state, camp, character, typeLabel, thumb, ani, l2d, shopId, defaultSkin, search }]，state: baked=资源在盘 / cached=bundle 已拉 / remote=未拉取；camp 为阵营显示名，character 为所属舰名，typeLabel 为舰种显示名（可缺省），thumb 为缩略图 URL，shopId 为商城上架计数器（排序用，可缺省），defaultSkin 为初始立绘标记（可缺省），search 为预计算搜索键（label/character/id 合一小写串，可缺省） */
   tabs: { type: Array, required: true },
   /** v-model：当前选中项 id */
   modelValue: { type: String, default: '' },
@@ -20,9 +20,9 @@ defineEmits(['update:modelValue', 'pull-request', 'generate'])
 /** 侧栏开合状态（v-model:open，默认收起靠左缘圆钮拉开；父层可编程拉开，空态提示用） */
 const open = defineModel('open', { type: Boolean, default: false })
 
-// 搜索/筛选状态与派生清单全部来自 useSkinFilters（见 useSkinFilters.js）
+// 搜索/筛选状态与派生清单全部来自 useSkinFilters（见 useSkinFilters.js）；queryInput 绑输入框，query 为去抖后的生效关键字
 const {
-  query,
+  queryInput,
   filtered,
   sortMode,
   setSort,
@@ -39,7 +39,59 @@ const {
   filterActive,
 } = useSkinFilters(toRef(props, 'tabs'))
 
-// 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画
+// ---- 列表窗口化：只渲染视口附近的切片，全量目录数千条不再整列上 DOM ----
+// 挂载成本（vnode/指令钩子/逐卡强制排版）从 O(目录) 降到 O(视口)，筛选与滚动同理。
+// 行几何按真实网格测量（auto-fill 列数随面板宽度变），ScrollBar 的 viewport 事件驱动窗口推进
+const listEl = ref(null)
+const winTop = ref(0)
+const viewH = ref(800)
+const rowH = ref(200)
+const cols = ref(1)
+const ROW_BUFFER = 2 // 视口外上下各多渲染 2 行，滚动换入换出无空窗
+
+function onViewport(e) {
+  winTop.value = e.top
+  viewH.value = e.height
+  measure()
+}
+
+// 列数按网格实际轨宽算、行高取真实卡片高；测量失败（首帧无卡）保持默认值，下一帧再收敛
+function measure() {
+  const list = listEl.value
+  const li = list?.querySelector(':scope > li:not(.spacer)')
+  if (!list || !li) return
+  const cs = getComputedStyle(list)
+  const colGap = parseFloat(cs.columnGap) || 0
+  const rowGap = parseFloat(cs.rowGap) || 0
+  const availW = list.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+  const itemW = li.offsetWidth
+  const itemH = li.offsetHeight
+  const nextCols = Math.max(1, Math.floor((availW + colGap) / (itemW + colGap)))
+  const nextRowH = itemH + rowGap
+  if (nextCols !== cols.value) cols.value = nextCols
+  if (Math.abs(nextRowH - rowH.value) > 0.5) rowH.value = nextRowH
+}
+
+const totalRows = computed(() => Math.max(1, Math.ceil(filtered.value.length / cols.value)))
+const startRow = computed(() => Math.max(0, Math.floor(winTop.value / rowH.value) - ROW_BUFFER))
+const endRow = computed(() =>
+  Math.min(totalRows.value, startRow.value + Math.ceil(viewH.value / rowH.value) + ROW_BUFFER * 2),
+)
+const visibleTabs = computed(() =>
+  filtered.value.slice(startRow.value * cols.value, endRow.value * cols.value),
+)
+const padTop = computed(() => startRow.value * rowH.value)
+const padBottom = computed(() => (totalRows.value - endRow.value) * rowH.value)
+
+// 清单变化（筛选/排序/目录到达）后重量行几何：scrollTop 由浏览器保持，
+// 内容高度变化也会经 ScrollBar 的 RO -> viewport 事件跟一帧
+watch(filtered, () => nextTick(measure))
+onMounted(() => nextTick(measure))
+
+// 名字超宽检测：实测溢出量写入 --roll-shift 并挂 .overflowing，来回滚动展示交由 CSS 动画。
+// 只挂 mounted + ResizeObserver，不挂 updated：全量目录上千张卡，任何一次组件重渲
+// （开筛选/换排序/输搜索）都触发逐卡 scrollWidth 读数 = 逐卡强制排版，正是侧栏长延迟的大头；
+// 列表内容按 :key 复用不换文本，尺寸变化由 ResizeObserver 兜底（含离屏卡转入视口的 0 尺寸修正）
 function checkRoll(el) {
   const over = el.scrollWidth - el.clientWidth
   if (over > 1) {
@@ -59,7 +111,6 @@ const vRoll = {
     checkRoll(el)
     rollObserver.observe(el)
   },
-  updated: checkRoll,
   unmounted(el) {
     rollObserver.unobserve(el)
   },
@@ -74,8 +125,8 @@ const vRoll = {
       <div class="search-row">
         <div class="search">
           <Search class="search-icon" :size="15" />
-          <input v-model="query" type="text" placeholder="搜索皮肤…" spellcheck="false" />
-          <button v-if="query" class="clear" type="button" title="清空搜索" @click="query = ''">
+          <input v-model="queryInput" type="text" placeholder="搜索皮肤…" spellcheck="false" />
+          <button v-if="queryInput" class="clear" type="button" title="清空搜索" @click="queryInput = ''">
             <X :size="14" />
           </button>
         </div>
@@ -134,9 +185,11 @@ const vRoll = {
         <p>皮肤目录尚未生成，生成后展示全部皮肤（需 adb 设备）</p>
         <button class="generate" type="button" @click="$emit('generate')">生成皮肤目录</button>
       </div>
-      <ScrollBar :inset="24">
-        <ul v-if="filtered.length" class="list">
-          <li v-for="tab in filtered" :key="tab.id">
+      <ScrollBar :inset="8" :width="20" top-button @viewport="onViewport">
+        <ul v-if="filtered.length" ref="listEl" class="list">
+          <!-- 上下占位行撑起未渲染切片的真实滚动距离（跨全列的 grid 行） -->
+          <li v-if="padTop > 0" class="spacer" :style="{ height: padTop + 'px' }" aria-hidden="true" />
+          <li v-for="tab in visibleTabs" :key="tab.id">
             <slot name="item" :tab="tab" :active="tab.id === modelValue">
               <button class="card" :class="{ active: tab.id === modelValue }" type="button"
                 :title="`${tab.label ?? tab.id}（${tab.id}）· ${STATE_HINTS[tab.state ?? 'baked']}`"
@@ -155,6 +208,7 @@ const vRoll = {
               </button>
             </slot>
           </li>
+          <li v-if="padBottom > 0" class="spacer" :style="{ height: padBottom + 'px' }" aria-hidden="true" />
         </ul>
         <!-- 空态文案只在确有清单可筛时出现（目录未生成且无烘焙产物时由引导条兜底，不显示） -->
         <p v-else-if="tabs.length" class="empty">无匹配皮肤</p>
@@ -193,15 +247,17 @@ const vRoll = {
   height: 100%;
   overflow: hidden;
   border-right: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(16, 16, 20, 0.72);
-  backdrop-filter: blur(12px);
+  /* 不透实底 + 无 backdrop-filter：面板盖在逐帧重绘的舞台画布上，毛玻璃会逼合成器
+     每帧对整幅面板重新取景模糊，侧栏滚动与背后动画一起掉帧；用抬高底色透明度换可读性 */
+  background: rgba(16, 16, 20, 0.88);
 }
 
-/* 把手骑在面板右缘（即侧栏与舞台的分界线），随面板一起滑动；圆角矩形，向内伸 24px 不与滚动条重叠 */
+/* 把手骑在面板右缘（即侧栏与舞台的分界线），随面板一起滑动；圆角矩形，向内伸 8px
+   不越过滑轨列（ScrollBar inset=8），主体探出面板悬在舞台侧 */
 .toggle {
   position: absolute;
   top: 50%;
-  right: -24px;
+  right: -40px;
   transform: translateY(-50%);
   display: grid;
   place-items: center;
@@ -214,7 +270,13 @@ const vRoll = {
   backdrop-filter: blur(12px);
   color: #8a8a93;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  /* right 与面板 transform 同步过渡：收起态回退到 -24px（只露一半），展开时才内伸 8px 避滑轨列 */
+  transition: background 0.15s, color 0.15s, right 0.25s ease;
+}
+
+/* 收起后把手探出量回到一半（24px）：展开态的 -40px 是为避让滑轨列，收起后滑轨已随面板离屏，不必维持 */
+.side-tabs.collapsed .toggle {
+  right: -24px;
 }
 
 .toggle:hover {
@@ -501,30 +563,45 @@ const vRoll = {
 /* 资源状态圆点：实心绿=在盘可加载，空心绿=bundle 已缓存，空心灰=未拉取 */
 .dot {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
 }
 
 .dot.baked {
-  background: #197a30;
+  background: #4fc08d;
 }
 
 .dot.cached {
-  border: 1.5px solid #4fc08d;
+  border: 2px solid #4fc08d;
 }
 
 .dot.remote {
-  border: 1.5px solid #55555e;
+  border: 2px solid #9a9aa6;
 }
 
-/* 卡片网格：竖版立绘卡（对齐游戏换装列表），列数随面板宽度自适应 */
+/* 卡片网格：竖版立绘卡（对齐游戏换装列表），列数随面板宽度自适应。
+   离屏卡片整卡跳过渲染（content-visibility）：全量目录上千张卡，每张带立绘/圆点/名字条，
+   不裁剪时滚动排版与首挂成本随目录规模线性涨；contain-intrinsic-size 撑住离屏占位高度
+   （按 10rem 列宽的立绘比例估算，转入视口按实际尺寸修正，滚动条微跳可接受） */
 .list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
-  gap: 0.75rem;
-  padding: 0.25rem 1.25rem 1.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(8.5rem, 100%), 1fr));
+  gap: 0.6rem;
+  /* 右 padding 收窄：右侧已有滑轨占位列，列表不用再留全宽内边距 */
+  padding: 0.25rem 0.5rem 1.5rem 1.25rem;
   list-style: none;
+}
+
+.list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 188px;
+}
+
+/* 窗口化占位行：跨全部列的一行空白，撑起未渲染切片的真实滚动距离 */
+.list > li.spacer {
+  grid-column: 1 / -1;
+  pointer-events: none;
 }
 
 .card {
@@ -576,12 +653,15 @@ const vRoll = {
   color: #4a4a52;
 }
 
-/* 状态圆点叠在立绘右上角，垫深底保证绿/灰圆点在亮立绘上可辨 */
+/* 状态圆点叠在立绘右上角：彩色立绘上裸圆点会被吃掉，用加厚描边环做成实心暗盘底座
+   （10px 圆点 + 4px 环 ≈ 18px 暗盘），彩色图上读作一颗嵌在暗盘里的状态灯 */
 .card .dot {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  box-shadow: 0 0 0 3px rgba(16, 16, 20, 0.55);
+  top: 6px;
+  right: 6px;
+  box-shadow:
+    0 0 0 4px rgba(16, 16, 20, 0.92),
+    0 1px 5px rgba(0, 0, 0, 0.6);
 }
 
 /* 名字条压图底（游戏同款）：上淡下深的渐变垫，中段先起底色保证亮立绘上文字可辨 */
@@ -593,7 +673,7 @@ const vRoll = {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 30px 10px 8px;
+  padding: 26px 8px 6px;
   background: linear-gradient(rgba(16, 16, 20, 0),
       rgba(16, 16, 20, 0.78) 45%,
       rgba(16, 16, 20, 0.98));
@@ -602,7 +682,7 @@ const vRoll = {
 .label {
   overflow: hidden;
   color: #e8e8ee;
-  font: 600 14px/1.3 system-ui, sans-serif;
+  font: 600 13px/1.3 system-ui, sans-serif;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -613,7 +693,7 @@ const vRoll = {
 .character {
   overflow: hidden;
   color: #a8a8b2;
-  font: 500 12px/1.4 system-ui, sans-serif;
+  font: 500 11px/1.4 system-ui, sans-serif;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;

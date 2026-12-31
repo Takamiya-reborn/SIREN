@@ -38,9 +38,17 @@ export default defineConfig({
   plugins: [vue(), serveModels(), serveProbes(), catalogApi()],
   // @pixi-spine 是 CJS 包且带模块级副作用（import 时自动注册 Loader 插件），
   // 冷发现式预构建会在会话中途重跑并使旧 ?v= 哈希失效（页面报 deps 文件不存在）；
-  // include 让它随启动一起预构建，从根源避免中途换挡
+  // include 让它随启动一起预构建，从根源避免中途换挡。
+  // pixi/vue/l2d 库/lucide 同理：显式列全启动期一次预构建，避免冷发现在中途补跑——
+  // 残缺的优化产物（chunk 里残留裸导入）会让浏览器逐个 404 并拖慢每次刷新
   optimizeDeps: {
-    include: ["@pixi-spine/all-4.1"],
+    include: [
+      "@pixi-spine/all-4.1",
+      "pixi.js",
+      "pixi-live2d-display/cubism4",
+      "vue",
+      "lucide-vue-next",
+    ],
   },
   server: {
     watch: {
