@@ -26,7 +26,7 @@ const currentMotion = ref('')
 // 交互点提示（interaction/ 的 hints 覆盖层）开关
 const showHints = ref(true)
 // 交互框关闭子开关（设置面板持久化）：开 = 交互点照显但不画网格判定框，点与标签保留
-const hideZones = usePersistedFlag('l2d.hideZones', false)
+const hideZones = usePersistedFlag('l2d.hideZones', true)
 // 触点涟漪（游戏"触点特效"的复刻，stage/clickEffect.js）开关；
 // 与游戏 SHOW_TOUCH_EFFECT 同语义（默认开），localStorage 持久化
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)

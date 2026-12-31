@@ -1,17 +1,18 @@
 /**
- * 交互点可视化提示（测试用）：每个命中区一个半透明圆点标在其 drawable 网格顶点质心，外加网格实际形状的绿框轮廓（= 游戏 CubismRaycaster 的精确判定范围，与 meshHitTest 同一几何；框可由设置子开关关闭，只门描边，点与标签保留）。
- * 只画当前可交互的分区（绿）；被挡下（冷却/单触发已播/播放中）、未实现触发类型、无机器的隐藏网格一律不画；机器分区的隐藏网格照画（游戏路由纯几何射线，隐藏但在位的标记照样可触发）；画布内采不到落脚点的出画/被盖分区同样不画（出屏分区游戏里物理上点不到）；位置每帧跟随模型，状态变化（冷却结束/变体切换）时点随之隐现。
+ * 交互点可视化提示（测试用）：每个命中区一个游戏内风格的呼吸光圈标在其 drawable 网格顶点质心（拖拽区附方向尖角），外加网格实际形状的绿框轮廓（= 游戏 CubismRaycaster 的精确判定范围，与 meshHitTest 同一几何；框可由设置子开关关闭，只门描边，点与标签保留）。
+ * 只画当前可交互的分区；被挡下（冷却/单触发已播/播放中）、未实现触发类型、无机器的隐藏网格一律不画；机器分区的隐藏网格照画（游戏路由纯几何射线，隐藏但在位的标记照样可触发）；画布内采不到落脚点的出画/被盖分区藏点与标签、绿框照画（出屏分区游戏里物理上点不到，画布内露出的框仍是真实判定范围）；位置每帧跟随模型，状态变化（冷却结束/变体切换）时点随之隐现。
  * 可交互判定按真实路由分家：机器分区（ship_l2d 有 draw_able_name 匹配）由拖拽参数机接管，不查 interaction.json 的参数门控——可见性按机器自身的可触发条件（冷却/单触发/播放中/重复 idle 豁免/type 9 点参档位，取编排器路由到的那台，与游戏 GetDragPart 的"注册顺序第一台赢"一致）判定；无机器的分区（touch_head/body 等 C# 路径）才按起播门控（canPlay）判定。
  * 标签显示分区驱动的参数（编排器 l2d.json 的 draw_able_name -> parameter），不用网格自己的名字：部分皮肤的网格名与反应编号是错位的（shengluyisi_5: TouchDrag23 网格驱动 touch_drag25、TouchDrag25 驱动 touch_drag29——游戏 sharecfg ship_l2d 原始数据即如此），按网格名标注会把 drag25 的范围/中心画到 TouchDrag25 网格上，与实际驱动参数对不上。
  * 多台机器共用同一分区时参数用 "+" 连接，无机器的分区（摸头/普通触摸等）沿用网格名；标签整体走紧凑记法（hintText）：剥 touch_/Param 前缀、同族参数只写数字差。
  * 判定引导环：type 11 区间机的判定参数被在播动作扫描时，在判定分区质心叠两层背景圆盘——外盘静止、内盘随扫描值向中心芯收缩（游戏 UI 引导层的同角色复刻，常显不随"显示交互点"开关），内盘边色 = 现值所在区间段。
- * 文件划分：本文件是工厂壳（闭包状态 + rebuild/destroy/update），路由在 route.js、几何件在 geometry.js、标签在 labels.js、判定引导环子工厂在 judgeRings.js、锚点元凶诊断在 anchorSweep.js。
+ * 文件划分：本文件是工厂壳（闭包状态 + rebuild/destroy/update），路由在 route.js、几何件在 geometry.js、标签在 labels.js、判定引导环子工厂在 judgeRings.js、锚点元凶诊断在 anchorSweep.js、逐顶点变换工具在 xform.js。
  */
 import { Container, Graphics, Text } from "pixi.js";
 import { boundaryEdges, boundaryLoops, meshHitTest } from "../hitTest.js";
 import { routeWinner, resolveRoute } from "./route.js";
 import { zoneParams, hintText } from "./labels.js";
 import { createJudgeRings } from "./judgeRings.js";
+import { toGlobalXY } from "./xform.js";
 
 /** 分区网格的模型空间质心（相机无关，锚点位移对照用） */
 function centroid(runtime, idx) {
@@ -35,7 +36,7 @@ function screenStats(runtime, idx, W, H) {
   for (let j = 0; j < verts.length; j += 2) {
     mx += verts[j];
     my += verts[j + 1];
-    const p = runtime.model.toGlobal({ x: verts[j], y: verts[j + 1] });
+    const p = toGlobalXY(runtime.model, verts[j], verts[j + 1]);
     if (p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H) inView++;
   }
   const vn = verts.length / 2;
@@ -84,11 +85,16 @@ export function createInteractionHints(
       hints = Object.entries(areas).map(([name, area]) => {
         const dot = new Graphics();
         const label = new Text(name, {
-          fontSize: 10,
-          fill: 0xffffff,
-          letterSpacing: 0.5,
+          fontSize: 9.5,
+          fill: 0xf4fbff,
+          letterSpacing: 0.4,
+          dropShadow: true,
+          dropShadowColor: 0x0b1522,
+          dropShadowAlpha: 0.65,
+          dropShadowBlur: 2,
+          dropShadowDistance: 1,
         });
-        label.alpha = 0.85;
+        label.alpha = 0.72;
         layer.addChild(dot, label);
         return { name, idx: area.index, dot, label };
       });
@@ -141,11 +147,17 @@ export function createInteractionHints(
       const H = app.screen.height;
       // 逐分区读数（HUD"交互点"组）：点 / 框无点 + 原因 / 被挡 / 出画，按真实现象分诊
       const dotReads = [];
+      // 游戏内风格柔和呼吸脉动相位（~2.2s 周期），全分区共用一个相位
+      const pulse = (Math.sin((performance.now() / 1000) * 2.8) + 1) * 0.5;
+      // 呼吸相位量化成 13 步：几何签名把相位计入，呼吸时光圈重画落在离散步上，
+      // 步与步之间维持主版本省绘（相邻整帧相位差 < 1/13 步时不重 tessellate）
+      const pq = Math.round(pulse * 12);
       for (const h of hints) {
         // 标签 = 分区驱动的参数（见函数注释），逐帧解析：编排器随模型热切换
         // 网格名与反应编号错位的皮肤（shengluyisi_5 的 TouchDrag14 驱动 touch_drag21 等）标签里参数前带上分区名，才对得回分区
         const orch = getOrch?.();
-        const hasMachine = !!orch?.machinesForZone(h.name).length;
+        const machines = orch?.machinesForZone(h.name) ?? [];
+        const hasMachine = !!machines.length;
         // 机器分区不按透明度跳过（游戏路由是纯几何射线，隐藏但在位的标记照样可触发，见
         // gestures.js machineZonesAt 注释）；无机器分区才按隐藏网格跳过（C# 路径的命中层
         // 恒可见，此分支兜底摆位零件等）。先做不依赖几何的可交互判定，被挡下的分区在
@@ -207,12 +219,12 @@ export function createInteractionHints(
         // 画布内顶点数：入画判定（路由与读数共用）
         let inView = 0;
         for (let j = 0; j < verts.length; j += 2) {
-          const p = runtime.model.toGlobal({ x: verts[j], y: verts[j + 1] });
+          const p = toGlobalXY(runtime.model, verts[j], verts[j + 1]);
           if (p.x >= 0 && p.y >= 0 && p.x <= W && p.y <= H) inView++;
         }
-        h.label.alpha = 0.85;
+        h.label.alpha = 0.72;
         const params = zoneParams(orch, h.name);
-        const g = runtime.model.toGlobal({ x: mx, y: my });
+        const g = toGlobalXY(runtime.model, mx, my);
         // 真实网格形状（边界环，模型空间顶点转全局坐标）：与 meshHitTest 同一几何 = 游戏 CubismRaycaster 的精确判定范围；包围盒会多出凹形/镂空处的大片空白，画框才能对照出"游戏点不到但包围盒覆盖"的区域
         let loops = loopCache.get(h.idx);
         if (loops === undefined) {
@@ -265,23 +277,19 @@ export function createInteractionHints(
             dotLost = true;
             lostWhy = r.lost;
           } else if (r.bary) {
-            // 钉在网格面上（三角形重心坐标）：每帧按当前顶点插值，随呼吸/动作形变走，与绿框同一几何
+            // 钉在网格面上（三角形重心坐标）：每帧按当前顶点插值，随呼吸/动作形变走，与绿框同一几何。
+            // 共享 Point 一次一值：三顶点坐标逐个取回立即落数字，不留对象引用跨调用
             const i3 = r.t * 3;
-            const a = runtime.model.toGlobal({
-              x: verts[indices[i3] * 2],
-              y: verts[indices[i3] * 2 + 1],
-            });
-            const b = runtime.model.toGlobal({
-              x: verts[indices[i3 + 1] * 2],
-              y: verts[indices[i3 + 1] * 2 + 1],
-            });
-            const c = runtime.model.toGlobal({
-              x: verts[indices[i3 + 2] * 2],
-              y: verts[indices[i3 + 2] * 2 + 1],
-            });
+            let p = toGlobalXY(runtime.model, verts[indices[i3] * 2], verts[indices[i3] * 2 + 1]);
+            const ax = p.x;
+            const ay = p.y;
+            p = toGlobalXY(runtime.model, verts[indices[i3 + 1] * 2], verts[indices[i3 + 1] * 2 + 1]);
+            const bx = p.x;
+            const by = p.y;
+            p = toGlobalXY(runtime.model, verts[indices[i3 + 2] * 2], verts[indices[i3 + 2] * 2 + 1]);
             spot = {
-              x: r.bary[0] * a.x + r.bary[1] * b.x + r.bary[2] * c.x,
-              y: r.bary[0] * a.y + r.bary[1] * b.y + r.bary[2] * c.y,
+              x: r.bary[0] * ax + r.bary[1] * bx + r.bary[2] * p.x,
+              y: r.bary[0] * ay + r.bary[1] * by + r.bary[2] * p.y,
             };
           } else {
             // 质心锚（完全可见且可路由/落点挂不上三角形）：每帧用当前顶点重算，同样跟随
@@ -297,13 +305,24 @@ export function createInteractionHints(
         h.dot.position.set(0, 0);
         // 走到这里的都是当前可交互的分区，恒绿
         const color = 0x4fc08d;
-        // 量化几何签名：点/框全局坐标整型化后累计，与上帧比对——相同则跳过 Graphics 重画
-        //（clear+逐顶点重描每帧重 tessellate；呼吸亚像素形变被整型化吸收为不重画）。
-        // 点圈与描边都按整型坐标落笔，保证"签名相同 = 画面内容相同"；退化逐边描边路径
-        //（非流形网格）的边几何不进签名，靠质心随顶点位移兜底（对称形变罕见，可接受）
+        // 拖拽区方向尖角按机器实际可拖轴向显示（左右 / 上下 / 四向），轴向静态，进签名
+        const hasDragX = machines.some((m) => !!m.offsetX);
+        const hasDragY = machines.some((m) => !!m.offsetY);
+        // 量化几何签名：点/框全局坐标整型化后累计（呼吸相位取量化步、拖拽轴向计入），
+        // 与上帧比对——相同则跳过 Graphics 重画（clear+逐顶点重描每帧重 tessellate；
+        // 呼吸亚像素形变被整型化吸收为不重画）。点圈与描边都按整型坐标落笔，保证
+        // "签名相同 = 画面内容相同"；退化逐边描边路径（非流形网格）的边几何不进签名，
+        // 靠质心随顶点位移兜底（对称形变罕见，可接受）
         const sx = Math.round(spot.x);
         const sy = Math.round(spot.y);
-        let chk = (drawZones ? 1 : 0) + (dotLost ? 2 : 0) + sx * 3 + sy * 7;
+        let chk =
+          (drawZones ? 1 : 0) +
+          (dotLost ? 2 : 0) +
+          (hasDragX ? 17 : 0) +
+          (hasDragY ? 19 : 0) +
+          pq * 13 +
+          sx * 3 +
+          sy * 7;
         let polys = null;
         if (drawZones && loops) {
           // 顶点下标序列 -> 全局坐标扁平数组（缓存复用，每帧只重写值），写入时整型化并累计签名
@@ -314,10 +333,7 @@ export function createInteractionHints(
               scratchPolys.set(li, pts);
             }
             for (let j = 0; j < loop.length; j++) {
-              const p = runtime.model.toGlobal({
-                x: verts[loop[j] * 2],
-                y: verts[loop[j] * 2 + 1],
-              });
+              const p = toGlobalXY(runtime.model, verts[loop[j] * 2], verts[loop[j] * 2 + 1]);
               const qx = Math.round(p.x);
               const qy = Math.round(p.y);
               pts[j * 2] = qx;
@@ -344,28 +360,61 @@ export function createInteractionHints(
             // 不做形状填充，统一只画绿框
             h.dot.lineStyle(1, color, 0.8);
             for (const [a, b] of boundaryEdges(indices)) {
-              const pa = runtime.model.toGlobal({
-                x: verts[a * 2],
-                y: verts[a * 2 + 1],
-              });
-              const pb = runtime.model.toGlobal({
-                x: verts[b * 2],
-                y: verts[b * 2 + 1],
-              });
-              h.dot.moveTo(Math.round(pa.x), Math.round(pa.y));
+              const pa = toGlobalXY(runtime.model, verts[a * 2], verts[a * 2 + 1]);
+              const pax = pa.x;
+              const pay = pa.y;
+              const pb = toGlobalXY(runtime.model, verts[b * 2], verts[b * 2 + 1]);
+              h.dot.moveTo(Math.round(pax), Math.round(pay));
               h.dot.lineTo(Math.round(pb.x), Math.round(pb.y));
             }
           }
-          // 质心圆钉在 spot（画布内的可点位置，出画/被盖时已搬走）；真实质心不留痕（空心环会被当成第二个交互点的"幽灵点"），网格本尊的位置看绿框即可
+          // 交互点光圈钉在 spot（画布内的可点位置，出画/被盖时已搬走）；真实质心不留痕（空心环会被当成第二个交互点的"幽灵点"），网格本尊的位置看绿框即可。
+          // 游戏内风格：通透白 + 淡青呼吸光圈 + 内核亮点，拖拽区外侧附方向尖角；相位用量化步，与签名省绘同调
           if (!dotLost) {
-            h.dot.beginFill(color, 0.35);
-            h.dot.drawCircle(sx, sy, 9);
+            const glowColor = 0x9beeff;
+            const coreColor = 0xffffff;
+            const step = pq / 12;
+            // 外圈柔和呼吸扩散光环
+            h.dot.lineStyle(1.4, glowColor, 0.42 - step * 0.32);
+            h.dot.drawCircle(sx, sy, 11.5 + step * 6.5);
+            // 主细环 + 通透淡青内晕
+            h.dot.lineStyle(1.4, coreColor, 0.8);
+            h.dot.beginFill(glowColor, 0.18 + step * 0.08);
+            h.dot.drawCircle(sx, sy, 9.5);
             h.dot.endFill();
+            // 中心高光圆点
+            h.dot.lineStyle(0);
+            h.dot.beginFill(coreColor, 0.94);
+            h.dot.drawCircle(sx, sy, 3.3);
+            h.dot.endFill();
+            // 拖拽方向提示小尖角（按机器实际可拖轴向显示左右 / 上下 / 四向）
+            if (hasDragX || hasDragY) {
+              const arrowAlpha = 0.72 + step * 0.22;
+              const d = 14.5 + step * 1.5;
+              const s = 3.2;
+              h.dot.lineStyle(1.4, coreColor, arrowAlpha);
+              if (hasDragX) {
+                h.dot.moveTo(sx - d + s, sy - s);
+                h.dot.lineTo(sx - d, sy);
+                h.dot.lineTo(sx - d + s, sy + s);
+                h.dot.moveTo(sx + d - s, sy - s);
+                h.dot.lineTo(sx + d, sy);
+                h.dot.lineTo(sx + d - s, sy + s);
+              }
+              if (hasDragY) {
+                h.dot.moveTo(sx - s, sy - d + s);
+                h.dot.lineTo(sx, sy - d);
+                h.dot.lineTo(sx + s, sy - d + s);
+                h.dot.moveTo(sx - s, sy + d - s);
+                h.dot.lineTo(sx, sy + d);
+                h.dot.lineTo(sx + s, sy + d - s);
+              }
+            }
           }
         }
         // dotLost（出画/被盖且画布内采不到落脚点）只藏点与标签：物理上点不到的位置不画误导性的点，绿框上面已照画
         h.label.visible = !dotLost;
-        h.label.position.set(spot.x + 12, spot.y - 7);
+        h.label.position.set(spot.x + (hasDragX ? 21 : 14), spot.y - 6);
         if (!dense) continue;
         if (dotLost) {
           // 出画 = 整网格在画布外（框也不可见，泊位标记常态）；无采样/被盖 = 框在画布上却没点，诊断重点
