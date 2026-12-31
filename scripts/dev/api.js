@@ -14,12 +14,22 @@ import {
   scanEmulatorPortsAsync,
 } from "../adb/connect.js";
 import { ROOT, scanModels } from "./models.js";
+import {
+  ensureThumbStore,
+  thumbGet,
+  thumbGetMeta,
+  thumbHashOf,
+  thumbHas,
+  thumbPrune,
+  thumbPut,
+  thumbSetHash,
+  thumbSetMeta,
+} from "./thumbStore.js";
 
 const BUNDLES_DIR = resolve(ROOT, ".tmp", "bundles");
 const CATALOG_PATH = resolve(ROOT, "public", "catalog.json");
 const MODELS_DIR = resolve(ROOT, "models");
 const SHIPYARD_DIR = resolve(BUNDLES_DIR, "shipyardicon");
-const THUMBS_DIR = resolve(ROOT, ".tmp", "thumbs");
 const REMOTE_SHIPYARD_DIR = "files/AssetBundles/shipyardicon";
 const THUMB_CONCURRENCY = 2;
 
@@ -268,6 +278,33 @@ function shipyardIconSize(name) {
     }
   }
   return null;
+}
+
+// 同条目的源 MD5（第 3 列）：预热哈希差分的对账依据——入库时记下产图所据的清单哈希，
+// 后续轮发现设备侧哈希变了 = 游戏改图，只重产该张。查不到（APK 基础集档）返回 null。
+// 查表按 hashes.csv 的 mtime 缓存（预热循环逐条目查询，不能每查一次读全文件），
+// 索引刷新（mtime 变化）后自动重建
+let iconHashMap = null;
+let iconHashMapMtime = -1;
+function shipyardIconHash(name) {
+  const file = resolve(ROOT, ".tmp", "hashes.csv");
+  let mtime = -1;
+  try {
+    mtime = statSync(file).mtimeMs;
+  } catch {}
+  if (!iconHashMap || mtime !== iconHashMapMtime) {
+    const map = new Map();
+    try {
+      for (const line of readFileSync(file, "utf8").split("\n")) {
+        const parts = line.split(",");
+        if (parts[0]?.startsWith("shipyardicon/"))
+          map.set(parts[0].slice("shipyardicon/".length), parts[2] || null);
+      }
+    } catch {}
+    iconHashMap = map;
+    iconHashMapMtime = mtime;
+  }
+  return iconHashMap.get(name) ?? null;
 }
 
 // adb 异步执行（缩略图链路专用）：Connect 层的 adbRun 是 spawnSync 同步版，会阻塞
@@ -520,7 +557,7 @@ export async function withThumbSlot(run) {
   }
 }
 
-// 一张 dock 卡的完整生产链：拉取 -> 解码 -> PNG 落盘 .tmp/thumbs/<名>.png。
+// 一张 dock 卡的完整生产链：拉取 -> 解码 -> PNG 入缩略图仓库（thumbStore.js 单 SQLite 文件）。
 // 拉取两档：热更索引在册走 adb pull（本地在盘且大小与索引一致即跳过，按需下载过
 // 的子集）；不在册走 APK 内置基础集 exec-out unzip -p 单条流式抽取（装机自带，
 // 不依赖设备是否下载过）。两档都落空/设备离线/解码失败一律抛错（调用方 404 降级）
@@ -567,17 +604,35 @@ async function produceThumb(name) {
   }
   const png = await decodeShipyardPng(name);
   if (!png?.length) throw new Error("dock 卡解码失败");
-  mkdirSync(THUMBS_DIR, { recursive: true });
-  writeFileSync(join(THUMBS_DIR, `${name}.png`), png);
+  thumbPut(name, png, shipyardIconHash(name));
 }
 
-function servePng(res, file) {
+function servePng(res, png) {
   res.setHeader("Content-Type", "image/png");
-  // 服务端有 .tmp/thumbs 磁盘缓存兜底，浏览器缓存一小时：滚动回看不重发请求，
-  // 游戏更新换图的最长陈旧窗口与 npm run update 的索引刷新节奏同量级
+  // 服务端有缩略图仓库（.tmp/thumbs.sqlite）兜底，浏览器缓存一小时：滚动回看不重发
+  // 请求，游戏更新换图的最长陈旧窗口与 npm run update 的索引刷新节奏同量级
   res.setHeader("Cache-Control", "public, max-age=3600");
   res.statusCode = 200;
-  res.end(readFileSync(file));
+  res.end(png);
+}
+
+/** dock 卡名字决断（/api/thumb 与预热共用）：热更档候选决断，缓存与热更都落空按 APK
+ * 基础集补一轮（设备离线/清单失败按无 APK 处理）。返回要产的 dock 卡名，null = 两档都无 */
+async function resolveThumbName(entry, painting) {
+  await ensureThumbStore();
+  const candidates = shipyardCandidates(entry, painting);
+  const cachedOf = (n) => thumbHas(n);
+  let name = pickThumbCandidate(candidates, cachedOf, shipyardIconSize);
+  if (!name) {
+    const online = (await queryDevicesCached()).filter(
+      (d) => d.state === "device",
+    );
+    const apk = online.length
+      ? await apkIconIndexSafe(pickLocalSerial(online))
+      : null;
+    if (apk) name = candidates.find((n) => apk.names.has(n));
+  }
+  return name;
 }
 
 /** 侧栏缩略图（GET /api/thumb?painting=）：游戏自带 shipyardicon/<名> dock 卡小包
@@ -597,22 +652,10 @@ async function handleThumb(req, res) {
   if (!entry) {
     return json(res, 404, { error: `皮肤不在目录中: ${painting}` });
   }
-  const candidates = shipyardCandidates(entry, painting);
-  const cachedOf = (n) => existsSync(join(THUMBS_DIR, `${n}.png`));
-  let name = pickThumbCandidate(candidates, cachedOf, shipyardIconSize);
-  if (!name) {
-    // 热更与缓存都落空：按 APK 基础集补一轮（设备离线/清单失败按无 APK 处理）
-    const online = (await queryDevicesCached()).filter(
-      (d) => d.state === "device",
-    );
-    const apk = online.length
-      ? await apkIconIndexSafe(pickLocalSerial(online))
-      : null;
-    if (apk) name = candidates.find((n) => apk.names.has(n));
-  }
+  const name = await resolveThumbName(entry, painting);
   if (!name) return json(res, 404, { error: "设备无该皮肤 dock 卡" });
-  const file = join(THUMBS_DIR, `${name}.png`);
-  if (existsSync(file)) return servePng(res, file);
+  const cached = thumbGet(name);
+  if (cached) return servePng(res, cached);
   if (!thumbJobs.has(name)) {
     thumbJobs.set(
       name,
@@ -626,7 +669,104 @@ async function handleThumb(req, res) {
   } catch (err) {
     return json(res, 404, { error: `缩略图不可用: ${err.message}` });
   }
-  return servePng(res, file);
+  return servePng(res, thumbGet(name));
+}
+
+// ---- 缩略图预热（空间换时间，设置面板「缩略图预热」开关控制）：后台把全量目录的
+// dock 卡一次性拉取解码入缩略图仓库（.tmp/thumbs.sqlite 单文件），之后侧栏滚动与刷新
+// 全走仓库直出，不再随浏览深入逐张打 adb 拉取 + ASTC 解码链。代价是磁盘（每卡 PNG
+// 几百 KB，全目录千余张 ≈ 数百 MB）与一次后台 CPU，换滚动零按需生产。
+// 任务串行走 withThumbSlot 同一并发闸（与按需请求互让，不抢舞台资产请求的带宽）；
+// /api/thumb?start=1 幂等触发，运行中重复调用只回进度不重开。
+
+const thumbWarm = { running: false, total: 0, done: 0, failed: 0 };
+
+async function runThumbWarm() {
+  const catalog = readCatalog();
+  const entries = catalog?.entries ?? [];
+  if (!entries.length) return;
+  await ensureThumbStore();
+  // 像 catalog 一样的自动维护（保守语义，图标基本只增不改）：版本变化只记账打日志，
+  // 不清库——预热按"缺才产"补差量，新皮肤当期补齐；孤儿清理剔除目录重生成后移除的
+  // 条目。怀疑个别图标换图时用 npm run clear 全清重录。legacy 降级时两步 no-op。
+  const version = catalog.version ?? "";
+  const stored = thumbGetMeta("version");
+  if (stored !== version) {
+    if (stored != null)
+      console.info(`[thumb-warm] 游戏版本变更 ${stored} → ${version}，按需补差量`);
+    thumbSetMeta("version", version);
+  }
+  thumbPrune(
+    entries.flatMap((entry) => shipyardCandidates(entry, entry.painting)),
+  );
+  const cachedOf = (n) => thumbHas(n);
+  // 待产/重产清单按预演口径先数一遍（resolveThumbName 需要设备在线，离线时按候选全未缓存计）。
+  // 哈希差分：已入库且热更档在册的条目对账源 MD5——旧条目无记账先回填（不产图），
+  // 哈希与清单不一致 = 游戏改图，计入 total 随本轮重产；APK 基础集档无哈希不参与差分
+  const candidatesOf = (entry) => shipyardCandidates(entry, entry.painting);
+  const rehash = [];
+  thumbWarm.total = 0;
+  for (const entry of entries) {
+    const cachedName = candidatesOf(entry).find(cachedOf);
+    if (!cachedName) {
+      thumbWarm.total++;
+      continue;
+    }
+    const idx = shipyardIconHash(cachedName);
+    const stored = thumbHashOf(cachedName);
+    if (idx == null) continue;
+    if (stored == null) rehash.push([cachedName, idx]);
+    else if (idx !== stored) thumbWarm.total++;
+  }
+  thumbWarm.done = 0;
+  thumbWarm.failed = 0;
+  thumbWarm.running = true;
+  try {
+    for (const [n, h] of rehash) thumbSetHash(n, h);
+    for (const entry of entries) {
+      const cachedName = candidatesOf(entry).find(cachedOf);
+      if (cachedName) {
+        const idx = shipyardIconHash(cachedName);
+        if (idx == null || idx === thumbHashOf(cachedName)) continue;
+        console.info(`[thumb-warm] ${cachedName} 图标变更，重产`);
+        try {
+          await withThumbSlot(() => produceThumb(cachedName));
+        } catch (err) {
+          thumbWarm.failed++;
+          console.warn(`[thumb-warm] ${cachedName} 重产失败: ${err.message}`);
+        }
+        thumbWarm.done++;
+        continue;
+      }
+      const name = await resolveThumbName(entry, entry.painting);
+      if (!name) {
+        thumbWarm.failed++;
+      } else {
+        try {
+          await withThumbSlot(() => produceThumb(name));
+        } catch (err) {
+          thumbWarm.failed++;
+          console.warn(`[thumb-warm] ${name} 产图失败: ${err.message}`);
+        }
+      }
+      thumbWarm.done++;
+    }
+  } finally {
+    thumbWarm.running = false;
+    // 空轮（差分全绿零工作量）不打日志：2 分钟一轮的常态检查不该刷屏
+    if (thumbWarm.done > 0 || thumbWarm.failed > 0)
+      console.info(
+        `[thumb-warm] 完成：${thumbWarm.done}/${thumbWarm.total} 已在盘，失败 ${thumbWarm.failed}`,
+      );
+  }
+}
+
+function startThumbWarm() {
+  if (thumbWarm.running) return;
+  runThumbWarm().catch((err) => {
+    thumbWarm.running = false;
+    console.error("[thumb-warm] 预热任务异常终止", err);
+  });
 }
 
 /** 跑一条子进程步骤，stdout/stderr 按行进 push（环形截断），onLine 额外解析 stdout 行（进度提取），失败 reject 带 stderr 尾部。 */
@@ -931,6 +1071,12 @@ export function catalogApi() {
         }
         if (route === "/thumb" && req.method === "GET") {
           return handleThumb(req, res);
+        }
+        if (route === "/thumb/warm" && req.method === "GET") {
+          // start=1 幂等触发后台预热（运行中重复调用只回进度）；无 start 只读进度
+          const query = new URLSearchParams(req.url.split("?")[1] ?? "");
+          if (query.has("start")) startThumbWarm();
+          return json(res, 200, thumbWarm);
         }
         if (route === "/job" && req.method === "GET") {
           return json(res, 200, job ?? { status: "idle" });

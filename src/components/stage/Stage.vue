@@ -10,6 +10,7 @@ import { createStageContext } from './stageContext.js'
 import { createStageLifecycle } from './stageLifecycle.js'
 import { usePersistedFlag } from './usePersistedFlag.js'
 import { getQuality, setQuality } from '../../stage/stageQuality.js'
+import { thumbWarm } from '../../platform/thumbWarm.js'
 
 const props = defineProps({
   modelUrl: { type: String, required: true },
@@ -31,6 +32,7 @@ const hideZones = usePersistedFlag('l2d.hideZones', false)
 const showRipple = usePersistedFlag('l2d.showClickRipple', true)
 // 誓约戒指（游戏 ship.propose 的外置开关，l2d/fx/ring.js 逐帧写 Paramring）开关，localStorage 持久化
 const showRing = usePersistedFlag('l2d.showOathRing', false)
+// 侧栏缩略图预热开关（SettingsDialog 控制；触发与持久化链见 platform/thumbWarm.js，模块级自走）
 // 调试信息（状态机 拖拽参数机 HUD 读数）独立于交互点开关；hud 为结构化数据；默认关闭，调试时再开
 const showDebug = ref(false)
 // 注入面板独立于调试信息开关；默认关闭
@@ -167,9 +169,9 @@ defineExpose({
       @toggle-devmode="devMode = !devMode" @open-settings="settingsOpen = true"
       @reset="actions.resetInteraction()" />
     <SettingsDialog v-if="settingsOpen" :dev-mode="devMode" :hide-zones="hideZones" :show-ripple="showRipple"
-      :show-ring="showRing" :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
+      :show-ring="showRing" :thumb-warm="thumbWarm" :render-quality="renderQuality" @toggle-devmode="devMode = !devMode"
       @toggle-hidezones="hideZones = !hideZones" @toggle-showripple="showRipple = !showRipple"
-      @toggle-showring="showRing = !showRing"
+      @toggle-showring="showRing = !showRing" @toggle-thumbwarm="thumbWarm = !thumbWarm"
       @select-quality="renderQuality = $event" @close="settingsOpen = false" />
     <p v-if="status" class="status">{{ status }}</p>
   </div>

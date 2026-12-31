@@ -6,6 +6,7 @@ import PullDialog from './components/PullDialog.vue'
 import SkinTab from './components/sidebar/SkinTab.vue'
 import StateTab from './components/sidebar/StateTab.vue'
 import { CATALOG, MODELS, TRIGGER_LABELS, TRIGGER_ORDER, campLabel, loadCatalog, loadModels, typeLabel } from './catalog'
+import { kickThumbWarm } from './platform/thumbWarm.js'
 
 const activeId = ref(MODELS[0]?.id ?? '')
 
@@ -70,10 +71,12 @@ function closePullDialog() {
   catalogDialog.value = false
 }
 
-/** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录 */
+/** 目录生成完成：重拉目录，侧栏从已烘焙回退清单翻转为全量目录；预热档开着即发首轮
+ * dock 卡预热（platform/thumbWarm.js）——「初次使用拉全」的入口，不等周期兜底 */
 async function onCatalogGenerated() {
   catalogDialog.value = false
   await loadCatalog()
+  kickThumbWarm()
 }
 
 /** 切换过渡进行中禁点（形态段位与动态开关共用） */
